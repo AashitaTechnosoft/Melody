@@ -45,6 +45,19 @@ test('private guests: no token is refused, except signing in', async () => {
   assert.equal((await call('POST', '/api/auth/signup', { email: 'a@example.test', password: 'long-enough-1', displayName: 'A' })).status, 201);
 });
 
+test('without a real music backend nothing is generated, and the draft is kept', async () => {
+  const { call } = makeApp({ privateGuests, musicReady: false });
+  const token = (await call('POST', '/api/auth/guest')).json.token;
+  const song = (await call('POST', '/api/songs/draft', draftInput, bearer(token))).json;
+  const r = await call('POST', `/api/songs/${song.id}/generate`, undefined, bearer(token));
+  assert.equal(r.status, 503);
+  assert.equal(r.json.error.code, 'music_not_configured');
+  const kept = (await call('GET', `/api/songs/${song.id}`, undefined, bearer(token))).json;
+  assert.equal(kept.status, 'draft');
+  assert.equal(kept.audio, undefined);
+  assert.equal(kept.lines.length, song.lines.length);
+});
+
 test('shared guest servers: no guest accounts, no token still works', async () => {
   const { call } = makeApp();
   assert.equal((await call('POST', '/api/auth/guest')).status, 404);

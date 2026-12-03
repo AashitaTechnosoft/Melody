@@ -14,7 +14,7 @@ import type { AudioShifter } from '../src/music/variants.ts';
 export const BASE = 'http://test.local';
 
 export function makeApp(
-  opts: { ai?: AiService; transcribe?: Transcriber; provider?: MusicProvider; songs?: Song[]; maxAudioBytes?: number; now?: () => Date; shifter?: AudioShifter; privateGuests?: Parameters<typeof createApp>[0]['privateGuests']; maxPerUser?: { songs: number; takes: number } } = {},
+  opts: { ai?: AiService; transcribe?: Transcriber; provider?: MusicProvider; songs?: Song[]; maxAudioBytes?: number; now?: () => Date; shifter?: AudioShifter; privateGuests?: Parameters<typeof createApp>[0]['privateGuests']; maxPerUser?: { songs: number; takes: number }; musicReady?: boolean } = {},
 ) {
   const repo = new MemoryRepo({ songs: opts.songs ?? [] }, opts.now);
   const provider = opts.provider ?? new MockMusicProvider(BASE, 120);
@@ -22,7 +22,7 @@ export function makeApp(
   const ai = opts.ai ?? new MockAi();
   const storage = new MemoryStorage(`${BASE}/api/media`);
   const stemVariants = opts.shifter ? new StemVariants(storage, opts.shifter) : undefined;
-  const app = createApp({ repo, ai, transcribe: opts.transcribe, jobs, config: { aiMode: ai.mode === 'live' ? 'live' : 'off', musicProvider: 'mock' }, storage, maxAudioBytes: opts.maxAudioBytes, now: opts.now, stemVariants, privateGuests: opts.privateGuests, maxPerUser: opts.maxPerUser });
+  const app = createApp({ repo, ai, transcribe: opts.transcribe, jobs, config: { aiMode: ai.mode === 'live' ? 'live' : 'off', musicProvider: 'mock' }, storage, maxAudioBytes: opts.maxAudioBytes, now: opts.now, stemVariants, privateGuests: opts.privateGuests, maxPerUser: opts.maxPerUser, musicReady: opts.musicReady });
   const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
     const res = await app.request(path, {
       method,

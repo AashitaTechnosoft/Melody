@@ -73,6 +73,9 @@ function makeMusicProvider(): MusicProvider {
   return new MockMusicProvider(config.publicBaseUrl);
 }
 const provider = makeMusicProvider();
+// The mock provider makes beeps, for development only: visitors of a public server must never get them as their song.
+const musicReady = !config.publicServer || config.musicProvider !== 'mock';
+if (!musicReady) console.warn('[config] PUBLIC_SERVER is on without a real MUSIC_PROVIDER: creating music is off until it is set.');
 
 // The Anthropic client is only constructed in live mode, so off mode can never make a paid call.
 function makeAi() {
@@ -117,6 +120,7 @@ const app = createApp({
   catalog,
   config,
   musicProviderName: provider.name,
+  musicReady,
   storage: audioStorage,
   maxAudioBytes: config.maxAudioBytes,
   stemVariants,
