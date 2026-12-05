@@ -8,8 +8,8 @@ import type { LineTimer } from '../src/music/timing.ts';
 import { MemoryStorage } from '../src/storage/storage.ts';
 import { loadConfig } from '../src/config.ts';
 import { draftSong } from './mock-ai.ts';
-import { mockSongs, relayoutSong } from '../src/shared.ts';
-import type { Song } from '../src/shared.ts';
+import { GENRE_TEMPO, GENRES, mockSongs, MOODS, relayoutSong } from '../src/shared.ts';
+import type { CreateSongInput, Song } from '../src/shared.ts';
 
 const BASE = 'http://gpu.test:8001';
 const wrap = (data: unknown, extra: Record<string, unknown> = {}) => new Response(JSON.stringify({ data, code: 200, error: null, timestamp: 1, extra: null, ...extra }), { headers: { 'content-type': 'application/json' } });
@@ -130,28 +130,84 @@ test('style: ghazal styles, rhythm and the light feel reach the caption and time
   // Plain genres: 4/4, no rhythm words, as before.
   const pop = text2musicParams(make({ genre: 'pop' }));
   assert.equal(pop.time_signature, '4');
-  assert.equal(pop.prompt, 'catchy pop, nostalgic mood, expressive lead vocal, Hindi lyrics');
+  assert.equal(
+    pop.prompt,
+    'catchy modern pop, upbeat, bright synths, punchy drums, bass, steady pop groove, polished production, big hook, clear confident pop vocal, nostalgic mood, Hindi lyrics',
+  );
 
   // Each ghazal style has its own arrangement; auto picks the style's taal.
   const classical = text2musicParams(make({ genre: 'ghazal' }));
-  assert.match(String(classical.prompt), /^classical ghazal, harmonium, tabla, sarangi.*dadra taal/);
+  assert.match(String(classical.prompt), /^classical ghazal, slow and unhurried, harmonium, tabla, sarangi.*dadra taal/);
   assert.equal(classical.time_signature, '6');
   assert.match(caption(make({ genre: 'filmiGhazal' })), /Bollywood film ghazal.*dadra taal/);
-  assert.match(caption(make({ genre: 'modernGhazal' })), /modern ghazal, piano.*keherwa taal/);
+  assert.match(caption(make({ genre: 'modernGhazal' })), /modern ghazal, mellow, piano.*keherwa taal/);
   assert.equal(text2musicParams(make({ genre: 'sufiGhazal' })).time_signature, '4');
 
   // A chosen rhythm wins over the genre default.
   assert.equal(text2musicParams(make({ genre: 'ghazal', rhythm: 'waltz' })).time_signature, '3');
   assert.equal(text2musicParams(make({ genre: 'pop', rhythm: 'dadra' })).time_signature, '6');
-  assert.match(caption(make({ genre: 'rock', rhythm: 'swing' })), /^rock, electric guitars, live drums, swing feel/);
+  assert.match(caption(make({ genre: 'rock', rhythm: 'swing' })), /^rock, high energy, distorted electric guitars, bass guitar, live drums, driving guitar riffs, hard-hitting drums, loud and powerful, swing feel/);
   // ACE-Step only takes 2/3/4/6: rupak's 7 beats live in the caption alone.
   const rupak = text2musicParams(make({ genre: 'ghazal', rhythm: 'rupak' }));
   assert.equal('time_signature' in rupak, false);
   assert.match(String(rupak.prompt), /rupak taal, 7-beat/);
 
-  // Light works with any genre.
-  assert.match(caption(make({ genre: 'edm', light: true })), /^EDM, .*light and soft arrangement, gentle intimate vocal/);
-  assert.doesNotMatch(caption(make({ genre: 'edm' })), /light and soft/);
+  // Light works with any genre; a high-energy genre gets fewer layers, not a soft slow tune.
+  assert.match(caption(make({ genre: 'acoustic', light: true })), /^acoustic, .*light and soft arrangement, gentle intimate vocal/);
+  const lightEdm = caption(make({ genre: 'edm', light: true }));
+  assert.match(lightEdm, /^EDM, .*lighter stripped-back arrangement, fewer layers, the beat keeps driving/);
+  assert.doesNotMatch(lightEdm, /light and soft|gentle intimate|minimal percussion/);
+  assert.doesNotMatch(caption(make({ genre: 'edm' })), /light and soft|lighter/);
+});
+
+test('genre feel: the genre sets tempo, energy and singing; the mood does not slow it down', () => {
+  const make = (genre: Song['genre'], over: Partial<CreateSongInput> = {}) =>
+    draftSong({ thoughts: 'first love', mood: 'romantic', language: 'punjabi', isDuet: false, tempo: 'slow', genre, ...over });
+
+  // "Punjabi rock", slow and romantic: still rock, at a rock tempo, with a belted vocal.
+  const rock = text2musicParams(make('rock'));
+  assert.equal(rock.bpm, 122);
+  assert.match(String(rock.prompt), /^rock, high energy, distorted electric guitars, bass guitar, live drums, driving guitar riffs, hard-hitting drums, loud and powerful, powerful belted rock vocal, passionate mood, Punjabi lyrics$/);
+  assert.doesNotMatch(String(rock.prompt), /romantic|ballad|soft|slow|gentle/);
+  // Every mood keeps the band playing.
+  for (const mood of MOODS) assert.doesNotMatch(caption(make('rock', { mood })), /\b(sad|calm|romantic) mood/);
+
+  // A song saved at an old slow tempo is still made at a rock tempo; a catalog song keeps its own.
+  assert.equal(text2musicParams({ ...make('rock'), bpm: 76 }).bpm, 116);
+  assert.equal(text2musicParams({ ...make('rock'), bpm: 76, source: 'catalog' }).bpm, 76);
+
+  // Bhangra counts in its double-time dhol feel; Punjabi pop bounces; the romantic ballad stays slow and tender.
+  const bhangra = text2musicParams(make('bhangra', { tempo: 'fast', mood: 'happy' }));
+  assert.equal(bhangra.bpm, 171);
+  assert.match(String(bhangra.prompt), /^Punjabi bhangra, fast and high energy, dhol, tumbi, hand claps, pounding double-time dhol beat, .*loud high-energy Punjabi folk vocal.*joyful mood/);
+  const punjabiPop = text2musicParams(make('punjabiPop', { tempo: 'medium' }));
+  assert.equal(punjabiPop.bpm, 101);
+  assert.match(String(punjabiPop.prompt), /^Punjabi pop, upbeat, tumbi hook, dhol, 808 bass, crisp drums, bouncy danceable groove, confident catchy Punjabi vocal, passionate mood/);
+  const ballad = text2musicParams(make('bollywoodRomantic', { tempo: 'fast', language: 'hindi' }));
+  assert.equal(ballad.bpm, 88);
+  assert.match(String(ballad.prompt), /^romantic Bollywood ballad, slow and tender, .*soft breathy tender vocal, heartfelt, romantic mood, Hindi lyrics$/);
+
+  // Every genre, every tempo: in the genre's range, slow < medium < fast, and a way of singing named.
+  for (const genre of GENRES) {
+    const { min, max } = GENRE_TEMPO[genre];
+    const bpms = (['slow', 'medium', 'fast'] as const).map((tempo) => text2musicParams(make(genre, { tempo })).bpm as number);
+    assert.ok(bpms.every((b) => b >= min && b <= max), `${genre}: ${bpms}`);
+    assert.ok(bpms[0] < bpms[1] && bpms[1] < bpms[2], `${genre}: ${bpms}`);
+    assert.match(caption(make(genre)), /vocal/, genre);
+  }
+
+  // Duets keep the genre's singing and add the two voices.
+  assert.match(caption(make('rock', { isDuet: true })), /powerful belted rock vocal, passionate mood, male and female duet vocals, alternating lines/);
+});
+
+test('genre feel: the lyric prompt gets the genre tempo range', () => {
+  const input = CreateSongInputSchema.parse({ thoughts: 'first love', mood: 'romantic', genre: 'rock', language: 'punjabi', isDuet: false, tempo: 'slow' });
+  const rock = lyricsUserPrompt(input);
+  assert.match(rock, /Tempo: about 122 bpm, the slower side of rock \(116–156 bpm\); write lines that ride that pulse\. The genre sets the groove and energy; the mood colours the words, not the tempo\./);
+  assert.match(lyricsUserPrompt({ ...input, light: true }), /Feel: a lighter, stripped-back arrangement, but the genre's beat and tempo stay/);
+  const ghazal = lyricsUserPrompt({ ...input, genre: 'ghazal', tempo: 'fast' });
+  assert.match(ghazal, /Tempo: about 77 bpm, the faster side of classical ghazal \(58–80 bpm\)/);
+  assert.doesNotMatch(ghazal, /not the tempo/);
 });
 
 test('style: create defaults, and the lyric prompts know the ghazal form, rhythm and feel', () => {

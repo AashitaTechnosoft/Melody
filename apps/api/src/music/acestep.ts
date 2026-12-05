@@ -12,8 +12,8 @@
  *  - Optional auth: `Authorization: Bearer <ACESTEP_API_KEY>`.
  */
 import { randomInt } from 'node:crypto';
-import { relayoutSong } from '../shared.ts';
-import type { Genre, Instrument, Language, Rhythm, Song } from '../shared.ts';
+import { isHighEnergy, relayoutSong, songBpm } from '../shared.ts';
+import type { Genre, Instrument, Language, Mood, Rhythm, Song } from '../shared.ts';
 import type { AudioStorage } from '../storage/storage.ts';
 import type { GenerateOptions, GeneratedAudio, GeneratedSong, GenerationProgress, MusicProvider } from './provider.ts';
 import { computePartGates, type PartGates } from '../duet.ts';
@@ -197,47 +197,47 @@ export const ACESTEP_LANGUAGE: Record<Language, string> = {
 };
 
 /**
- * Each genre's caption as style, default instruments and the rest. The user's instruments, when
- * chosen, replace the defaults ("featuring tabla, dholak and flute"); with none the caption is
- * `style, instruments, rest`.
+ * Each genre's caption: style, default instruments, the groove and energy that make it that genre,
+ * and how it is sung. The user's instruments, when chosen, replace only the defaults ("featuring
+ * tabla, dholak and flute"); the groove and vocal words stay, so rock with a flute is still rock.
  */
-const GENRE_CAPTION: Record<Song['genre'], { style: string; instruments?: string; rest?: string }> = {
-  pop: { style: 'catchy pop' },
-  bollywood: { style: 'Bollywood film song', instruments: 'tabla, strings, acoustic guitar' },
-  acoustic: { style: 'acoustic', instruments: 'fingerpicked guitar, soft percussion' },
-  rnb: { style: 'R&B, smooth groove', instruments: 'electric piano' },
-  rock: { style: 'rock', instruments: 'electric guitars, live drums' },
-  lofi: { style: 'lo-fi, mellow beat', instruments: 'warm keys', rest: 'vinyl texture' },
-  edm: { style: 'EDM', instruments: 'synth leads', rest: 'four-on-the-floor beat' },
-  ghazal: { style: 'classical ghazal', instruments: 'harmonium, tabla, sarangi', rest: 'unhurried vocal with graceful ornaments' },
-  filmiGhazal: { style: 'Bollywood film ghazal', instruments: 'lush strings, bansuri flute, santoor, tabla', rest: 'tender romantic vocal' },
-  modernGhazal: { style: 'modern ghazal', instruments: 'piano, soft synth pads, acoustic guitar, light tabla', rest: 'smooth vocal' },
-  sufiGhazal: { style: 'sufi ghazal', instruments: 'harmonium, dholak, tabla, hand claps', rest: 'soulful devotional vocal' },
-  dancePop: { style: 'dance pop, bright and upbeat', instruments: 'synths, punchy drums' },
-  house: { style: 'house music', instruments: 'deep bass, piano stabs', rest: 'four-on-the-floor beat, soulful lead vocal singing throughout' },
-  disco: { style: 'disco, funky groove', instruments: 'rhythm guitar, strings, slap bass', rest: 'four-on-the-floor beat' },
-  bollywoodRomantic: { style: 'romantic Bollywood ballad', instruments: 'strings, piano, acoustic guitar, soft tabla', rest: 'tender heartfelt vocal' },
-  bollywoodDance: { style: 'Bollywood dance number, festive', instruments: 'dhol, synths, brass, claps', rest: 'energetic vocal' },
-  bollywood90s: { style: '1990s Bollywood film song', instruments: 'violins, dholak, flute, keyboards', rest: 'melodious playback vocal' },
-  retroBollywood: { style: 'retro 1960s Bollywood film song', instruments: 'vintage strings, accordion, bongos, tabla', rest: 'classic playback vocal' },
-  qawwali: { style: 'qawwali', instruments: 'harmonium, dholak, tabla, group hand claps', rest: 'powerful devotional lead vocal with chorus responses' },
-  sufiRock: { style: 'sufi rock', instruments: 'electric guitars, live drums, harmonium', rest: 'soaring soulful vocal' },
-  bhangra: { style: 'Punjabi bhangra', instruments: 'dhol, tumbi, hand claps', rest: 'high-energy folk vocal' },
-  punjabiPop: { style: 'Punjabi pop', instruments: 'tumbi hook, 808 bass, crisp drums', rest: 'catchy vocal' },
-  garba: { style: 'Gujarati garba folk dance', instruments: 'dhol, dholak, hand claps, shehnai', rest: 'festive group vocal' },
-  rajasthaniFolk: { style: 'Rajasthani folk', instruments: 'sarangi, dholak, khartal, morchang', rest: 'earthy folk vocal' },
-  baul: { style: 'Bengali baul folk', instruments: 'ektara, dotara, khol, flute', rest: 'free heartfelt folk vocal' },
-  indieFolk: { style: 'indie folk', instruments: 'acoustic guitar, banjo, soft drums', rest: 'warm intimate vocal' },
-  hindustani: { style: 'Hindustani classical', instruments: 'tanpura, tabla, harmonium, sarangi', rest: 'raga-based vocal with ornaments' },
-  thumri: { style: 'thumri, semi-classical', instruments: 'harmonium, tabla, sarangi', rest: 'expressive romantic vocal with graceful ornaments' },
-  bhajan: { style: 'bhajan, Hindu devotional song', instruments: 'harmonium, tabla, manjira, flute', rest: 'peaceful devotional vocal' },
-  indianFusion: { style: 'Indian classical fusion', instruments: 'sitar, tabla, electric bass, synth pads' },
-  softRock: { style: 'soft rock', instruments: 'clean electric guitar, piano, gentle drums', rest: 'warm vocal' },
-  country: { style: 'country', instruments: 'acoustic guitar, steel guitar, fiddle', rest: 'storytelling vocal' },
-  blues: { style: 'blues', instruments: 'electric guitar, harmonica, organ', rest: 'raw soulful vocal' },
-  hipHop: { style: 'hip-hop, rap vocal', instruments: '808 bass, crisp drums' },
-  jazz: { style: 'jazz, smooth swing feel', instruments: 'piano, double bass, brushed drums, saxophone', rest: 'smooth vocal' },
-  reggae: { style: 'reggae', instruments: 'offbeat guitar, deep bass, organ', rest: 'laid-back vocal' },
+const GENRE_CAPTION: Record<Song['genre'], { style: string; instruments?: string; groove?: string; vocal: string }> = {
+  pop: { style: 'catchy modern pop, upbeat', instruments: 'bright synths, punchy drums, bass', groove: 'steady pop groove, polished production, big hook', vocal: 'clear confident pop vocal' },
+  dancePop: { style: 'dance pop, bright and upbeat, high energy', instruments: 'synths, punchy drums', groove: 'driving four-on-the-floor beat, club energy', vocal: 'bright energetic vocal' },
+  edm: { style: 'EDM, festival energy', instruments: 'synth leads, big supersaw chords', groove: 'pounding four-on-the-floor kick, build-ups and drops', vocal: 'powerful anthemic vocal' },
+  house: { style: 'house music, dancefloor energy', instruments: 'deep bass, piano stabs', groove: 'four-on-the-floor beat, steady pulsing groove', vocal: 'soulful lead vocal singing throughout' },
+  disco: { style: 'disco, funky groove, upbeat', instruments: 'rhythm guitar, strings, slap bass', groove: 'four-on-the-floor beat, open hi-hats, danceable', vocal: 'soulful upbeat vocal' },
+  bollywood: { style: 'Bollywood film song', instruments: 'tabla, strings, acoustic guitar', groove: 'melodic film orchestration, flowing rhythm', vocal: 'melodious playback vocal' },
+  bollywoodRomantic: { style: 'romantic Bollywood ballad, slow and tender', instruments: 'strings, piano, acoustic guitar, soft tabla', groove: 'gentle lush arrangement', vocal: 'soft breathy tender vocal, heartfelt' },
+  bollywoodDance: { style: 'Bollywood dance number, festive, high energy', instruments: 'dhol, synths, brass, claps', groove: 'pounding dance beat, party anthem', vocal: 'loud energetic vocal with chant-along hooks' },
+  bollywood90s: { style: '1990s Bollywood film song', instruments: 'violins, dholak, flute, keyboards', groove: 'bouncy dholak groove', vocal: 'melodious playback vocal' },
+  retroBollywood: { style: 'retro 1960s Bollywood film song', instruments: 'vintage strings, accordion, bongos, tabla', groove: 'swinging vintage groove', vocal: 'classic playback vocal' },
+  ghazal: { style: 'classical ghazal, slow and unhurried', instruments: 'harmonium, tabla, sarangi', groove: 'sparse intimate setting', vocal: 'unhurried vocal with graceful ornaments' },
+  filmiGhazal: { style: 'Bollywood film ghazal, slow', instruments: 'lush strings, bansuri flute, santoor, tabla', groove: 'gentle sway', vocal: 'tender romantic vocal' },
+  modernGhazal: { style: 'modern ghazal, mellow', instruments: 'piano, soft synth pads, acoustic guitar, light tabla', groove: 'gentle groove', vocal: 'smooth intimate vocal' },
+  sufiGhazal: { style: 'sufi ghazal', instruments: 'harmonium, dholak, tabla, hand claps', groove: 'steady swaying groove', vocal: 'soulful devotional vocal' },
+  qawwali: { style: 'qawwali, rousing', instruments: 'harmonium, dholak, tabla, group hand claps', groove: 'rhythmic hand claps, builds in intensity', vocal: 'powerful full-throated devotional lead vocal with chorus responses' },
+  sufiRock: { style: 'sufi rock, high energy', instruments: 'distorted electric guitars, live drums, harmonium', groove: 'driving rock beat, hard-hitting drums', vocal: 'soaring powerful soulful vocal' },
+  bhangra: { style: 'Punjabi bhangra, fast and high energy', instruments: 'dhol, tumbi, hand claps', groove: 'pounding double-time dhol beat, dance floor energy', vocal: 'loud high-energy Punjabi folk vocal with shouted ad-libs' },
+  punjabiPop: { style: 'Punjabi pop, upbeat', instruments: 'tumbi hook, dhol, 808 bass, crisp drums', groove: 'bouncy danceable groove', vocal: 'confident catchy Punjabi vocal' },
+  garba: { style: 'Gujarati garba folk dance, festive and lively', instruments: 'dhol, dholak, hand claps, shehnai', groove: 'energetic circular dance rhythm', vocal: 'festive group vocal' },
+  rajasthaniFolk: { style: 'Rajasthani folk', instruments: 'sarangi, dholak, khartal, morchang', groove: 'lively folk rhythm', vocal: 'earthy full-throated folk vocal' },
+  baul: { style: 'Bengali baul folk', instruments: 'ektara, dotara, khol, flute', groove: 'swaying rustic rhythm', vocal: 'free heartfelt folk vocal' },
+  indieFolk: { style: 'indie folk', instruments: 'acoustic guitar, banjo, soft drums', groove: 'organic warm sound', vocal: 'warm intimate vocal' },
+  hindustani: { style: 'Hindustani classical', instruments: 'tanpura, tabla, harmonium, sarangi', groove: 'raga-based', vocal: 'classical vocal with ornaments and taans' },
+  thumri: { style: 'thumri, semi-classical, slow and lilting', instruments: 'harmonium, tabla, sarangi', vocal: 'expressive romantic vocal with graceful ornaments' },
+  bhajan: { style: 'bhajan, Hindu devotional song', instruments: 'harmonium, tabla, manjira, flute', groove: 'peaceful steady rhythm', vocal: 'peaceful devotional vocal' },
+  indianFusion: { style: 'Indian classical fusion', instruments: 'sitar, tabla, electric bass, synth pads', groove: 'groovy rhythm', vocal: 'expressive vocal with Indian ornaments' },
+  softRock: { style: 'soft rock', instruments: 'clean electric guitar, piano, gentle drums', groove: 'steady mid-tempo groove', vocal: 'warm vocal' },
+  rock: { style: 'rock, high energy', instruments: 'distorted electric guitars, bass guitar, live drums', groove: 'driving guitar riffs, hard-hitting drums, loud and powerful', vocal: 'powerful belted rock vocal' },
+  acoustic: { style: 'acoustic', instruments: 'fingerpicked guitar, soft percussion', groove: 'warm natural sound', vocal: 'intimate vocal' },
+  country: { style: 'country', instruments: 'acoustic guitar, steel guitar, fiddle', groove: 'steady country groove', vocal: 'storytelling country vocal' },
+  blues: { style: 'blues', instruments: 'electric guitar, harmonica, organ', groove: 'shuffle groove', vocal: 'raw soulful vocal' },
+  lofi: { style: 'lo-fi, mellow beat', instruments: 'warm keys', groove: 'dusty laid-back drums, vinyl texture', vocal: 'soft relaxed vocal' },
+  rnb: { style: 'R&B, smooth groove', instruments: 'electric piano, deep bass', groove: 'laid-back groove', vocal: 'silky soulful vocal' },
+  hipHop: { style: 'hip-hop', instruments: '808 bass, crisp drums', groove: 'hard-hitting head-nodding beat', vocal: 'rhythmic rap vocal, sung hook' },
+  jazz: { style: 'jazz, smooth swing feel', instruments: 'piano, double bass, brushed drums, saxophone', vocal: 'smooth vocal' },
+  reggae: { style: 'reggae', instruments: 'offbeat guitar skank, deep bass, organ', groove: 'one-drop rhythm', vocal: 'laid-back vocal' },
 };
 
 /** Caption words for instruments whose name alone is ambiguous to the model. */
@@ -248,12 +248,15 @@ function listWords(items: readonly string[]): string {
   return items.length < 2 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
+/** Genres no longer offered (old rows): their name and a plain vocal. */
+const genreWords = (genre: Song['genre']) => GENRE_CAPTION[genre] ?? { style: genre, vocal: 'expressive lead vocal' };
+
 /** The genre part of the caption, with the user's instruments in place of the genre's defaults. */
 function genreCaption(song: Pick<Song, 'genre' | 'instruments'>): string {
-  const g = GENRE_CAPTION[song.genre] ?? { style: song.genre };
+  const g = genreWords(song.genre);
   const chosen = [...new Set(song.instruments ?? [])].map((i) => INSTRUMENT_WORDS[i] ?? i);
   const instruments = chosen.length ? `featuring ${listWords(chosen)}` : g.instruments;
-  return [g.style, instruments, g.rest].filter(Boolean).join(', ');
+  return [g.style, instruments, g.groove].filter(Boolean).join(', ');
 }
 
 /**
@@ -284,6 +287,22 @@ const AUTO_RHYTHM: Partial<Record<Genre, Exclude<Rhythm, 'auto'>>> = {
 };
 
 const LIGHT_CAPTION = 'light and soft arrangement, gentle intimate vocal, sparse instrumentation, minimal percussion';
+/** Light on a high-energy genre: fewer layers, but the beat and tempo stay (a lighter rock song, not a soft acoustic one). */
+const LIGHT_DRIVING_CAPTION = 'lighter stripped-back arrangement, fewer layers, the beat keeps driving';
+
+/**
+ * Mood words on a high-energy genre: the feeling without the slowness ("sad mood" on rock asks for
+ * a ballad; "bittersweet mood" keeps the band playing).
+ */
+const DRIVING_MOOD: Record<Mood, string> = {
+  happy: 'joyful',
+  sad: 'bittersweet',
+  romantic: 'passionate',
+  energetic: 'energetic',
+  calm: 'confident',
+  nostalgic: 'nostalgic',
+  hopeful: 'uplifting',
+};
 
 /** The song's rhythm with `auto` resolved for its genre (undefined: plain 4/4). */
 export function songRhythm(song: Pick<Song, 'rhythm' | 'genre'>): Exclude<Rhythm, 'auto'> | undefined {
@@ -310,14 +329,23 @@ export function keyScale(key: string): string {
 }
 
 /**
- * Style caption: genre (with the chosen instruments), rhythm, light feel, mood, voices. The light
+ * Style caption: genre (style, chosen instruments, groove), rhythm, light feel, the genre's way of
+ * singing, mood, duet voices. The genre comes first and its energy wins: on a high-energy genre the
+ * mood and the light option are worded so they colour the song without slowing it down. The light
  * wording stays even with many instruments, so they are played softly rather than dropped.
  */
 export function caption(song: Song): string {
-  const voices = song.isDuet ? 'male and female duet vocals, alternating lines' : 'expressive lead vocal';
+  const driving = isHighEnergy(song.genre);
   const lang = song.language === 'english' ? '' : `, ${song.language === 'hinglish' ? 'Hindi and English' : song.language[0].toUpperCase() + song.language.slice(1)} lyrics`;
   const rhythm = songRhythm(song);
-  const parts = [genreCaption(song), rhythm && RHYTHM_STYLE[rhythm].caption, song.light && LIGHT_CAPTION, `${song.mood} mood`, voices];
+  const parts = [
+    genreCaption(song),
+    rhythm && RHYTHM_STYLE[rhythm].caption,
+    song.light && (driving ? LIGHT_DRIVING_CAPTION : LIGHT_CAPTION),
+    genreWords(song.genre).vocal,
+    `${driving ? (DRIVING_MOOD[song.mood] ?? song.mood) : song.mood} mood`,
+    song.isDuet && 'male and female duet vocals, alternating lines',
+  ];
   return `${parts.filter(Boolean).join(', ')}${lang}`;
 }
 
@@ -357,7 +385,8 @@ export function text2musicParams(song: Song): Record<string, unknown> {
     prompt: caption(song),
     lyrics: lyricsText(song),
     vocal_language: ACESTEP_LANGUAGE[song.language],
-    bpm: Math.round(clamp(song.bpm, 30, 300)),
+    // Always inside the genre's tempo range (tempo.ts), whatever the song was saved with.
+    bpm: Math.round(clamp(songBpm(song), 30, 300)),
     key_scale: keyScale(song.key),
     ...(timeSignature(song) ? { time_signature: timeSignature(song) } : {}),
     audio_duration: Math.round(clamp(song.durationMs / 1000, 10, 600)),
