@@ -1,0 +1,54 @@
+{
+  "family": "classical",
+  "description": "Ghazal, sufi ghazal, qawwali, Hindustani, thumri, bhajan, Indian classical fusion.",
+  "genres": [
+    "ghazal",
+    "sufiGhazal",
+    "qawwali",
+    "hindustani",
+    "thumri",
+    "bhajan",
+    "indianFusion"
+  ],
+  "trainer": "fixed",
+  "model_variant": "turbo",
+  "max_duration": 240,
+  "adapter": {
+    "type": "lora",
+    "rank": 64,
+    "alpha": 128,
+    "dropout": 0.1,
+    "target_modules": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj"
+    ],
+    "attention_type": "both"
+  },
+  "train": {
+    "learning_rate": 0.0001,
+    "epochs": null,
+    "auto_epochs": {
+      "target_sample_passes": 1700,
+      "min": 20,
+      "max": 120
+    },
+    "batch_size": 1,
+    "gradient_accumulation": 4,
+    "warmup_steps": 30,
+    "weight_decay": 0.01,
+    "max_grad_norm": 1.0,
+    "optimizer": "adamw",
+    "scheduler": "cosine",
+    "cfg_ratio": 0.15,
+    "gradient_checkpointing": true,
+    "offload_encoder": true,
+    "save_every": 10,
+    "seed": 42
+  },
+  "inference": {
+    "shift": 3.0,
+    "inference_steps": 8
+  }
+}
