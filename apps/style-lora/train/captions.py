@@ -8,7 +8,7 @@ against acestep.ts, so a change there fails the test until this file follows.
 
 Differences from caption(), because the dataset knows other things than a SongMate song:
 - no mood and no "light" words (the manifest has neither);
-- the singer's gender is named ("expressive male lead vocal"); duets use SongMate's words;
+- the singer's gender is named after the genre's vocal words ("male lead vocal"); duets use SongMate's words;
 - the era is added ("2010s sound") unless it is already in the genre's style words.
 """
 
@@ -17,44 +17,44 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-# Same entries as GENRE_CAPTION in acestep.ts: genre id -> (style, default instruments, rest).
-GENRE_CAPTION: dict[str, tuple[str, Optional[str], Optional[str]]] = {
-    "pop": ("catchy pop", None, None),
-    "bollywood": ("Bollywood film song", "tabla, strings, acoustic guitar", None),
-    "acoustic": ("acoustic", "fingerpicked guitar, soft percussion", None),
-    "rnb": ("R&B, smooth groove", "electric piano", None),
-    "rock": ("rock", "electric guitars, live drums", None),
-    "lofi": ("lo-fi, mellow beat", "warm keys", "vinyl texture"),
-    "edm": ("EDM", "synth leads", "four-on-the-floor beat"),
-    "ghazal": ("classical ghazal", "harmonium, tabla, sarangi", "unhurried vocal with graceful ornaments"),
-    "filmiGhazal": ("Bollywood film ghazal", "lush strings, bansuri flute, santoor, tabla", "tender romantic vocal"),
-    "modernGhazal": ("modern ghazal", "piano, soft synth pads, acoustic guitar, light tabla", "smooth vocal"),
-    "sufiGhazal": ("sufi ghazal", "harmonium, dholak, tabla, hand claps", "soulful devotional vocal"),
-    "dancePop": ("dance pop, bright and upbeat", "synths, punchy drums", None),
-    "house": ("house music", "deep bass, piano stabs", "four-on-the-floor beat, soulful lead vocal singing throughout"),
-    "disco": ("disco, funky groove", "rhythm guitar, strings, slap bass", "four-on-the-floor beat"),
-    "bollywoodRomantic": ("romantic Bollywood ballad", "strings, piano, acoustic guitar, soft tabla", "tender heartfelt vocal"),
-    "bollywoodDance": ("Bollywood dance number, festive", "dhol, synths, brass, claps", "energetic vocal"),
-    "bollywood90s": ("1990s Bollywood film song", "violins, dholak, flute, keyboards", "melodious playback vocal"),
-    "retroBollywood": ("retro 1960s Bollywood film song", "vintage strings, accordion, bongos, tabla", "classic playback vocal"),
-    "qawwali": ("qawwali", "harmonium, dholak, tabla, group hand claps", "powerful devotional lead vocal with chorus responses"),
-    "sufiRock": ("sufi rock", "electric guitars, live drums, harmonium", "soaring soulful vocal"),
-    "bhangra": ("Punjabi bhangra", "dhol, tumbi, hand claps", "high-energy folk vocal"),
-    "punjabiPop": ("Punjabi pop", "tumbi hook, 808 bass, crisp drums", "catchy vocal"),
-    "garba": ("Gujarati garba folk dance", "dhol, dholak, hand claps, shehnai", "festive group vocal"),
-    "rajasthaniFolk": ("Rajasthani folk", "sarangi, dholak, khartal, morchang", "earthy folk vocal"),
-    "baul": ("Bengali baul folk", "ektara, dotara, khol, flute", "free heartfelt folk vocal"),
-    "indieFolk": ("indie folk", "acoustic guitar, banjo, soft drums", "warm intimate vocal"),
-    "hindustani": ("Hindustani classical", "tanpura, tabla, harmonium, sarangi", "raga-based vocal with ornaments"),
-    "thumri": ("thumri, semi-classical", "harmonium, tabla, sarangi", "expressive romantic vocal with graceful ornaments"),
-    "bhajan": ("bhajan, Hindu devotional song", "harmonium, tabla, manjira, flute", "peaceful devotional vocal"),
-    "indianFusion": ("Indian classical fusion", "sitar, tabla, electric bass, synth pads", None),
-    "softRock": ("soft rock", "clean electric guitar, piano, gentle drums", "warm vocal"),
-    "country": ("country", "acoustic guitar, steel guitar, fiddle", "storytelling vocal"),
-    "blues": ("blues", "electric guitar, harmonica, organ", "raw soulful vocal"),
-    "hipHop": ("hip-hop, rap vocal", "808 bass, crisp drums", None),
-    "jazz": ("jazz, smooth swing feel", "piano, double bass, brushed drums, saxophone", "smooth vocal"),
-    "reggae": ("reggae", "offbeat guitar, deep bass, organ", "laid-back vocal"),
+# Same entries as GENRE_CAPTION in acestep.ts: genre id -> (style, default instruments, groove, vocal).
+GENRE_CAPTION: dict[str, tuple[str, Optional[str], Optional[str], str]] = {
+    "pop": ("catchy modern pop, upbeat", "bright synths, punchy drums, bass", "steady pop groove, polished production, big hook", "clear confident pop vocal"),
+    "dancePop": ("dance pop, bright and upbeat, high energy", "synths, punchy drums", "driving four-on-the-floor beat, club energy", "bright energetic vocal"),
+    "edm": ("EDM, festival energy", "synth leads, big supersaw chords", "pounding four-on-the-floor kick, build-ups and drops", "powerful anthemic vocal"),
+    "house": ("house music, dancefloor energy", "deep bass, piano stabs", "four-on-the-floor beat, steady pulsing groove", "soulful lead vocal singing throughout"),
+    "disco": ("disco, funky groove, upbeat", "rhythm guitar, strings, slap bass", "four-on-the-floor beat, open hi-hats, danceable", "soulful upbeat vocal"),
+    "bollywood": ("Bollywood film song", "tabla, strings, acoustic guitar", "melodic film orchestration, flowing rhythm", "melodious playback vocal"),
+    "bollywoodRomantic": ("romantic Bollywood ballad, slow and tender", "strings, piano, acoustic guitar, soft tabla", "gentle lush arrangement", "soft breathy tender vocal, heartfelt"),
+    "bollywoodDance": ("Bollywood dance number, festive, high energy", "dhol, synths, brass, claps", "pounding dance beat, party anthem", "loud energetic vocal with chant-along hooks"),
+    "bollywood90s": ("1990s Bollywood film song", "violins, dholak, flute, keyboards", "bouncy dholak groove", "melodious playback vocal"),
+    "retroBollywood": ("retro 1960s Bollywood film song", "vintage strings, accordion, bongos, tabla", "swinging vintage groove", "classic playback vocal"),
+    "ghazal": ("classical ghazal, slow and unhurried", "harmonium, tabla, sarangi", "sparse intimate setting", "unhurried vocal with graceful ornaments"),
+    "filmiGhazal": ("Bollywood film ghazal, slow", "lush strings, bansuri flute, santoor, tabla", "gentle sway", "tender romantic vocal"),
+    "modernGhazal": ("modern ghazal, mellow", "piano, soft synth pads, acoustic guitar, light tabla", "gentle groove", "smooth intimate vocal"),
+    "sufiGhazal": ("sufi ghazal", "harmonium, dholak, tabla, hand claps", "steady swaying groove", "soulful devotional vocal"),
+    "qawwali": ("qawwali, rousing", "harmonium, dholak, tabla, group hand claps", "rhythmic hand claps, builds in intensity", "powerful full-throated devotional lead vocal with chorus responses"),
+    "sufiRock": ("sufi rock, high energy", "distorted electric guitars, live drums, harmonium", "driving rock beat, hard-hitting drums", "soaring powerful soulful vocal"),
+    "bhangra": ("Punjabi bhangra", "dhol, tumbi, hand claps", None, "high-energy folk vocal"),
+    "punjabiPop": ("Punjabi pop, upbeat", "tumbi hook, dhol, 808 bass, crisp drums", "bouncy danceable groove", "confident catchy Punjabi vocal"),
+    "garba": ("Gujarati garba folk dance, festive and lively", "dhol, dholak, hand claps, shehnai", "energetic circular dance rhythm", "festive group vocal"),
+    "rajasthaniFolk": ("Rajasthani folk", "sarangi, dholak, khartal, morchang", "lively folk rhythm", "earthy full-throated folk vocal"),
+    "baul": ("Bengali baul folk", "ektara, dotara, khol, flute", "swaying rustic rhythm", "free heartfelt folk vocal"),
+    "indieFolk": ("indie folk", "acoustic guitar, banjo, soft drums", "organic warm sound", "warm intimate vocal"),
+    "hindustani": ("Hindustani classical", "tanpura, tabla, harmonium, sarangi", "raga-based", "classical vocal with ornaments and taans"),
+    "thumri": ("thumri, semi-classical, slow and lilting", "harmonium, tabla, sarangi", None, "expressive romantic vocal with graceful ornaments"),
+    "bhajan": ("bhajan, Hindu devotional song", "harmonium, tabla, manjira, flute", "peaceful steady rhythm", "peaceful devotional vocal"),
+    "indianFusion": ("Indian classical fusion", "sitar, tabla, electric bass, synth pads", "groovy rhythm", "expressive vocal with Indian ornaments"),
+    "softRock": ("soft rock", "clean electric guitar, piano, gentle drums", "steady mid-tempo groove", "warm vocal"),
+    "rock": ("rock, high energy", "distorted electric guitars, bass guitar, live drums", "driving guitar riffs, hard-hitting drums, loud and powerful", "powerful belted rock vocal"),
+    "acoustic": ("acoustic", "fingerpicked guitar, soft percussion", "warm natural sound", "intimate vocal"),
+    "country": ("country", "acoustic guitar, steel guitar, fiddle", "steady country groove", "storytelling country vocal"),
+    "blues": ("blues", "electric guitar, harmonica, organ", "shuffle groove", "raw soulful vocal"),
+    "lofi": ("lo-fi, mellow beat", "warm keys", "dusty laid-back drums, vinyl texture", "soft relaxed vocal"),
+    "rnb": ("R&B, smooth groove", "electric piano, deep bass", "laid-back groove", "silky soulful vocal"),
+    "hipHop": ("hip-hop", "808 bass, crisp drums", "hard-hitting head-nodding beat", "rhythmic rap vocal, sung hook"),
+    "jazz": ("jazz, smooth swing feel", "piano, double bass, brushed drums, saxophone", None, "smooth vocal"),
+    "reggae": ("reggae", "offbeat guitar skank, deep bass, organ", "one-drop rhythm", "laid-back vocal"),
 }
 
 # RHYTHM_STYLE in acestep.ts: rhythm -> (caption words, ACE-Step time signature or None).
@@ -106,10 +106,15 @@ FAMILIES: dict[str, list[str]] = {
 }
 
 
+def genre_words(genre: str) -> tuple[str, Optional[str], Optional[str], str]:
+    """genreWords() of acestep.ts: a genre no longer offered gets its name and a plain vocal."""
+    return GENRE_CAPTION.get(genre, (genre, None, None, "expressive lead vocal"))
+
+
 def genre_caption(genre: str) -> str:
     """The genre part of SongMate's caption with the genre's default instruments."""
-    style, instruments, rest = GENRE_CAPTION.get(genre, (genre, None, None))
-    return ", ".join(p for p in (style, instruments, rest) if p)
+    style, instruments, groove, _ = genre_words(genre)
+    return ", ".join(p for p in (style, instruments, groove) if p)
 
 
 def song_rhythm(genre: str) -> Optional[str]:
@@ -149,12 +154,13 @@ def language_words(language: Optional[str]) -> str:
 
 
 def voice_words(vocal: Optional[str]) -> str:
+    """Who sings, after the genre's vocal words: SongMate's duet words, else the singer's gender."""
     v = (vocal or "").lower()
     if v == "duet":
         return "male and female duet vocals, alternating lines"  # caption() in acestep.ts
     if v in ("male", "female"):
-        return f"expressive {v} lead vocal"
-    return "expressive lead vocal"  # caption() in acestep.ts
+        return f"{v} lead vocal"
+    return ""
 
 
 def era_words(era: Optional[str], genre: str) -> str:
@@ -162,18 +168,19 @@ def era_words(era: Optional[str], genre: str) -> str:
     e = (era or "").strip()
     if not re.fullmatch(r"(19|20)\d0s", e):
         return ""
-    style = GENRE_CAPTION.get(genre, (genre, None, None))[0]
+    style = genre_words(genre)[0]
     if re.search(r"\d0s", style):
         return ""
     return f"{e} sound"
 
 
 def caption(genre: str, language: Optional[str], vocal: Optional[str], era: Optional[str], with_era: bool = True) -> str:
-    """Caption for one training song: genre, rhythm, voices, era, then the lyrics' language."""
+    """Caption for one training song: genre, rhythm, the genre's vocal, who sings, era, then the lyrics' language."""
     rhythm = song_rhythm(genre)
     parts = [
         genre_caption(genre),
         RHYTHM_STYLE[rhythm][0] if rhythm else "",
+        genre_words(genre)[3],
         voice_words(vocal),
         era_words(era, genre) if with_era else "",
     ]

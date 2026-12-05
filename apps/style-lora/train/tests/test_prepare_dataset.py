@@ -48,8 +48,8 @@ class CaptionParity(unittest.TestCase):
         block = _ts_block(self.src, "GENRE_CAPTION")
         ts = {}
         for m in re.finditer(r"^\s*(\w+):\s*\{(.*?)\},?\s*$", block, re.M):
-            fields = dict(re.findall(r"(style|instruments|rest):\s*'([^']*)'", m.group(2)))
-            ts[m.group(1)] = (fields.get("style"), fields.get("instruments"), fields.get("rest"))
+            fields = dict(re.findall(r"(style|instruments|groove|vocal):\s*'([^']*)'", m.group(2)))
+            ts[m.group(1)] = (fields.get("style"), fields.get("instruments"), fields.get("groove"), fields.get("vocal"))
         self.assertEqual(ts, captions.GENRE_CAPTION)
 
     def test_rhythm_tables(self):
@@ -74,20 +74,25 @@ class Captions(unittest.TestCase):
     def test_caption(self):
         self.assertEqual(
             captions.caption("sufiRock", "hindi", "male", "2010s"),
-            "sufi rock, electric guitars, live drums, harmonium, soaring soulful vocal, "
-            "expressive male lead vocal, 2010s sound, Hindi lyrics",
+            "sufi rock, high energy, distorted electric guitars, live drums, harmonium, driving rock beat, hard-hitting drums, "
+            "soaring powerful soulful vocal, male lead vocal, 2010s sound, Hindi lyrics",
         )
+        # SongMate's order: genre, rhythm, then the genre's vocal
         self.assertEqual(
             captions.caption("ghazal", "urdu", "duet", "1980s"),
-            "classical ghazal, harmonium, tabla, sarangi, unhurried vocal with graceful ornaments, "
-            "dadra taal, lilting 6/8 tabla groove, male and female duet vocals, alternating lines, 1980s sound, Urdu lyrics",
+            "classical ghazal, slow and unhurried, harmonium, tabla, sarangi, sparse intimate setting, "
+            "dadra taal, lilting 6/8 tabla groove, unhurried vocal with graceful ornaments, "
+            "male and female duet vocals, alternating lines, 1980s sound, Urdu lyrics",
         )
         # a decade already in the style is not repeated; English has no language words
         self.assertEqual(
             captions.caption("bollywood90s", "english", "female", "1990s"),
-            "1990s Bollywood film song, violins, dholak, flute, keyboards, melodious playback vocal, expressive female lead vocal",
+            "1990s Bollywood film song, violins, dholak, flute, keyboards, bouncy dholak groove, melodious playback vocal, female lead vocal",
         )
-        self.assertTrue(captions.caption("punjabiPop", "hinglish", "", "").endswith("expressive lead vocal, Hindi and English lyrics"))
+        # unknown singer: no voice words after the genre's vocal
+        self.assertTrue(captions.caption("punjabiPop", "hinglish", "", "").endswith("confident catchy Punjabi vocal, Hindi and English lyrics"))
+        # a genre with no groove words
+        self.assertEqual(captions.genre_caption("bhangra"), "Punjabi bhangra, dhol, tumbi, hand claps")
 
     def test_metas(self):
         self.assertEqual(captions.key_scale("E minor"), "E Minor")
