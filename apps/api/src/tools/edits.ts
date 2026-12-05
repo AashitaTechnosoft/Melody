@@ -55,7 +55,10 @@ function guess(ctx: ToolContext, seconds: number) {
   return (elapsed: number) => ctx.progress('Making the music', 15 + 70 * (1 - Math.exp(-elapsed / expected)));
 }
 
-async function edit(ace: AceStepClient, ctx: ToolContext, id: string, label: string, params: Record<string, unknown>) {
+/** The style the edit is made in, for its style LoRA: the song's (or the one asked for); none for a plain recording. */
+const styleOf = (ctx: ToolContext, p: Params): Genre | undefined => (ctx.song || p.genre ? described(ctx.song, p).genre : undefined);
+
+async function edit(ace: AceStepClient, ctx: ToolContext, id: string, label: string, params: Record<string, unknown>, genre?: Genre) {
   ctx.progress('Sending the audio', 8);
   const wav = join(ctx.dir, 'src.wav');
   await ctx.ffmpeg(['-i', ctx.input, '-c:a', 'pcm_s16le', wav]);
@@ -63,6 +66,7 @@ async function edit(ace: AceStepClient, ctx: ToolContext, id: string, label: str
     { batch_size: 1, audio_format: 'wav', thinking: false, use_cot_caption: false, use_cot_language: false, ...params },
     { bytes: new Uint8Array(await readFile(wav)), filename: 'src.wav', contentType: 'audio/wav' },
     guess(ctx, Number(params.audio_duration)),
+    genre,
   );
   ctx.progress('Saving', 92);
   const raw = join(ctx.dir, 'made.wav');
@@ -117,7 +121,7 @@ export function extendTool(ace: AceStepClient | undefined): Tool {
         // Starts a little early, so the new music grows out of the old instead of a fade or a silence.
         repainting_start: Math.max(0, Math.round((from - 1) * 10) / 10),
         repainting_end: end,
-      });
+      }, styleOf(ctx, p));
     },
   };
 }
@@ -134,7 +138,7 @@ export function remixTool(ace: AceStepClient | undefined): Tool {
         ...base(ctx, p, p.lyrics ? typedLines(p.lyrics).join('\n') : sourceLyrics(ctx, ctx.chain), ctx.seconds),
         task_type: 'cover',
         audio_cover_strength: p.strength,
-      });
+      }, styleOf(ctx, p));
     },
   };
 }
@@ -155,7 +159,7 @@ export function replaceTool(ace: AceStepClient | undefined): Tool {
         task_type: 'repaint',
         repainting_start: p.startMs / 1000,
         repainting_end: end,
-      });
+      }, styleOf(ctx, p));
     },
   };
 }
