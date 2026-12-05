@@ -17,6 +17,7 @@ import type {
   Idea,
   MidiData,
   Mood,
+  Part,
   PitchSample,
   ProgressPoint,
   SaveShayariInput,
@@ -571,6 +572,8 @@ export const api = {
   },
   updateSong: (id: string, patch: SongUpdate) => request<Song>("PUT", `/api/songs/${enc(id)}`, patch),
   deleteSong: (id: string) => request<void>("DELETE", `/api/songs/${enc(id)}`),
+  /** Who sings each line of a song from search, in line order (PUT /api/songs/:id/parts). 403 `sign_in_required` for the old shared guest. */
+  setSongParts: (id: string, parts: Part[]) => request<Song>("PUT", `/api/songs/${enc(id)}/parts`, { parts }),
   /** Hides the song from the lists (or brings it back). Nothing is deleted. */
   archiveSong: (id: string, archived: boolean) => request<Song>("PUT", `/api/songs/${enc(id)}/archive`, { archived }),
   /** The lyric picture's design (the web app's own shape; the server only keeps it). null clears it. */

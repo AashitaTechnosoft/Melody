@@ -81,6 +81,26 @@ export interface CatalogInfo {
   /** The video title as found, before any cleanup. */
   originalTitle: string;
   thumbnailUrl: string;
+  /** Who sings it, checked at import (songs imported before the check have none). */
+  voices?: CatalogVoices;
+}
+
+/** Who sings a song from search: a man, a woman, or a man and a woman. */
+export type VoiceKind = 'male' | 'female' | 'duet';
+
+/**
+ * Who sings a song from search. At import the song's details (title, channel, description, read by the
+ * AI) and its pitch each give an answer; when they agree the song is verified, otherwise the user is
+ * asked to confirm who sings which line. Saving the lines (PUT /api/songs/:id/parts) verifies it.
+ */
+export interface CatalogVoices {
+  /** As the song is set up now: its lines' parts follow this. */
+  kind: VoiceKind;
+  /** The singers' names, as found (may be empty). */
+  singers: string[];
+  verified: boolean;
+  /** Unverified only: what the song's details said, when it differs from `kind` (e.g. a duet whose lines the pitch couldn't split). */
+  expected?: VoiceKind;
 }
 
 /** One result of GET /api/catalog/search?q=. */

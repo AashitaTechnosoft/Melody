@@ -1,7 +1,7 @@
-/** The versions a catalog song can be sung in (port of apps/mobile/lib/ui/widgets/version_picker.dart). */
+/** The versions a song can be sung in (port of apps/mobile/lib/ui/widgets/version_picker.dart). */
 import type { Part, SingChoice, Song, VoiceProfile } from "@songmate/shared";
 
-/** Male ↔ female version of a solo song: a male original is sung by a woman 5 semitones up, and the reverse. */
+/** Male ↔ female version of a solo song made in SongMate: a male original is sung by a woman 5 semitones up, and the reverse. */
 export const GENDER_SHIFT = 5;
 
 export interface SingVersion {
@@ -17,8 +17,10 @@ export interface SingVersion {
   original: boolean;
 }
 
-/** Who sings a solo song: most of its male/female lines, else whichever vocal track exists, else male. */
+/** Who sings a solo song: as checked at import, else most of its male/female lines, else whichever vocal track exists, else male. */
 export function soloSinger(song: Song): "male" | "female" {
+  const kind = song.catalog?.voices?.kind;
+  if (kind === "male" || kind === "female") return kind;
   let male = 0;
   let female = 0;
   for (const l of song.lines) {
@@ -29,7 +31,11 @@ export function soloSinger(song: Song): "male" | "female" {
   return song.audio?.femaleVocal && !song.audio.maleVocal ? "female" : "male";
 }
 
-/** A duet: male, female or both parts, original key. A solo: the original first, then the other voice, shifted. */
+/**
+ * A duet: male, female or both parts, original key. A solo from search: only its singer's version, as recorded:
+ * a song with only a male part offers no female part (the studio can still change the key). A solo made in
+ * SongMate: the original first, then the other voice, shifted.
+ */
 export function singVersions(song: Song): SingVersion[] {
   if (song.isDuet)
     return [
@@ -39,8 +45,10 @@ export function singVersions(song: Song): SingVersion[] {
     ];
   const singer = soloSinger(song);
   const male = singer === "male";
+  const original: SingVersion = { id: singer, label: male ? "Male version" : "Female version", caption: `Original key, as ${male ? "he" : "she"} sings it`, choice: "solo", transpose: 0, voice: singer, original: true };
+  if (song.source === "catalog") return [original];
   return [
-    { id: singer, label: male ? "Male version" : "Female version", caption: `Original key, as ${male ? "he" : "she"} sings it`, choice: "solo", transpose: 0, voice: singer, original: true },
+    original,
     {
       id: male ? "female" : "male",
       label: male ? "Female version" : "Male version",

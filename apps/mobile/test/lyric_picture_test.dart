@@ -106,7 +106,8 @@ void main() {
       'You sing her lines, your partner sings his',
       'You sing every line',
     ]);
-    final solo = singVersionsFor(catalogSong(parts: [Part.male]));
+    final solo = singVersionsFor(Song.fromJson(songJson(source: 'ai', parts: ['male'])));
+    expect(solo, hasLength(2));
     expect(songMateVersionCaption(solo.first), 'Original key');
     expect(songMateVersionCaption(solo.last), solo.last.caption);
   });

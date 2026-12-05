@@ -134,6 +134,9 @@ export const HistoryQuerySchema = z.object({
 /** GET /api/catalog/search?q= */
 export const CatalogSearchQuerySchema = z.object({ q: z.string().trim().min(2).max(120) });
 
+/** PUT /api/songs/:id/parts: who sings each line of a song from search, in line order. */
+export const SongPartsBodySchema = z.object({ parts: z.array(PartSchema).min(1).max(2000) });
+
 /** POST /api/catalog/songs: a YouTube video id (11 characters). */
 export const CatalogImportBodySchema = z.object({ videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/, 'Not a valid video id.') });
 

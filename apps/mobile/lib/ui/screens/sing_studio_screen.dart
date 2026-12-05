@@ -11,6 +11,7 @@ import '../../audio/synth.dart';
 import '../../audio/stem_player.dart';
 import '../../audio/take_recorder.dart';
 import '../../core/core.dart';
+import '../../core/vocal_spans.dart';
 import '../../state/app_store.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
@@ -71,6 +72,16 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
   /// Speed of the one-tap Slow button: the slowest the player goes.
   static const _slowTempo = 0.75;
 
+  /// Vocal stem volumes for one part of a song from search: the other
+  /// singer's lines at full volume, your own as a quiet guide (the same
+  /// guide-to-partner balance as the web player's 0.25 / 0.9).
+  static const _vocalFull = 1.0;
+  static const _vocalGuide = 0.28;
+
+  /// Half the web player's 40 ms volume ramp, in audio ms: the vocal volume
+  /// switches this far either side of a span, where the ramp is halfway.
+  static const _vocalSwitchLeadMs = 20.0;
+
   Song? _song;
   late int _transpose;
   late double _tempo;
@@ -110,6 +121,11 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
 
   // Audio.
   var _player = StemPlayer();
+
+  /// When you sing one part of a song from search: the stretches of song
+  /// time where the vocal stems play at the guide level (see [ownVocalSpans]).
+  /// Null for every other song and choice.
+  List<VocalSpan>? _vocalSpans;
   final _mic = MicPitchStream();
   late final _recorder = TakeRecorder(sampleRate: _mic.sampleRate);
   StreamSubscription<PitchReading>? _micSub;
@@ -160,6 +176,10 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
       _lineKeys[l.id] = GlobalKey();
     }
     _words = [for (final l in song.lines) wordTimings(l)];
+    final choice = widget.args.choice;
+    _vocalSpans = song.source == SongSource.catalog && (choice == SingChoice.male || choice == SingChoice.female)
+        ? ownVocalSpans(song.lines, choice)
+        : null;
     final loop = _loopLine;
     if (loop != null) _setClock(_loopStart(loop).toDouble());
     // Show the first line to sing before the music starts.
@@ -191,6 +211,15 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
   List<String>? _stemUrls(SongAudio? a) {
     final inst = a?.instrumental;
     if (a == null || inst == null) return null;
+    final api = AppScope.read(context).api;
+    if (_vocalSpans != null) {
+      // One part of a song from search: newer imports keep one whole vocal
+      // with both singers on it, older ones split it by part. Every vocal
+      // plays, turned down to the guide level line by line ([_syncVocals]).
+      final vocals = [a.maleVocal, a.femaleVocal].whereType<String>().toSet();
+      if (vocals.isEmpty) return null;
+      return [inst, ...vocals].map(api.resolveMediaUrl).toList();
+    }
     final partner = switch (widget.args.choice) {
       SingChoice.male => [a.femaleVocal],
       SingChoice.female => [a.maleVocal],
@@ -207,7 +236,6 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
             SingChoice.both || SingChoice.solo => all.isEmpty ? const <String?>[null] : all,
           };
     if (partner.contains(null) || own.contains(null)) return null;
-    final api = AppScope.read(context).api;
     return [inst, ...partner.cast<String>(), ...own.cast<String>()].map(api.resolveMediaUrl).toList();
   }
 
@@ -289,6 +317,7 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
     // so the same position maps straight across.
     final old = _player;
     _player = next;
+    _syncVocals(_phase == _Phase.playing ? _songMs : _now.value);
     if (_phase == _Phase.playing) {
       _ignoreResyncUntil = DateTime.now().millisecondsSinceEpoch + 900;
       await next.playFrom(_audioPos(_songMs));
@@ -312,6 +341,18 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
 
   Duration _audioPos(double songMs) => Duration(milliseconds: math.max(0, songMs / _tempo).round());
 
+  /// Sets the vocal stems' volume for song time [songMs] when [_vocalSpans]
+  /// apply: the guide level (silent with the guide off) inside your spans,
+  /// full outside. Called every frame; the player only acts when it changes.
+  void _syncVocals(double songMs) {
+    final spans = _vocalSpans;
+    if (spans == null || !_player.usingStems) return;
+    // The lead is in audio time, so it covers more song time when faster.
+    final lead = _vocalSwitchLeadMs * _tempo;
+    final inside = spans.any((s) => songMs >= s.startMs - lead && songMs < s.endMs + lead);
+    unawaited(_player.setVocalVolume(inside ? (_guide ? _vocalGuide : 0) : _vocalFull));
+  }
+
   void _onTick(Duration _) {
     final song = _song;
     if (song == null || _phase != _Phase.playing) return;
@@ -332,6 +373,7 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
     }
     _now.value = t;
 
+    _syncVocals(t);
     _syncActive(t);
     _maybeResync(t);
   }
@@ -488,6 +530,7 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
     _sw.start();
     _singWatch.start();
     if (!_ticker.isActive) _ticker.start();
+    _syncVocals(_songMs);
     await _player.playFrom(_audioPos(_songMs));
   }
 

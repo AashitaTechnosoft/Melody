@@ -2,9 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { detectPitch } from './pitch.ts';
 import { classifyVoice, hzToMidi, midiToHz, midiToName, bestTranspose, transposeKey } from './music.ts';
-import { scoreTake } from './scoring.ts';
+import { scoreTake, ownVocalSpans } from './scoring.ts';
 import { mockSongs, newSong, buildLines } from './mock.ts';
-import type { PitchSample } from './types.ts';
+import type { LyricLine, Part, PitchSample } from './types.ts';
 
 function sine(hz: number, sr = 44100, n = 2048): Float32Array {
   const b = new Float32Array(n);
@@ -58,4 +58,36 @@ test('a new song has no ready-made lyrics; the lines it is given get melody', ()
   assert.equal(s.thoughts, 'Summer nights with friends');
   const lines = buildLines(s.id, [{ section: 'verse', part: 'male', text: 'Warm streets and open skies' }], s.bpm);
   assert.ok(lines.every((l) => l.notes.length >= 3));
+});
+
+test('ownVocalSpans: the user\'s lines with room either side, never into a partner line', () => {
+  const line = (part: Part, startMs: number, endMs: number): LyricLine =>
+    ({ id: `${part}-${startMs}`, section: 'verse', text: 'la', part, startMs, endMs, notes: [] }) as LyricLine;
+  const lines = [
+    line('both', 5000, 6000),
+    line('male', 2100, 3000),
+    line('female', 1200, 2000),
+    line('male', 0, 1000),
+    line('male', 3200, 4000),
+    line('male', 7000, 7000), // untimed, ignored
+  ];
+  // Unsorted input; cut short at the partner line; joined across a short gap; "both" lines are the user's too.
+  assert.deepEqual(ownVocalSpans(lines, 'male'), [
+    { startMs: 0, endMs: 1200 },
+    { startMs: 2000, endMs: 4250 },
+    { startMs: 4850, endMs: 6250 },
+  ]);
+  assert.deepEqual(ownVocalSpans(lines, 'female'), [
+    { startMs: 1050, endMs: 2100 },
+    { startMs: 4850, endMs: 6250 },
+  ]);
+  // Close lines with a partner line between them stay apart.
+  const tight = [line('male', 0, 1000), line('female', 1050, 1150), line('male', 1200, 2000)];
+  assert.deepEqual(ownVocalSpans(tight, 'male'), [
+    { startMs: 0, endMs: 1050 },
+    { startMs: 1150, endMs: 2250 },
+  ]);
+  // Singing the whole song: one span over everything.
+  assert.deepEqual(ownVocalSpans(tight, 'solo'), [{ startMs: 0, endMs: 2250 }]);
+  assert.deepEqual(ownVocalSpans([], 'male'), []);
 });

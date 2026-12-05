@@ -345,11 +345,16 @@ class CatalogInfo {
   final String originalTitle;
   final String thumbnailUrl;
 
+  /// Who sings the song, as checked at import. Null on songs imported before
+  /// the check existed.
+  final CatalogVoices? voices;
+
   const CatalogInfo({
     required this.videoId,
     required this.artist,
     required this.originalTitle,
     required this.thumbnailUrl,
+    this.voices,
   });
 
   factory CatalogInfo.fromJson(Map<String, dynamic> j) => CatalogInfo(
@@ -357,6 +362,7 @@ class CatalogInfo {
     artist: j['artist'] as String? ?? '',
     originalTitle: j['originalTitle'] as String? ?? '',
     thumbnailUrl: j['thumbnailUrl'] as String? ?? '',
+    voices: CatalogVoices.tryParse(j['voices']),
   );
 
   Map<String, dynamic> toJson() => {
@@ -364,6 +370,67 @@ class CatalogInfo {
     'artist': artist,
     'originalTitle': originalTitle,
     'thumbnailUrl': thumbnailUrl,
+    if (voices != null) 'voices': voices!.toJson(),
+  };
+}
+
+/// Who sings a song from search: a man, a woman, or a man and a woman.
+enum VoiceKind {
+  male,
+  female,
+  duet;
+
+  /// Null for anything else (an unknown value from a newer server).
+  static VoiceKind? tryParse(Object? v) {
+    for (final k in values) {
+      if (k.name == v) return k;
+    }
+    return null;
+  }
+
+  String toJson() => name;
+}
+
+/// Who sings a song from search. At import the song's details and its pitch
+/// each give an answer; when they agree the song is [verified], otherwise the
+/// user is asked to confirm who sings which line. Saving the lines
+/// (`PUT /api/songs/:id/parts`) verifies it.
+class CatalogVoices {
+  /// As the song is set up now: its lines' parts follow this.
+  final VoiceKind kind;
+
+  /// The singers' names, as found (may be empty).
+  final List<String> singers;
+  final bool verified;
+
+  /// Unverified only: what the song's details said, when it differs from
+  /// [kind] (e.g. a duet whose lines the pitch couldn't split).
+  final VoiceKind? expected;
+
+  const CatalogVoices({required this.kind, this.singers = const [], this.verified = false, this.expected});
+
+  /// Null when [v] is not a voices object with a known `kind`.
+  static CatalogVoices? tryParse(Object? v) {
+    if (v is! Map) return null;
+    final kind = VoiceKind.tryParse(v['kind']);
+    if (kind == null) return null;
+    final singers = v['singers'];
+    return CatalogVoices(
+      kind: kind,
+      singers: singers is List ? [for (final s in singers) if (s is String) s] : const [],
+      verified: v['verified'] == true,
+      expected: VoiceKind.tryParse(v['expected']),
+    );
+  }
+
+  factory CatalogVoices.fromJson(Map<String, dynamic> j) =>
+      tryParse(j) ?? (throw FormatException('Unknown voices kind: ${j['kind']}'));
+
+  Map<String, dynamic> toJson() => {
+    'kind': kind.toJson(),
+    'singers': singers,
+    'verified': verified,
+    if (expected != null) 'expected': expected!.toJson(),
   };
 }
 

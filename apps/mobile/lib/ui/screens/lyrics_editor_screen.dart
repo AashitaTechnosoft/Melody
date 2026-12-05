@@ -201,9 +201,8 @@ class _LyricsEditorScreenState extends State<LyricsEditorScreen> {
   }
 
   void _cyclePart(int i) {
-    const next = {Part.male: Part.female, Part.female: Part.both, Part.both: Part.male};
     final lines = [..._song!.lines];
-    lines[i] = lines[i].copyWith(part: next[lines[i].part]);
+    lines[i] = lines[i].copyWith(part: nextPart(lines[i].part));
     _setLines(lines);
     _commit();
   }

@@ -49,7 +49,7 @@ Future<void> _pumpDetail(WidgetTester tester, Map<String, dynamic> song) async {
 }
 
 void main() {
-  testWidgets('a generated solo song offers the same versions as a found one', (tester) async {
+  testWidgets('a generated solo song offers its own version and the other voice, shifted', (tester) async {
     await _pumpDetail(tester, songJson(source: 'ai', parts: ['male', 'male']));
     expect(find.text('Which part will you sing?'), findsOneWidget);
     final picker = tester.widget<VersionPicker>(find.byType(VersionPicker));

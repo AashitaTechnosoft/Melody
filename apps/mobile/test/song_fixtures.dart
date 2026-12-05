@@ -9,6 +9,7 @@ Map<String, dynamic> songJson({
   String source = 'catalog',
   List<String> parts = const [],
   Map<String, dynamic>? audio,
+  Map<String, dynamic>? voices,
 }) => {
   'id': id,
   'title': title,
@@ -29,6 +30,7 @@ Map<String, dynamic> songJson({
       'artist': 'Arijit Singh',
       'originalTitle': 'Tum Hi Ho - Aashiqui 2',
       'thumbnailUrl': 'https://i.ytimg.com/vi/vid1/hqdefault.jpg',
+      'voices': ?voices,
     },
   'instruments': <String>[],
   'ownVoice': false,
@@ -51,5 +53,9 @@ Map<String, dynamic> songJson({
 };
 
 /// A parsed catalog song with one lyric line per entry of [parts].
-Song catalogSong({bool isDuet = false, List<Part> parts = const [], Map<String, dynamic>? audio}) =>
-    Song.fromJson(songJson(isDuet: isDuet, parts: [for (final p in parts) p.name], audio: audio));
+Song catalogSong({
+  bool isDuet = false,
+  List<Part> parts = const [],
+  Map<String, dynamic>? audio,
+  Map<String, dynamic>? voices,
+}) => Song.fromJson(songJson(isDuet: isDuet, parts: [for (final p in parts) p.name], audio: audio, voices: voices));

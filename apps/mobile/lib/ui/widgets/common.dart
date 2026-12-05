@@ -374,14 +374,24 @@ class GradientText extends StatelessWidget {
   );
 }
 
+/// The part a [PartTag] tap moves to: male → female → both → male.
+Part nextPart(Part p) => switch (p) {
+  Part.male => Part.female,
+  Part.female => Part.both,
+  Part.both => Part.male,
+};
+
 /// Quiet outlined tag: a part-coloured dot plus the part name (web
-/// `PartTag`). Tap to cycle when [onTap] is set.
+/// `PartTag`). Tap to cycle (see [nextPart]) when [onTap] is set.
 class PartTag extends StatelessWidget {
-  const PartTag(this.part, {super.key, this.onTap, this.compact = false});
+  const PartTag(this.part, {super.key, this.onTap, this.compact = false, this.label});
 
   final Part part;
   final VoidCallback? onTap;
   final bool compact;
+
+  /// Shown instead of the part's name (e.g. "Him" / "Her").
+  final String? label;
 
   @override
   Widget build(BuildContext context) {
@@ -401,7 +411,7 @@ class PartTag extends StatelessWidget {
           ),
           SizedBox(width: compact ? 4 : 6),
           Text(
-            partLabel[part]!,
+            label ?? partLabel[part]!,
             style: TextStyle(color: c.text, fontWeight: FontWeight.w500, fontSize: compact ? 11 : 12),
           ),
           if (onTap != null) ...[

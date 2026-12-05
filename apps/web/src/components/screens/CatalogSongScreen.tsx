@@ -3,22 +3,23 @@
 import { useEffect, useId, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Loader2, Mic } from "lucide-react";
-import type { Song } from "@songmate/shared";
+import { ArrowLeft, BadgeCheck, Loader2, Mic } from "lucide-react";
+import type { CatalogVoices, Song } from "@songmate/shared";
 import { api, ApiError, errorMessage, type JobView } from "@/lib/api";
 import { cacheSong, catalogSongFor, keys, useSongs, useVoiceProfile } from "@/lib/data";
 import { invalidate } from "@/lib/query";
 import { singHref } from "@/lib/songs";
-import { defaultVersion, singVersions, type SingVersion } from "@/lib/versions";
+import { defaultVersion, singVersions, soloSinger, type SingVersion } from "@/lib/versions";
 import { ErrorState } from "@/components/ApiState";
 import { CatalogThumb } from "@/components/catalog/CatalogThumb";
 import { ImportProgress } from "@/components/catalog/ImportProgress";
 import { Retime } from "@/components/catalog/Retime";
+import { PartsEditor } from "@/components/catalog/PartsEditor";
 import { VersionPicker } from "@/components/catalog/VersionPicker";
 import { forgetJob, hitFor, importOnce, isSearchOff, jobFor, searchHref, useSearchOff } from "@/components/catalog/session";
 import { EmptyCard } from "@/components/songs/EmptyCard";
 import { MusicScene } from "@/components/site/MusicScene";
-import { LinkButton, Notice, Skeleton } from "@/components/ui";
+import { Button, LinkButton, Notice, Skeleton } from "@/components/ui";
 
 const JOB_POLL_MS = 1000;
 const SONG_POLL_MS = 2000;
@@ -217,11 +218,17 @@ function useImportProgress(songId: string | undefined, onFail: (err: unknown) =>
 function Ready({ song }: { song: Song }) {
   const profile = useVoiceProfile();
   const [picked, setPicked] = useState<SingVersion["id"] | null>(null);
+  const voices = song.catalog?.voices;
+  // Unchecked songs open the line editor; checked ones keep it behind a button.
+  const [editing, setEditing] = useState(voices ? !voices.verified : false);
   const heading = useId();
+  const partsHeading = useId();
   const versions = singVersions(song);
   const version = versions.find((v) => v.id === picked) ?? defaultVersion(song, profile);
+  const canEdit = song.lines.length > 0;
   return (
     <section>
+      <Singers song={song} voices={voices} />
       <h2 id={heading} className="mb-3 text-xl font-bold tracking-[-0.02em]">
         Which part will you sing?
       </h2>
@@ -231,6 +238,52 @@ function Ready({ song }: { song: Song }) {
         <Mic className="size-5" /> Start singing
       </LinkButton>
       <Retime song={song} />
+      {canEdit && (
+        <div className="mt-8">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 id={partsHeading} className="text-xl font-bold tracking-[-0.02em]">
+              Who sings which line?
+            </h2>
+            {!editing && (
+              <Button variant="secondary" size="sm" onClick={() => setEditing(true)}>
+                Check the lines
+              </Button>
+            )}
+          </div>
+          {voices && !voices.verified && (
+            <Notice tone="warn" className="mb-3">
+              {voices.expected === "duet"
+                ? "This sounds like a duet, but Melody couldn't tell whose lines are whose. Mark who sings each line, then save."
+                : "Melody guessed who sings each line. Play a line if you're not sure, fix any that are wrong, then save."}
+            </Notice>
+          )}
+          {editing ? (
+            <PartsEditor song={song} onDone={() => setEditing(false)} />
+          ) : (
+            <p className="text-sm text-muted">Each line is marked with who sings it. If any are wrong, you can fix them.</p>
+          )}
+        </div>
+      )}
     </section>
+  );
+}
+
+/** Who sings the song: the singers' names, or "Duet" / "Male singer" / "Female singer", and whether it is checked. */
+function Singers({ song, voices }: { song: Song; voices?: CatalogVoices }) {
+  // A duet whose lines aren't split yet is still a duet.
+  const kind = voices?.expected ?? voices?.kind ?? (song.isDuet ? "duet" : soloSinger(song));
+  const names = voices?.singers ?? [];
+  const who = names.length ? names.join(" & ") : kind === "duet" ? "Duet" : kind === "male" ? "Male singer" : "Female singer";
+  const what = kind === "duet" ? "Duet" : "Solo";
+  return (
+    <p className="mb-5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px]">
+      <span className="font-semibold">{who}</span>
+      {names.length > 0 && <span className="text-muted">· {what}</span>}
+      {voices?.verified && (
+        <span className="inline-flex items-center gap-1 text-sm font-medium text-success">
+          <BadgeCheck className="size-4" aria-hidden /> Checked
+        </span>
+      )}
+    </p>
   );
 }

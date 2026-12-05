@@ -126,6 +126,14 @@ function makeCatalog() {
     lyrics: new LrcLib({ baseUrl: cc.lrclibUrl }),
     aligner: cc.alignPython ? new PythonAligner({ python: cc.alignPython, script: cc.alignScript, ffmpeg: cc.ffmpegPath }) : undefined,
     storage: audioStorage,
+    // The verification layer: who the video's details (and the AI's own knowledge) say sings the song.
+    voices: async (song) => {
+      const info = song.catalog!;
+      const entry = await videos.info(info.videoId).catch(() => null);
+      const channel = entry?.channel ?? entry?.uploader ?? info.artist;
+      return ai.whoSings({ title: song.title, originalTitle: info.originalTitle, channel, description: entry?.description ?? undefined });
+    },
+    duetLines: (input) => ai.duetLines(input),
   });
   return new YtCatalogService({ ytdlp: { search: (q) => ytdlp.search(q), info: (id) => videos.info(id) }, repo, jobs, importer, storage: audioStorage, variants: stemVariants });
 }

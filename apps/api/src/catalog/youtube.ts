@@ -28,6 +28,8 @@ export interface YtEntry {
   duration?: number | null;
   uploader?: string | null;
   channel?: string | null;
+  /** Only in `-J` of one video. Often names the singers ("Singer: …"). */
+  description?: string | null;
   live_status?: string | null;
 }
 

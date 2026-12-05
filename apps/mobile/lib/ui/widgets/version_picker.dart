@@ -4,9 +4,9 @@ import '../../core/core.dart';
 import '../theme.dart';
 import 'common.dart';
 
-/// Semitones between the male and female versions of a solo catalog song:
-/// a male original is sung by a woman 5 semitones up, a female original by a
-/// man 5 semitones down.
+/// Semitones between the male and female versions of a solo song made in
+/// SongMate: a male original is sung by a woman 5 semitones up, a female
+/// original by a man 5 semitones down.
 const genderShiftSemitones = 5;
 
 /// One way to sing a catalog song: what the studio gets as `choice` and
@@ -38,10 +38,14 @@ class SingVersion {
   String toString() => 'SingVersion($label, $choice, $transpose)';
 }
 
-/// Who sings a solo catalog song: the majority of its male / female lines
-/// (the server marks lines from the vocal pitch), else whichever vocal track
-/// exists. Male when nothing tells.
+/// Who sings a solo catalog song: as checked at import
+/// (`catalog.voices.kind`, when male or female), else the majority of its
+/// male / female lines (the server marks lines from the vocal pitch), else
+/// whichever vocal track exists. Male when nothing tells.
 Part soloSingerOf(Song song) {
+  final kind = song.catalog?.voices?.kind;
+  if (kind == VoiceKind.male) return Part.male;
+  if (kind == VoiceKind.female) return Part.female;
   var male = 0, female = 0;
   for (final l in song.lines) {
     if (l.part == Part.male) male++;
@@ -54,10 +58,11 @@ Part soloSingerOf(Song song) {
 }
 
 /// The versions offered for [song]. A duet: the male part, the female part or
-/// both, in the original key. A solo: the original singer's version as it is,
-/// and the other voice's version transposed by [genderShiftSemitones]
-/// (up for a woman singing a male original, down for a man singing a female
-/// one). The original comes first.
+/// both, in the original key. A solo from search: only its singer's version,
+/// as recorded (a song with only a male part offers no female part; the studio
+/// can still change the key). A solo made in SongMate: the original first,
+/// then the other voice's version transposed by [genderShiftSemitones] (up
+/// for a woman singing a male original, down for a man singing a female one).
 List<SingVersion> singVersionsFor(Song song) {
   if (song.isDuet) {
     return const [
@@ -89,7 +94,6 @@ List<SingVersion> singVersionsFor(Song song) {
   }
   final singer = soloSingerOf(song);
   final male = singer == Part.male;
-  const shift = genderShiftSemitones;
   final originalVersion = SingVersion(
     label: male ? 'Male version' : 'Female version',
     caption: 'Original key, as ${male ? 'he' : 'she'} sings it',
@@ -98,6 +102,8 @@ List<SingVersion> singVersionsFor(Song song) {
     voice: singer,
     original: true,
   );
+  if (song.source == SongSource.catalog) return [originalVersion];
+  const shift = genderShiftSemitones;
   final otherVersion = SingVersion(
     label: male ? 'Female version' : 'Male version',
     caption: male ? '$shift semitones higher, for a female voice' : '$shift semitones lower, for a male voice',
@@ -109,7 +115,8 @@ List<SingVersion> singVersionsFor(Song song) {
 }
 
 /// The version to pre-select: the one for the user's voice type when the
-/// voice test has been taken, else the original (or the male part of a duet).
+/// voice test has been taken and the song offers it, else the first (the
+/// solo's only version, or the male part of a duet).
 SingVersion defaultVersionFor(Song song, VoiceProfile? profile) {
   final versions = singVersionsFor(song);
   if (profile == null) return versions.first;

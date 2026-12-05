@@ -11,6 +11,39 @@ export function isUserLine(part: Part, choice: SingChoice): boolean {
   return choice === 'solo' || choice === 'both' || part === 'both' || part === choice;
 }
 
+/** Room kept at the guide level before and after the user's own lines (singers come in early and hold on). */
+export const OWN_VOCAL_PRE_MS = 150;
+export const OWN_VOCAL_POST_MS = 250;
+/** The user's spans this close together, with no partner line between them, are joined. */
+const OWN_VOCAL_JOIN_MS = 300;
+
+/**
+ * Songs from search have one vocal track, so when the user sings one part of a duet the players turn
+ * that vocal down to the guide level during these spans and leave it full elsewhere: the user's lines,
+ * a little either side but never into a partner's line, joined across short gaps. Sorted, apart.
+ */
+export function ownVocalSpans(lines: LyricLine[], choice: SingChoice): { startMs: number; endMs: number }[] {
+  const timed = lines.filter((l) => l.endMs > l.startMs).sort((a, b) => a.startMs - b.startMs);
+  const partner = timed.filter((l) => !isUserLine(l.part, choice));
+  const spans: { startMs: number; endMs: number }[] = [];
+  for (const l of timed) {
+    if (!isUserLine(l.part, choice)) continue;
+    let before = 0;
+    let after = Infinity;
+    for (const p of partner) {
+      if (p.endMs <= l.startMs) before = Math.max(before, p.endMs);
+      if (p.startMs >= l.endMs) after = Math.min(after, p.startMs);
+    }
+    const startMs = Math.max(before, l.startMs - OWN_VOCAL_PRE_MS);
+    const endMs = Math.min(after, l.endMs + OWN_VOCAL_POST_MS);
+    const last = spans.at(-1);
+    const partnerBetween = last && partner.some((p) => p.startMs < startMs && p.endMs > last.endMs);
+    if (last && startMs - last.endMs <= OWN_VOCAL_JOIN_MS && !partnerBetween) last.endMs = Math.max(last.endMs, endMs);
+    else spans.push({ startMs, endMs });
+  }
+  return spans;
+}
+
 /** Cents tolerance counted as "on pitch". Octave errors are forgiven (singer in another octave). */
 const ON_PITCH_CENTS = 50;
 

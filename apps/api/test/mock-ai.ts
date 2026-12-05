@@ -1,6 +1,6 @@
 /** Test double for the AI: ready-made lyrics, no network. Never used by the server (it writes lyrics with the AI or returns an error). */
 import { firstBlock } from '../src/ai/service.ts';
-import type { AiService, LyricsDraft, RawLine } from '../src/ai/service.ts';
+import type { AiService, LyricsDraft, RawLine, SongVoicesGuess } from '../src/ai/service.ts';
 import type { TrickySpotInfo } from '../src/ai/prompts.ts';
 import { rulePlan } from '../src/coach.ts';
 import { buildLines, newSong, relayoutSong } from '../src/shared.ts';
@@ -67,6 +67,20 @@ const SHAYARI_BANK: Record<SuggestShayariInput['language'], { title: string; lin
 
 export class MockAi implements AiService {
   readonly mode = 'mock' as const;
+
+  /** What whoSings answers (tests set it); null by default, as without an AI. */
+  voices: SongVoicesGuess | null = null;
+
+  async whoSings(): Promise<SongVoicesGuess | null> {
+    return this.voices;
+  }
+
+  /** What duetLines answers (tests set it); null by default. */
+  duetParts: Part[] | null = null;
+
+  async duetLines(): Promise<Part[] | null> {
+    return this.duetParts;
+  }
 
   async writeSong(input: CreateSongInput): Promise<LyricsDraft> {
     const base = draftSong(input);

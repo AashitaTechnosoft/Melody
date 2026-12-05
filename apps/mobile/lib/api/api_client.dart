@@ -319,6 +319,16 @@ class ApiClient {
     (j) => Song.fromJson(_map(j)),
   );
 
+  /// `PUT /api/songs/:id/parts`: who sings each line of a song from search,
+  /// one entry per line in line order. Returns the saved song (now verified).
+  /// 403 `sign_in_required` for the old shared guest.
+  Future<Song> setSongParts(String songId, List<Part> parts) async => _parse(
+    await _send('PUT', '/api/songs/${Uri.encodeComponent(songId)}/parts', body: {
+      'parts': [for (final p in parts) p.toJson()],
+    }),
+    (j) => Song.fromJson(_map(j)),
+  );
+
   /// The song's saved picture design (`picture` on the song), or null when
   /// there is none (or the server is older and doesn't keep one).
   Future<Map<String, dynamic>?> songPicture(String id) async {

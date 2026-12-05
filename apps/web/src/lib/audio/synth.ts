@@ -5,14 +5,15 @@
  *
  * When the API has generated audio (`song.audio.instrumental` + `maleVocal` / `femaleVocal`),
  * those stems are played with AudioBufferSourceNodes: the instrumental, the partner's vocal,
- * and optionally a quiet guide of your own part.
+ * and optionally a quiet guide of your own part. Songs from search have one vocal with both singers
+ * on it, so for one part of a duet that vocal is turned down line by line (ownVocalSpans) instead.
  *
  * Otherwise (no audio yet, stems failed to load, or transpose/tempo changed, which a plain
  * buffer can't do without also changing the other) it falls back to a Web Audio synth:
  * a soft pad + bass + light kick/click at song.bpm, and an oscillator "guide vocal"
  * for every melody note.
  */
-import { heardSongMs, isUserLine, midiToHz, outputDelaySec, type Part, type SingChoice, type Song } from "@songmate/shared";
+import { heardSongMs, isUserLine, midiToHz, outputDelaySec, ownVocalSpans, type Part, type SingChoice, type Song } from "@songmate/shared";
 import { onSilence } from "./appSounds";
 import { getAudioContext } from "./mic";
 
@@ -99,6 +100,9 @@ export type VariantLoader = (transpose: number, tempo: number) => Promise<StemUr
 
 /** What the stems for the current key / speed are doing. */
 export type StemsStatus = "none" | "loading" | "ready" | "failed";
+
+/** Fade between the guide level and full on a song from search's single vocal. */
+const STEM_RAMP_SEC = 0.04;
 
 /** Waits this long after the last key / tempo change before asking for new stems. */
 const VARIANT_DEBOUNCE_MS = 500;
@@ -347,22 +351,48 @@ export class SongPlayer {
     const { choice, guideOwn, click } = this.opts;
     // Variant stems are already stretched: song time t sits at t / tempo in the buffer.
     const sec = (ms: number) => ms / 1000 / stems.tempo;
-    const play = (buf: AudioBuffer | undefined, gain: number) => {
-      if (!buf || gain <= 0 || sec(from) >= buf.duration) return;
+    const play = (buf: AudioBuffer | undefined, gain: number | ((g: AudioParam) => void)) => {
+      if (!buf || gain === 0 || sec(from) >= buf.duration) return;
       const src = ctx.createBufferSource();
       src.buffer = buf;
       const g = ctx.createGain();
-      g.gain.value = gain;
+      if (typeof gain === "number") g.gain.value = gain;
+      else gain(g.gain);
       src.connect(g);
       g.connect(bus);
       src.start(t0, sec(from), Math.max(0, Math.min(buf.duration - sec(from), sec(to - from))));
       this.nodes.push(src);
     };
     play(stems.instrumental, 0.8);
-    // Partner = the other part's vocal. For "both"/"solo" you sing everything, so vocals are guide-only.
     const own = guideOwn ? 0.25 : 0;
-    play(stems.male, choice === "female" ? 0.9 : own);
-    play(stems.female, choice === "male" ? 0.9 : own);
+    const partner = 0.9;
+    if (this.song.source === "catalog" && (choice === "male" || choice === "female")) {
+      // One vocal with both singers on it (older imports: cut by part, so both play): guide level
+      // during the user's lines, full elsewhere.
+      const spans = ownVocalSpans(this.song.lines, choice);
+      const at = (ms: number) => t0 + sec(ms - from);
+      const curve = (g: AudioParam) => {
+        const inside = (ms: number) => spans.some((s) => ms >= s.startMs && ms < s.endMs);
+        g.setValueAtTime(inside(from) ? own : partner, t0);
+        let last = t0;
+        const rampTo = (value: number, start: number, end: number) => {
+          g.setValueAtTime(value === own ? partner : own, Math.max(last, start));
+          g.linearRampToValueAtTime(value, Math.max(last, end));
+          last = Math.max(last, end);
+        };
+        for (const s of spans) {
+          if (s.endMs <= from || s.startMs >= to) continue;
+          if (s.startMs > from) rampTo(own, at(s.startMs) - STEM_RAMP_SEC, at(s.startMs));
+          if (s.endMs < to) rampTo(partner, at(s.endMs), at(s.endMs) + STEM_RAMP_SEC);
+        }
+      };
+      play(stems.male, curve);
+      play(stems.female, curve);
+    } else {
+      // Partner = the other part's vocal. For "both"/"solo" you sing everything, so vocals are guide-only.
+      play(stems.male, choice === "female" ? partner : own);
+      play(stems.female, choice === "male" ? partner : own);
+    }
     if (click) {
       const beatMs = 60000 / this.song.bpm;
       for (let b = Math.ceil(from / beatMs); b * beatMs < to; b++) this.nodes.push(this.click(ctx, bus, t0 + sec(b * beatMs - from), b % 4 === 0));

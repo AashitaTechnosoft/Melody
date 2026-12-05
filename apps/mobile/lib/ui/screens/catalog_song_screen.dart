@@ -11,6 +11,7 @@ import '../widgets/catalog_widgets.dart';
 import '../widgets/common.dart';
 import '../widgets/screens/screen_widgets.dart';
 import '../widgets/version_picker.dart';
+import 'parts_editor_screen.dart';
 import 'sing_studio_screen.dart';
 
 /// Friendly names for the import job's steps.
@@ -267,6 +268,15 @@ class _CatalogSongScreenState extends State<CatalogSongScreen> {
     await _start(forceImport: now == null || now.status == SongStatus.draft);
   }
 
+  /// Saved lines may change who sings the song (solo / duet): the picked
+  /// version may be gone, so pick the default for the song as it is now.
+  void _partsSaved() {
+    if (!mounted) return;
+    final store = AppScope.read(context);
+    final song = _songIn(store);
+    setState(() => _version = song == null ? null : defaultVersionFor(song, store.profile));
+  }
+
   void _sing(Song song, SingVersion v) {
     pushPage(context, SingStudioScreen(songId: song.id, choice: v.choice, transpose: v.transpose), fullscreen: true);
   }
@@ -343,6 +353,7 @@ class _CatalogSongScreenState extends State<CatalogSongScreen> {
         body = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (song != null) ...[SongSingers(song: song), const SizedBox(height: AppSpacing.lg)],
             Text('Which part will you sing?', style: context.text.titleLarge),
             const SizedBox(height: AppSpacing.md),
             if (selected != null)
@@ -357,6 +368,10 @@ class _CatalogSongScreenState extends State<CatalogSongScreen> {
             if (song != null && song.lines.isEmpty) ...[
               const SizedBox(height: AppSpacing.sm),
               const Notice(child: Text("No synced lyrics for this one yet. You can still sing along to the music.")),
+            ],
+            if (song != null && song.lines.isNotEmpty) ...[
+              const SizedBox(height: AppSpacing.xxl),
+              LinePartsSection(song: song, onSaved: _partsSaved),
             ],
           ],
         );

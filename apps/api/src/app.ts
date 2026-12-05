@@ -5,7 +5,7 @@ import { cors } from 'hono/cors';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { bestTranspose, buildLines, HISTORY_PAGE_SIZE, newSong, relayoutSong, scoreTake, SHAYARI_LIMITS, songBpm, transposeKey } from './shared.ts';
-import type { CreateSongInput, Exercise, Generation, GenerationKind, ProgressPoint, Song, VoiceProfile } from './shared.ts';
+import type { CreateSongInput, Exercise, Generation, GenerationKind, ProgressPoint, Song, VoiceKind, VoiceProfile } from './shared.ts';
 import type { Config } from './config.ts';
 import { EmailTakenError, GUEST_USER_ID, sessionExpiry } from './repo.ts';
 import type { NewAccount, Repo, StoredTake, User } from './repo.ts';
@@ -64,6 +64,7 @@ import {
   GoogleSignInBodySchema,
   PasskeyRegisterOptionsBodySchema,
   PasskeyVerifyBodySchema,
+  SongPartsBodySchema,
   SongPictureBodySchema,
   SuggestLyricsBodySchema,
   UpdateSongBodySchema,
@@ -928,6 +929,26 @@ export function createApp(deps: AppDeps) {
       delete next.audio;
     }
     return c.json(await repo.saveSong(uid(c), next));
+  });
+
+  // Who sings each line of a song from search. The import guesses it from the pitch, which film
+  // singers often defeat (men sing nearly as high as women), so the user can correct it. Only the parts
+  // change: times, notes and audio stay, since players turn the one vocal down line by line.
+  app.put('/api/songs/:id/parts', async (c) => {
+    if (uid(c) === GUEST_USER_ID) throw new HttpError(403, 'sign_in_required', 'Sign in to set who sings which line.');
+    const song = await getSongOr404(c, c.req.param('id'));
+    if (song.source !== 'catalog') throw new HttpError(409, 'not_catalog', "Only songs from search have parts to set. Edit a created song's lyrics instead.");
+    if (song.status !== 'ready') throw new HttpError(409, 'song_not_ready', 'Set the parts once the song is ready.');
+    const { parts } = await body(c, SongPartsBodySchema);
+    if (parts.length !== song.lines.length) throw new HttpError(400, 'parts_mismatch', `Give one part per line (${song.lines.length}).`);
+    const lines = song.lines.map((l, i) => ({ ...l, part: parts[i] }));
+    const isDuet = parts.includes('male') && parts.includes('female');
+    // The user's word settles who sings it: verified. Every line "both" keeps the solo singer as it was.
+    const was = song.catalog?.voices;
+    const vocalSinger = song.audio?.femaleVocal && !song.audio.maleVocal ? 'female' : 'male';
+    const kind: VoiceKind = isDuet ? 'duet' : parts.includes('male') ? 'male' : parts.includes('female') ? 'female' : was && was.kind !== 'duet' ? was.kind : vocalSinger;
+    const catalog = song.catalog && { ...song.catalog, voices: { kind, singers: was?.singers ?? [], verified: true } };
+    return c.json(await repo.saveSong(uid(c), { ...song, lines, isDuet, catalog }));
   });
 
   // The shared guest account's songs are everybody's: archiving them or changing their picture would be too.

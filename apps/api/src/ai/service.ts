@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
-import type { CreateSongInput, Exercise, LyricLine, Part, SectionKind, ShayariText, Song, SongLyrics, SuggestLyricsInput, SuggestShayariInput, Take, TakeScore, VoiceProfile } from '../shared.ts';
+import type { CreateSongInput, Exercise, LyricLine, Part, SectionKind, ShayariText, Song, SongLyrics, SuggestLyricsInput, SuggestShayariInput, Take, TakeScore, VoiceKind, VoiceProfile } from '../shared.ts';
 import { HttpError } from '../errors.ts';
 import { PartSchema, SectionKindSchema } from '../schemas.ts';
 import { notesFor, rulePlan } from '../coach.ts';
@@ -23,6 +23,30 @@ export interface LyricsDraft {
 
 export type AiProvider = 'anthropic' | 'openai';
 
+/** What a song from search's details say about who sings it (AiService.whoSings). */
+export interface SongVoicesGuess {
+  kind: VoiceKind;
+  singers: { name: string; gender: 'male' | 'female' }[];
+}
+
+/** The details of a song from search that whoSings reads. */
+export interface WhoSingsInput {
+  /** Cleaned-up song title. */
+  title: string;
+  /** The video title as found. */
+  originalTitle: string;
+  channel: string;
+  description?: string;
+}
+
+/** A duet's lines for AiService.duetLines: the details say a man and a woman sing it, the pitch couldn't split them. */
+export interface DuetLinesInput {
+  title: string;
+  singers: SongVoicesGuess['singers'];
+  /** Each line's words, in order. */
+  lines: string[];
+}
+
 /** Provider-neutral structured-output call (Claude in claude.ts, OpenAI in openai.ts). */
 export type StructuredCaller = <S extends z.ZodType>(call: StructuredCall<S>) => Promise<z.infer<S>>;
 
@@ -39,6 +63,10 @@ export interface AiService {
   /** Personalised tips for a take, or null to keep the rule-based tips from scoreTake. */
   takeTips(song: Song, take: { choice: Take['choice']; transpose: number }, score: TakeScore, profile?: VoiceProfile): Promise<string[] | null>;
   dailyPlan(profile: VoiceProfile, takes: Take[], spots: TrickySpotInfo[], songs: Map<string, Song>): Promise<Exercise[]>;
+  /** Who sings a song from search, from its video's details; null when unsure (or without an AI). Never throws. */
+  whoSings(input: WhoSingsInput): Promise<SongVoicesGuess | null>;
+  /** Whose each line of a duet is (one part per line), from its words and what the AI knows of the song; null when unsure. */
+  duetLines(input: DuetLinesInput): Promise<Part[] | null>;
 }
 
 // ---------------- off (no AI key) ----------------
@@ -74,6 +102,14 @@ export class OffAi implements AiService {
 
   async dailyPlan(profile: VoiceProfile, takes: Take[], spots: TrickySpotInfo[], songs: Map<string, Song>): Promise<Exercise[]> {
     return rulePlan(profile, takes, spots, songs);
+  }
+
+  async whoSings(): Promise<SongVoicesGuess | null> {
+    return null;
+  }
+
+  async duetLines(): Promise<Part[] | null> {
+    return null;
   }
 }
 
@@ -133,6 +169,15 @@ const PlanSchema = z.object({
       lineId: z.string().nullable().describe('Only for tricky-spot; copied from the list.'),
     }),
   ),
+});
+
+const WhoSingsSchema = z.object({
+  kind: z.enum(['male', 'female', 'duet', 'unknown']),
+  singers: z.array(z.object({ name: z.string(), gender: z.enum(['male', 'female']) })).describe('The lead singers of this recording; empty when unknown.'),
+});
+
+const DuetLinesSchema = z.object({
+  lines: z.array(z.object({ n: z.number().int().describe("The line's number."), part: z.enum(['male', 'female', 'both', 'unknown']) })).describe('One entry per numbered line, in order.'),
 });
 
 const KEY_RE = /^([A-G](?:#|b)?) (major|minor)$/;
@@ -272,6 +317,70 @@ export class LiveAi implements AiService {
     if (plan.length === 0) throw new HttpError(502, 'ai_bad_output', 'The AI returned an empty plan. Please try again.');
     return plan;
   }
+
+  async whoSings(input: WhoSingsInput): Promise<SongVoicesGuess | null> {
+    try {
+      const out = await this.call({ label: 'who-sings', system: P.WHO_SINGS_SYSTEM, user: P.whoSingsUserPrompt(input), schema: WhoSingsSchema, effort: 'low', maxTokens: 2000 });
+      return cleanVoicesGuess(out);
+    } catch (err) {
+      console.warn('[ai] who-sings:', err instanceof Error ? err.message : err);
+      return null;
+    }
+  }
+
+  async duetLines(input: DuetLinesInput): Promise<Part[] | null> {
+    try {
+      const out = await this.call({ label: 'duet-lines', system: P.DUET_LINES_SYSTEM, user: P.duetLinesUserPrompt(input), schema: DuetLinesSchema, effort: 'low', maxTokens: 4000 });
+      return cleanDuetParts(out.lines, input.lines);
+    } catch (err) {
+      console.warn('[ai] duet-lines:', err instanceof Error ? err.message : err);
+      return null;
+    }
+  }
+}
+
+/**
+ * A duetLines answer worth showing, by line number: lines with the same words get the part most of
+ * them got (as the parts editor changes them together; ties go to the first), a line the answer
+ * skipped takes its copies' part or else "both", and both voices have lines of their own. Dropped
+ * when any line is "unknown" or more than a tenth of the lines are missing.
+ */
+export function cleanDuetParts(raw: { n: number; part: Part | 'unknown' }[], lines: string[]): Part[] | null {
+  const given: (Part | undefined)[] = lines.map(() => undefined);
+  for (const { n, part } of raw) {
+    if (part === 'unknown') return null;
+    if (Number.isInteger(n) && n >= 1 && n <= lines.length) given[n - 1] ??= part;
+  }
+  const key = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
+  const votes = new Map<string, Part[]>();
+  lines.forEach((t, i) => {
+    const p = given[i];
+    if (p && key(t)) votes.set(key(t), [...(votes.get(key(t)) ?? []), p]);
+  });
+  const voted = lines.map((t, i) => {
+    const all = (key(t) && votes.get(key(t))) || [];
+    if (all.length < 2) return given[i] ?? all[0];
+    const count = (p: Part) => all.filter((x) => x === p).length;
+    return all.reduce((best, p) => (count(p) > count(best) ? p : best));
+  });
+  if (voted.filter((p) => !p).length > lines.length / 10) return null;
+  const parts = voted.map((p) => p ?? 'both');
+  return parts.includes('male') && parts.includes('female') ? parts : null;
+}
+
+/**
+ * A whoSings answer that holds together: a known kind, at most 4 named singers, and the singers' genders
+ * fitting the kind (a "duet" of two men is not one the user can split into his and her lines).
+ */
+export function cleanVoicesGuess(raw: z.infer<typeof WhoSingsSchema>): SongVoicesGuess | null {
+  if (raw.kind === 'unknown') return null;
+  const singers = raw.singers
+    .map((s) => ({ name: cleanText(s.name).slice(0, 60), gender: s.gender }))
+    .filter((s, i, all) => s.name && all.findIndex((o) => o.name.toLowerCase() === s.name.toLowerCase()) === i)
+    .slice(0, 4);
+  const genders = new Set(singers.map((s) => s.gender));
+  if (raw.kind === 'duet' ? singers.length > 0 && genders.size < 2 : [...genders].some((g) => g !== raw.kind)) return null;
+  return { kind: raw.kind, singers };
 }
 
 /**

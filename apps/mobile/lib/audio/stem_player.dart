@@ -27,6 +27,9 @@ class StemPlayer {
   /// True while the server stems (not the local synth) are loaded.
   bool usingStems = false;
 
+  /// The volume last given to [setVocalVolume] for the loaded stems (null: never set, so 1).
+  double? _vocalVolume;
+
   bool get isLoaded => _main.isLoaded;
 
   Iterable<WavPlayer> get _all sync* {
@@ -37,6 +40,7 @@ class StemPlayer {
   Future<void> _dropExtra() async {
     final old = [..._extra];
     _extra.clear();
+    _vocalVolume = null;
     for (final p in old) {
       await p.stop();
       unawaited(p.dispose());
@@ -76,6 +80,15 @@ class StemPlayer {
   Future<void> seek(Duration position) => Future.wait([for (final p in _all) p.seek(position)]);
   Future<void> pause() => Future.wait([for (final p in _all) p.pause()]);
   Future<void> stop() => Future.wait([for (final p in _all) p.stop()]);
+
+  /// Sets the volume of every loaded stem but the first (the instrumental),
+  /// i.e. the vocals. Repeating the current volume does nothing, so callers
+  /// may call it every frame. A no-op while the local synth is loaded.
+  Future<void> setVocalVolume(double v) async {
+    if (v == _vocalVolume) return;
+    _vocalVolume = v;
+    await Future.wait([for (final p in _extra) p.setVolume(v)]);
+  }
 
   /// Position of the main track (the clock the studio resyncs to).
   Future<Duration?> position() => _main.position();

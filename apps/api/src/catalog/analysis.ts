@@ -4,7 +4,8 @@
  * for the pitch lane and scoring, and a key / bpm / language / mood guess. Pure functions, no I/O.
  */
 import { hzToMidi } from '../shared.ts';
-import type { Language, LineWord, LyricLine, MelodyNote, Mood, Part, SectionKind } from '../shared.ts';
+import type { CatalogVoices, Language, LineWord, LyricLine, MelodyNote, Mood, Part, SectionKind } from '../shared.ts';
+import type { SongVoicesGuess } from '../ai/service.ts';
 import type { VocalF0 } from '../music/split.ts';
 import type { LrcEntry } from './lrclib.ts';
 
@@ -188,7 +189,7 @@ export interface PartHint {
 export interface PartResult {
   parts: Part[];
   isDuet: boolean;
-  /** The lead's gender for solo songs; for duets, `male` (both tracks are stored). */
+  /** The lead's gender for solo songs (it names the vocal track); for duets, `male`. */
   singer: 'male' | 'female';
 }
 
@@ -433,6 +434,49 @@ export function guessMood(texts: string[], bpm: number): Mood {
   const top = counts.reduce((a, b) => (b.n > a.n ? b : a));
   if (top.n >= 3) return top.mood;
   return bpm >= 125 ? 'energetic' : 'romantic';
+}
+
+// ---------- verification ----------
+
+/**
+ * The verification layer: the pitch's answer (who sings, and so whose each line is) checked against
+ * what the song's details say (AiService.whoSings). Agreeing, the song is verified. Otherwise:
+ * - the details name one singer: the song becomes that singer's solo (every line `both`, as solos are),
+ *   since film men often sing high enough to pass for a woman, and a duet split from the pitch of one
+ *   voice is noise. Unverified, so the user is asked to confirm.
+ * - the details say duet but the pitch heard one voice (the two sing close together): the pitch's
+ *   solo stays, since nothing here says whose lines are whose; unverified with `expected: 'duet'`. The
+ *   importer then asks the AI whose each line is (withGuessedParts); without an answer the user is
+ *   asked to mark the lines.
+ * - no answer from the details: the pitch's, unverified.
+ * Singers' names come from the details, else from the title (`titleNames`).
+ */
+export function checkVoices(
+  pitch: Pick<CatalogAnalysis, 'lines' | 'isDuet' | 'singer'>,
+  guess: SongVoicesGuess | null,
+  titleNames: string[] = [],
+): { lines: LyricLine[]; isDuet: boolean; singer: 'male' | 'female'; voices: CatalogVoices } {
+  const singers = guess?.singers.length ? guess.singers.map((s) => s.name) : titleNames;
+  const heard = pitch.isDuet ? 'duet' : pitch.singer;
+  const keep = { lines: pitch.lines, isDuet: pitch.isDuet, singer: pitch.singer };
+  if (!guess) return { ...keep, voices: { kind: heard, singers, verified: false } };
+  if (guess.kind === heard) return { ...keep, voices: { kind: heard, singers, verified: true } };
+  if (guess.kind !== 'duet') {
+    const lines = pitch.lines.map((l) => ({ ...l, part: 'both' as const }));
+    return { lines, isDuet: false, singer: guess.kind, voices: { kind: guess.kind, singers, verified: false } };
+  }
+  return { ...keep, voices: { kind: heard, singers, verified: false, expected: 'duet' } };
+}
+
+/**
+ * A duet the pitch couldn't split (checkVoices gave `expected: 'duet'`), with each line's singer as the
+ * AI guessed it (AiService.duetLines): a duet, still unverified, so the user is asked to check the lines.
+ */
+export function withGuessedParts<T extends ReturnType<typeof checkVoices>>(checked: T, parts: Part[]): T {
+  if (checked.voices.expected !== 'duet' || parts.length !== checked.lines.length) return checked;
+  if (!parts.includes('male') || !parts.includes('female')) return checked;
+  const lines = checked.lines.map((l, i) => ({ ...l, part: parts[i] }));
+  return { ...checked, lines, isDuet: true, voices: { kind: 'duet', singers: checked.voices.singers, verified: false } };
 }
 
 // ---------- everything ----------

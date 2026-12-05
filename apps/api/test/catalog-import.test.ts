@@ -21,8 +21,10 @@ import type { AudioFetcher } from '../src/catalog/importer.ts';
 import type { AlignResult, LyricsAligner } from '../src/catalog/align.ts';
 import type { LrcCandidate, LyricsSource, PlainCandidate } from '../src/catalog/lrclib.ts';
 import type { YtEntry } from '../src/catalog/youtube.ts';
-import type { CatalogHit } from '../src/shared.ts';
-import { BASE, draftInput, sleep } from './helpers.ts';
+import type { CatalogHit, Part, Song } from '../src/shared.ts';
+import { cleanDuetParts, cleanVoicesGuess } from '../src/ai/service.ts';
+import type { DuetLinesInput, SongVoicesGuess } from '../src/ai/service.ts';
+import { BASE, deviceGuest, draftInput, sleep } from './helpers.ts';
 
 const SOLO_ID = 'BjL7AuPsmEk';
 const DUET_ID = 'Umqb9KENgmk';
@@ -74,10 +76,14 @@ interface Fakes {
   /** Resolves when the splitter may answer (tests hold it to delete the song mid-import). */
   splitGate?: Promise<void>;
   info?: YtEntry | Error;
+  /** What the song's details say about who sings it (the verification layer); unset: no answer. */
+  voices?: SongVoicesGuess | null | 'never';
+  /** What the AI says about whose each line of a duet is; unset: no answer. */
+  duetParts?: Part[] | null | 'never';
 }
 
 function setup(fakes: Fakes = {}, opts: { catalog?: boolean; repo?: Repo } = {}) {
-  const calls = { download: 0, flac: 0, split: 0, gate: [] as Pick<PartGates, 'male' | 'female'>[], downloads: [] as string[], progress: [] as number[] };
+  const calls = { download: 0, flac: 0, split: 0, gate: [] as Pick<PartGates, 'male' | 'female'>[], downloads: [] as string[], progress: [] as number[], voices: [] as string[], duetLines: [] as DuetLinesInput[] };
   const repo = opts.repo ?? new MemoryRepo({ songs: [] });
   const saveJob = repo.saveJob.bind(repo);
   repo.saveJob = async (job: Job) => {
@@ -151,22 +157,32 @@ function setup(fakes: Fakes = {}, opts: { catalog?: boolean; repo?: Repo } = {})
       return new TextEncoder().encode(`mp3 ${url}`);
     },
   };
-  const importer = new CatalogImporter({ fetcher, splitter, lyrics, aligner, storage });
+  const voices = async (song: Song) => {
+    calls.voices.push(song.catalog!.videoId);
+    if (fakes.voices === 'never') return new Promise<null>(() => {});
+    return fakes.voices ?? null;
+  };
+  const duetLines = async (input: DuetLinesInput) => {
+    calls.duetLines.push(input);
+    if (fakes.duetParts === 'never') return new Promise<null>(() => {});
+    return fakes.duetParts ?? null;
+  };
+  const importer = new CatalogImporter({ fetcher, splitter, lyrics, aligner, storage, voices, voicesWaitMs: 50, duetLines, duetLinesWaitMs: 50 });
   const catalog = opts.catalog === false ? undefined : new YtCatalogService({ ytdlp, repo, jobs, importer, storage });
   const app = createApp({ repo, ai: new MockAi(), jobs, config: { aiMode: 'off', musicProvider: 'mock' }, storage, catalog });
 
-  const call = async (method: string, path: string, body?: unknown) => {
+  const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
     const res = await app.request(path, {
       method,
-      headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
+      headers: body !== undefined ? { 'Content-Type': 'application/json', ...headers } : headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const text = await res.text();
-    return { status: res.status, json: text ? JSON.parse(text) : undefined };
+    return { status: res.status, headers: res.headers, json: text ? JSON.parse(text) : undefined };
   };
-  const waitJob = async (jobId: string) => {
+  const waitJob = async (jobId: string, headers: Record<string, string> = {}) => {
     for (let i = 0; i < 300; i++) {
-      const j = await call('GET', `/api/jobs/${jobId}`);
+      const j = await call('GET', `/api/jobs/${jobId}`, undefined, headers);
       if (j.json.status === 'done' || j.json.status === 'failed') return j.json;
       await sleep(10);
     }
@@ -225,6 +241,10 @@ test('importing a solo song: free, generating at once, then ready with stems, li
   assert.ok(ready.bpm >= 40 && ready.bpm <= 220);
   assert.match(ready.key, /^[A-G]#? (major|minor)$/);
 
+  // No answer from the song's details: the pitch's answer stands, unverified; the singer is named in the title.
+  assert.deepEqual(calls.voices, [SOLO_ID]);
+  assert.deepEqual(ready.catalog.voices, { kind: 'male', singers: ['Arijit Singh'], verified: false });
+
   // Arijit Singh is named: the vocal is the male guide; no gating for a solo song.
   assert.deepEqual(Object.keys(ready.audio).sort(), ['full', 'instrumental', 'maleVocal']);
   assert.equal(calls.gate.length, 0);
@@ -249,7 +269,7 @@ test('importing a solo song: free, generating at once, then ready with stems, li
   assert.equal(patch.status, 409);
 });
 
-test('importing a duet gates the vocal into male and female tracks', async () => {
+test('importing a duet marks the lines and keeps the whole vocal', async () => {
   // Odd lines low (male), even lines high (female).
   const f0 = songF0((i) => (i % 2 ? 55 : 69));
   const { call, waitJob, calls, storage } = setup({ f0 });
@@ -263,11 +283,160 @@ test('importing a duet gates the vocal into male and female tracks', async () =>
     song.lines.map((l: any) => l.part),
     LINE_STARTS.map((_, i) => (i % 2 ? 'male' : 'female')),
   );
-  assert.equal(calls.gate.length, 1);
-  assert.ok(calls.gate[0].male.length >= 1 && calls.gate[0].female.length >= 1);
-  assert.deepEqual(Object.keys(song.audio).sort(), ['femaleVocal', 'full', 'instrumental', 'maleVocal']);
-  assert.ok(!calls.downloads.includes('/stems/stem1/vocals.mp3'));
-  assert.equal(storage.objects.size, 4);
+  // The parts are a guess the user can correct, so the vocal is not cut into one track per singer.
+  assert.equal(calls.gate.length, 0);
+  assert.deepEqual(Object.keys(song.audio).sort(), ['full', 'instrumental', 'maleVocal']);
+  assert.ok(calls.downloads.includes('/stems/stem1/vocals.mp3'));
+  assert.equal(storage.objects.size, 3);
+});
+
+test('verification: the song\'s details agreeing with the pitch verify the song', async () => {
+  const f0 = songF0((i) => (i % 2 ? 55 : 69));
+  const { call, waitJob, calls } = setup({ f0, voices: { kind: 'duet', singers: [{ name: 'Atif Aslam', gender: 'male' }, { name: 'Alka Yagnik', gender: 'female' }] } });
+  await call('GET', '/api/catalog/search?q=bakhuda');
+  const { json } = await call('POST', '/api/catalog/songs', { videoId: DUET_ID });
+  const song = (await waitJob(json.jobId)).song;
+  assert.equal(song.isDuet, true);
+  assert.deepEqual(song.catalog.voices, { kind: 'duet', singers: ['Atif Aslam', 'Alka Yagnik'], verified: true });
+  assert.equal(calls.duetLines.length, 0, 'the pitch split the lines: the AI is not asked');
+});
+
+test('verification: a solo by the song\'s details wins over a duet heard in the pitch, unverified', async () => {
+  // A man singing high and low reads as a duet from the pitch alone.
+  const f0 = songF0((i) => (i % 2 ? 55 : 69));
+  const { call, waitJob } = setup({ f0, voices: { kind: 'male', singers: [{ name: 'Atif Aslam', gender: 'male' }] } });
+  await call('GET', '/api/catalog/search?q=bakhuda');
+  const { json } = await call('POST', '/api/catalog/songs', { videoId: DUET_ID });
+  const song = (await waitJob(json.jobId)).song;
+  assert.equal(song.isDuet, false);
+  assert.ok(song.lines.every((l: any) => l.part === 'both'));
+  assert.deepEqual(Object.keys(song.audio).sort(), ['full', 'instrumental', 'maleVocal']);
+  assert.deepEqual(song.catalog.voices, { kind: 'male', singers: ['Atif Aslam'], verified: false });
+});
+
+test('verification: a duet by the song\'s details that the pitch heard as one voice asks the user', async () => {
+  const { call, waitJob } = setup({
+    voices: { kind: 'duet', singers: [{ name: 'Kavita Seth', gender: 'female' }, { name: 'Neeraj Shridhar', gender: 'male' }] },
+  });
+  await call('GET', '/api/catalog/search?q=tum');
+  const { json } = await call('POST', '/api/catalog/songs', { videoId: SOLO_ID });
+  const song = (await waitJob(json.jobId)).song;
+  assert.equal(song.isDuet, false);
+  assert.deepEqual(song.catalog.voices, { kind: 'male', singers: ['Kavita Seth', 'Neeraj Shridhar'], verified: false, expected: 'duet' });
+});
+
+const KAVITA_NEERAJ: SongVoicesGuess = { kind: 'duet', singers: [{ name: 'Kavita Seth', gender: 'female' }, { name: 'Neeraj Shridhar', gender: 'male' }] };
+const GUESSED: Part[] = ['male', 'male', 'both', 'female', 'female', 'male', 'both', 'female', 'female', 'both'];
+
+test('verification: such a duet gets each line\'s singer from the AI, left for the user to check', async () => {
+  const { call, waitJob, calls } = setup({ voices: KAVITA_NEERAJ, duetParts: GUESSED });
+  await call('GET', '/api/catalog/search?q=tum');
+  const { json } = await call('POST', '/api/catalog/songs', { videoId: SOLO_ID });
+  const song = (await waitJob(json.jobId)).song;
+  assert.equal(calls.duetLines.length, 1);
+  assert.deepEqual(calls.duetLines[0].lines, TEXTS);
+  assert.deepEqual(calls.duetLines[0].singers, KAVITA_NEERAJ.singers);
+  assert.equal(song.isDuet, true);
+  assert.deepEqual(song.lines.map((l: any) => l.part), GUESSED);
+  assert.deepEqual(song.catalog.voices, { kind: 'duet', singers: ['Kavita Seth', 'Neeraj Shridhar'], verified: false });
+});
+
+test('verification: no usable line guess (one voice only, or none in time) keeps the duet unsplit', async () => {
+  for (const duetParts of [GUESSED.map(() => 'male' as const), 'never' as const]) {
+    const { call, waitJob } = setup({ voices: KAVITA_NEERAJ, duetParts });
+    await call('GET', '/api/catalog/search?q=tum');
+    const { json } = await call('POST', '/api/catalog/songs', { videoId: SOLO_ID });
+    const song = (await waitJob(json.jobId)).song;
+    assert.equal(song.status, 'ready');
+    assert.equal(song.isDuet, false);
+    assert.ok(song.lines.every((l: any) => l.part === 'both'));
+    assert.equal(song.catalog.voices.expected, 'duet');
+  }
+});
+
+test('duet-lines answers that do not fit are dropped', () => {
+  const by = (parts: (Part | 'unknown')[]) => parts.map((part, i) => ({ n: i + 1, part }));
+  const three = ['Tum hi ho', 'Ab tum hi ho', 'Meri aashiqui'];
+  assert.equal(cleanDuetParts(by(['male', 'male', 'both']), three), null, 'one voice only');
+  assert.equal(cleanDuetParts(by(['male', 'female', 'unknown']), three), null, 'unsure');
+  assert.equal(cleanDuetParts(by(['male', 'female']), three), null, 'a third of the lines missing');
+  assert.deepEqual(cleanDuetParts(by(['male', 'female', 'both']), three), ['male', 'female', 'both']);
+  // By number, not order; numbers out of range or repeated are ignored.
+  assert.deepEqual(cleanDuetParts([{ n: 3, part: 'both' }, { n: 1, part: 'male' }, { n: 2, part: 'female' }, { n: 2, part: 'male' }, { n: 9, part: 'male' }], three), ['male', 'female', 'both']);
+  // Lines with the same words get the part most of them got; ties go to the first.
+  const lines = ['Tum hi ho!', 'Ab tum hi ho', 'tum hi ho', 'Meri aashiqui', 'Tum  hi ho', 'Ab tum hi ho'];
+  assert.deepEqual(cleanDuetParts(by(['male', 'female', 'female', 'male', 'female', 'male']), lines), ['female', 'female', 'female', 'male', 'female', 'female']);
+  // A few skipped lines take their copies' part, else "both".
+  const twelve = [...lines, 'Ek', 'Do', 'Teen', 'Char', 'Paanch', 'Chhe'];
+  const skipped = by(['male', 'female', 'female', 'male', 'female', 'male', 'male', 'female', 'male', 'female', 'male', 'female']).filter((e) => e.n !== 3 && e.n !== 12);
+  assert.deepEqual(cleanDuetParts(skipped, twelve), ['male', 'female', 'male', 'male', 'male', 'female', 'male', 'female', 'male', 'female', 'male', 'both']);
+  assert.equal(cleanDuetParts(skipped.filter((e) => e.n !== 11), twelve), null, 'two lines with no copies missing, more than a tenth');
+});
+
+test('verification: an answer that never comes does not hold up the import', async () => {
+  const { call, waitJob } = setup({ voices: 'never' });
+  await call('GET', '/api/catalog/search?q=tum');
+  const { json } = await call('POST', '/api/catalog/songs', { videoId: SOLO_ID });
+  const song = (await waitJob(json.jobId)).song;
+  assert.equal(song.status, 'ready');
+  assert.deepEqual(song.catalog.voices, { kind: 'male', singers: ['Arijit Singh'], verified: false });
+});
+
+test('who-sings answers that do not hold together are dropped', () => {
+  assert.equal(cleanVoicesGuess({ kind: 'unknown', singers: [] }), null);
+  assert.equal(cleanVoicesGuess({ kind: 'male', singers: [{ name: 'Shreya Ghoshal', gender: 'female' }] }), null);
+  assert.equal(cleanVoicesGuess({ kind: 'duet', singers: [{ name: 'A', gender: 'male' }, { name: 'B', gender: 'male' }] }), null);
+  assert.deepEqual(cleanVoicesGuess({ kind: 'duet', singers: [] }), { kind: 'duet', singers: [] });
+  assert.deepEqual(cleanVoicesGuess({ kind: 'female', singers: [{ name: ' Shreya  Ghoshal ', gender: 'female' }, { name: 'shreya ghoshal', gender: 'female' }] }), {
+    kind: 'female',
+    singers: [{ name: 'Shreya Ghoshal', gender: 'female' }],
+  });
+});
+
+test('the parts of a song from search can be corrected, and only its parts change', async () => {
+  const ctx = setup();
+  // A guest of its own: the shared guest account's songs are everybody's, so it cannot set parts.
+  const { call, headers } = await deviceGuest(ctx);
+  await call('GET', '/api/catalog/search?q=tum');
+  const { json } = await call('POST', '/api/catalog/songs', { videoId: SOLO_ID });
+  const song = (await ctx.waitJob(json.jobId, headers)).song;
+  assert.equal(song.isDuet, false);
+  const parts = song.lines.map((_: unknown, i: number) => (i % 3 === 0 ? 'male' : i % 3 === 1 ? 'female' : 'both'));
+
+  const res = await call('PUT', `/api/songs/${song.id}/parts`, { parts });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(res.json.isDuet, true);
+  assert.deepEqual(res.json.lines.map((l: any) => l.part), parts);
+  assert.deepEqual(res.json.lines.map((l: any) => [l.text, l.startMs, l.endMs, l.notes.length]), song.lines.map((l: any) => [l.text, l.startMs, l.endMs, l.notes.length]));
+  assert.deepEqual(res.json.audio, song.audio);
+  assert.equal(res.json.status, 'ready');
+  assert.deepEqual((await call('GET', `/api/songs/${song.id}`)).json.lines.map((l: any) => l.part), parts);
+
+  // The user's word verifies it.
+  assert.deepEqual(res.json.catalog.voices, { kind: 'duet', singers: ['Arijit Singh'], verified: true });
+
+  // One singer only: a solo again.
+  const solo = await call('PUT', `/api/songs/${song.id}/parts`, { parts: parts.map(() => 'female') });
+  assert.equal(solo.json.isDuet, false);
+  assert.equal(solo.json.catalog.voices.kind, 'female');
+  // Every line "both": the solo singer stays.
+  const both = await call('PUT', `/api/songs/${song.id}/parts`, { parts: parts.map(() => 'both') });
+  assert.equal(both.json.catalog.voices.kind, 'female');
+
+  assert.equal((await call('PUT', `/api/songs/${song.id}/parts`, { parts: parts.slice(1) })).status, 400);
+  assert.equal((await call('PUT', `/api/songs/${song.id}/parts`, { parts: parts.map(() => 'him') })).status, 400);
+  assert.equal((await call('PUT', '/api/songs/song-nope/parts', { parts })).status, 404);
+});
+
+test('the shared guest account cannot set the parts of a song', async () => {
+  const { call, waitJob } = setup();
+  await call('GET', '/api/catalog/search?q=tum');
+  const { json } = await call('POST', '/api/catalog/songs', { videoId: SOLO_ID });
+  const song = (await waitJob(json.jobId)).song;
+  const res = await call('PUT', `/api/songs/${song.id}/parts`, { parts: song.lines.map(() => 'female') });
+  assert.equal(res.status, 403);
+  assert.equal(res.json.error.code, 'sign_in_required');
+  assert.deepEqual((await call('GET', `/api/songs/${song.id}`)).json.lines.map((l: any) => l.part), song.lines.map((l: any) => l.part));
 });
 
 test('a video looked up by id (not from a search) imports too', async () => {
@@ -688,7 +857,7 @@ test('import with Postgres', { skip: process.env.TEST_DATABASE_URL ? false : 'TE
     assert.equal(stored?.isDuet, true);
     assert.equal(stored?.lines.length, 10);
     assert.ok(stored?.lines.every((l) => l.notes.length > 0));
-    assert.ok(stored?.audio?.maleVocal && stored.audio.femaleVocal && stored.audio.instrumental);
+    assert.ok(stored?.audio?.maleVocal && stored.audio.instrumental && !stored.audio.femaleVocal);
     const row = await pool.query('select kind, status, step from jobs where id = $1', [res.json.jobId]);
     assert.deepEqual(row.rows[0], { kind: 'import_catalog', status: 'done', step: 'done' });
 

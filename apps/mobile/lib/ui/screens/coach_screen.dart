@@ -207,7 +207,8 @@ class CoachScreen extends StatelessWidget {
         pushPage(context, PitchMatchScreen(exerciseId: e.id));
       case ExerciseKind.trickySpot:
         final songId = e.songId;
-        if (songId == null || store.songById(songId) == null) {
+        final song = songId == null ? null : store.songById(songId);
+        if (songId == null || song == null) {
           ScaffoldMessenger.of(
             context,
           ).showSnackBar(const SnackBar(content: Text('That song is no longer in your songs.')));
@@ -215,7 +216,7 @@ class CoachScreen extends StatelessWidget {
         }
         pushPage(
           context,
-          SingStudioScreen(songId: songId, choice: suggestedChoice(store.profile), loopLineId: e.lineId, tempo: 0.85),
+          SingStudioScreen(songId: songId, choice: defaultChoiceFor(song, store.profile), loopLineId: e.lineId, tempo: 0.85),
         );
       case ExerciseKind.warmup:
       case ExerciseKind.range:

@@ -31,24 +31,47 @@ void main() {
       expect(linesForChoice(song.lines, SingChoice.male), hasLength(1));
     });
 
-    test('a male solo: the original as is, the female version 5 semitones up', () {
+    test('a male solo offers only the male version, in the original key', () {
       final v = singVersionsFor(catalogSong(parts: [Part.male, Part.male, Part.female]));
+      expect(v, hasLength(1));
+      expect(v.single.label, 'Male version');
+      expect(v.single.original, isTrue);
+      expect(v.single.voice, Part.male);
+      expect(v.single.choice, SingChoice.solo);
+      expect(v.single.transpose, 0);
+    });
+
+    test('a female solo offers only the female version, in the original key', () {
+      final v = singVersionsFor(catalogSong(parts: [Part.female, Part.female, Part.male]));
+      expect(v, hasLength(1));
+      expect(v.single.label, 'Female version');
+      expect(v.single.voice, Part.female);
+      expect(v.single.transpose, 0);
+    });
+
+    test('a male solo made in SongMate: the original as is, the female version 5 semitones up', () {
+      final v = singVersionsFor(Song.fromJson(songJson(source: 'ai', parts: ['male', 'male', 'female'])));
       expect(v, hasLength(2));
       expect(v[0].original, isTrue);
       expect(v[0].voice, Part.male);
-      expect(v[0].choice, SingChoice.solo);
       expect(v[0].transpose, 0);
       expect(v[1].voice, Part.female);
       expect(v[1].choice, SingChoice.solo);
-      expect(v[1].transpose, 5);
+      expect(v[1].transpose, genderShiftSemitones);
     });
 
-    test('a female solo: the original as is, the male version 5 semitones down', () {
-      final v = singVersionsFor(catalogSong(parts: [Part.female, Part.female, Part.male]));
-      expect(v[0].voice, Part.female);
-      expect(v[0].transpose, 0);
-      expect(v[1].voice, Part.male);
-      expect(v[1].transpose, -5);
+    test('a female solo made in SongMate: the male version 5 semitones down', () {
+      final v = singVersionsFor(Song.fromJson(songJson(source: 'ai', parts: ['female', 'female'])));
+      expect(v.map((x) => x.voice), [Part.female, Part.male]);
+      expect(v.map((x) => x.transpose), [0, -genderShiftSemitones]);
+    });
+
+    test('a solo checked at import as female offers the female version, whatever its lines say', () {
+      final song = catalogSong(
+        parts: [Part.male, Part.male],
+        voices: {'kind': 'female', 'singers': [], 'verified': true},
+      );
+      expect(singVersionsFor(song).map((x) => x.voice), [Part.female]);
     });
   });
 
@@ -68,6 +91,24 @@ void main() {
     test('male when nothing tells', () {
       expect(soloSingerOf(catalogSong()), Part.male);
     });
+
+    test("prefers the import check's male or female over the lines", () {
+      Map<String, dynamic> voices(String kind) => {
+        'kind': kind,
+        'singers': ['Someone'],
+        'verified': false,
+      };
+      expect(soloSingerOf(catalogSong(parts: [Part.male, Part.male], voices: voices('female'))), Part.female);
+      expect(soloSingerOf(catalogSong(parts: [Part.female, Part.female], voices: voices('male'))), Part.male);
+    });
+
+    test('a duet check falls back to the lines', () {
+      final s = catalogSong(
+        parts: [Part.female, Part.female, Part.male],
+        voices: {'kind': 'duet', 'singers': [], 'verified': false},
+      );
+      expect(soloSingerOf(s), Part.female);
+    });
   });
 
   group('defaultVersionFor', () {
@@ -78,13 +119,25 @@ void main() {
     });
 
     test("the version for the user's voice type", () {
-      final maleSolo = catalogSong(parts: [Part.male]);
-      expect(defaultVersionFor(maleSolo, _profile(VoiceType.soprano)).transpose, 5);
-      expect(defaultVersionFor(maleSolo, _profile(VoiceType.baritone)).transpose, 0);
-      final femaleSolo = catalogSong(parts: [Part.female]);
-      expect(defaultVersionFor(femaleSolo, _profile(VoiceType.tenor)).transpose, -5);
       final duet = catalogSong(isDuet: true, parts: [Part.male, Part.female]);
       expect(defaultVersionFor(duet, _profile(VoiceType.alto)).choice, SingChoice.female);
+      expect(defaultVersionFor(duet, _profile(VoiceType.tenor)).choice, SingChoice.male);
+    });
+
+    test("a solo's only version, whatever the user's voice type", () {
+      final maleSolo = catalogSong(parts: [Part.male]);
+      final mine = defaultVersionFor(maleSolo, _profile(VoiceType.soprano));
+      expect(mine.voice, Part.male);
+      expect(mine.transpose, 0);
+      final femaleSolo = catalogSong(parts: [Part.female]);
+      expect(defaultVersionFor(femaleSolo, _profile(VoiceType.tenor)).voice, Part.female);
+      expect(defaultVersionFor(femaleSolo, _profile(VoiceType.tenor)).transpose, 0);
+    });
+
+    test("a solo made in SongMate: the shifted version for the other voice type", () {
+      final maleSolo = Song.fromJson(songJson(source: 'ai', parts: ['male']));
+      expect(defaultVersionFor(maleSolo, _profile(VoiceType.soprano)).transpose, genderShiftSemitones);
+      expect(defaultVersionFor(maleSolo, _profile(VoiceType.baritone)).transpose, 0);
     });
   });
 }
