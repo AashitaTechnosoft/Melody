@@ -26,7 +26,7 @@ export const metadata: Metadata = {
 
 // Keep in sync with --sm-bg in globals.css and applyTheme() in ThemeToggle.tsx.
 export const viewport: Viewport = {
-  themeColor: "#FFFFFF",
+  themeColor: "#000000",
   colorScheme: "light dark",
 };
 
@@ -34,12 +34,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html
       lang="en"
-      data-theme="light"
+      data-theme="dark"
       suppressHydrationWarning
       className={`${body.variable} h-full antialiased`}
     >
       <head>
-        {/* Applies a saved dark/light choice before first paint; light is the default. */}
+        {/* Applies a saved dark/light choice before first paint; dark is the default. */}
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
         {/* Keeps Chrome's install offer, which can come before the page is ready to show a button for it. */}
         <script dangerouslySetInnerHTML={{ __html: installCaptureScript }} />

@@ -10,9 +10,9 @@ const THEME_EVENT = "songmate:theme";
 
 export function readTheme(): Theme {
   try {
-    return localStorage.getItem(THEME_KEY) === "dark" ? "dark" : "light";
+    return localStorage.getItem(THEME_KEY) === "light" ? "light" : "dark";
   } catch {
-    return "light";
+    return "dark";
   }
 }
 
@@ -36,10 +36,10 @@ export function saveTheme(theme: Theme) {
 /**
  * Current theme plus a setter that applies and saves it. The inline script in the root layout
  * applies the saved theme before paint; this re-applies it after React's dev-mode remount resets
- * <html> attributes. Server render always assumes light.
+ * <html> attributes. Server render always assumes dark, the default.
  */
 export function useTheme(): [Theme, (t: Theme) => void] {
-  const [theme, setThemeState] = useState<Theme>("light");
+  const [theme, setThemeState] = useState<Theme>("dark");
 
   useLayoutEffect(() => {
     const t = readTheme();

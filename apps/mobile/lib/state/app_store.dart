@@ -18,14 +18,14 @@ export '../api/api_models.dart';
 
 enum LoadState { idle, loading, ready, error }
 
-/// Light / dark preference. Light is the default (like the web).
+/// Light / dark preference. Dark is the default (like the web).
 enum AppThemeMode {
   system,
   light,
   dark;
 
   static AppThemeMode parse(String? v) =>
-      AppThemeMode.values.where((m) => m.name == v).firstOrNull ?? AppThemeMode.light;
+      AppThemeMode.values.where((m) => m.name == v).firstOrNull ?? AppThemeMode.dark;
 }
 
 /// Progress of `PUT /api/takes/:id/audio` for a take recorded on this device.
@@ -123,8 +123,8 @@ class AppStore extends ChangeNotifier {
   /// Selected bottom-nav tab in the main shell.
   int tab = 0;
 
-  /// Light / dark / follow-the-system. Persisted; light by default.
-  AppThemeMode themeMode = AppThemeMode.light;
+  /// Light / dark / follow-the-system. Persisted; dark by default.
+  AppThemeMode themeMode = AppThemeMode.dark;
 
   /// The songs searched for on Sing, newest first, kept on this device only.
   List<String> recentSearches = const [];
@@ -202,7 +202,7 @@ class AppStore extends ChangeNotifier {
   /// Restores the session and starts loading everything.
   Future<void> init() async {
     themeMode = AppThemeMode.parse(await _storage.get(themeModeKey));
-    if (themeMode != AppThemeMode.light) notifyListeners();
+    if (themeMode != AppThemeMode.dark) notifyListeners();
     recentSearches = _parseRecentSearches(await _storage.get(recentSearchesKey));
     await api.init();
     unawaited(ideas.init());
