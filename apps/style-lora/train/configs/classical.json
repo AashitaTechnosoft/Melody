@@ -30,9 +30,9 @@
     "learning_rate": 0.0001,
     "epochs": null,
     "auto_epochs": {
-      "target_sample_passes": 6000,
-      "min": 40,
-      "max": 300
+      "target_sample_passes": 1700,
+      "min": 20,
+      "max": 120
     },
     "batch_size": 1,
     "gradient_accumulation": 4,

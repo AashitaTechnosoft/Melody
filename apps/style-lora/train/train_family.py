@@ -11,7 +11,8 @@ lora_checkpoint.py:40, so tensors/ and output/ must be inside the folder it runs
        --dataset-dir <root>/tensors/<family> --output-dir <root>/output/<family> ...
 
 Hyperparameters come from configs/<family>.json. With "epochs": null the epoch count is
-target_sample_passes / samples, clamped to [min, max] (Side-Step's guide: 50+ songs ->
+target_sample_passes / samples, clamped to [min, max]. 1700 passes fits all five families in about 3.4 h on
+the 5060 Ti (README "Time budget"). Side-Step's guide asks for more (50+ songs ->
 50-100 epochs, 10-50 songs -> 100-200).
 
 Usage (Windows, see README):
@@ -138,6 +139,21 @@ def run(cmd: list[str], cwd: Path, log: Path) -> int:
         return p.wait()
 
 
+def join_dash_values(argv: list[str]) -> list[str]:
+    """`--output-suffix -test` -> `--output-suffix=-test`: argparse reads a value starting with '-' as an option,
+    and job-train.ps1 passes train-args.txt split on spaces."""
+    out: list[str] = []
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--output-suffix" and i + 1 < len(argv):
+            out.append(f"--output-suffix={argv[i + 1]}")
+            i += 2
+        else:
+            out.append(argv[i])
+            i += 1
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("family", help=f"one of {', '.join(FAMILIES)}, or all")
@@ -153,10 +169,10 @@ def main() -> int:
     ap.add_argument("--resume", help="checkpoint dir to resume from (output/<family>/checkpoints/epoch_N)")
     ap.add_argument("--device", default="auto", help="auto, cuda, cuda:0, mps, cpu")
     ap.add_argument("--precision", default="auto", choices=["auto", "bf16", "fp16", "fp32"], help="auto = bf16 on CUDA")
-    ap.add_argument("--sec-per-step", type=float, default=2.5,
-                    help="for the time estimate only: seconds per sample-step at 240 s (measure with a 1-epoch run)")
+    ap.add_argument("--sec-per-step", type=float, default=1.35,
+                    help="for the time estimate only: seconds per sample-step at 240 s (rock trial on the 5060 Ti: 1.30 s at 231 s)")
     ap.add_argument("--dry-run", action="store_true", help="print the commands, run nothing")
-    args = ap.parse_args()
+    args = ap.parse_args(join_dash_values(sys.argv[1:]))
 
     families = FAMILIES if args.family == "all" else [args.family]
     for f in families:
@@ -193,6 +209,10 @@ def main() -> int:
             print(f"[{family}] preprocess:\n  cd {root}\n  {quote(cmd)}")
             if not args.dry_run:
                 rc = run(cmd, root, log)
+                # A pass-2 failure leaves <clip>.tmp.pt behind; the trainer (no manifest.json) would load it as a sample.
+                for tmp in (tensors.glob("*.tmp.pt") if tensors.is_dir() else []):
+                    print(f"[{family}] removing unfinished {tmp.name}")
+                    tmp.unlink()
                 pts = len(list(tensors.glob("*.pt"))) if tensors.is_dir() else 0
                 print(f"[{family}] preprocess exit {rc}, {pts}/{n} tensors in {tensors}")
                 if rc != 0 or pts == 0:

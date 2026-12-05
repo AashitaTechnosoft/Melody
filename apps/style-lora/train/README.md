@@ -49,9 +49,28 @@ the same time. **Song creation is down while they run.** Restart it afterwards w
    ```
    `train_family.py --dry-run` prints the exact trainer commands. Hyperparameters are in
    `configs/<family>.json`. With `"epochs": null`, the epoch count comes from `target_sample_passes`.
+   The checkpoint is a PEFT LoRA folder, `output\<family>\final\` (`adapter_config.json`, `adapter_model.safetensors`
+   of about 84 MB, `README.md`), plus `checkpoints\epoch_N_loss_X\` every `save_every` epochs (same files and
+   `training_state.pt` for `--resume`). ACE-Step's `/v1/lora/load` takes the folder path.
 3. Serve: copy or point at `output\<family>\final`, then set `ACESTEP_STYLE_LORAS` in
    `/etc/sites/melody.env` on the melody server and restart melody-api. Re-measure with
    `apps/style-lora/eval`.
+
+## Time budget
+
+Rock trial (`--epochs 1`, 45 clips, mean 231 s, rank 64, batch 1 x accumulation 4, bf16, gradient checkpointing),
+RTX 5060 Ti, 5 December 2026:
+
+| stage | measured |
+|---|---|
+| tensor preprocessing | 209 s for 45 clips, 4.6 s a clip (both model loads included) |
+| training | 58.4 s an epoch = 12 optimizer steps: 4.9 s a step, 1.30 s a clip |
+| model load and save | about 18 s a run |
+| peak VRAM | 5.6 GiB in torch; 9.2 GB on the card with the resident seed-vc and Demucs workers (3.0 GB) |
+
+`target_sample_passes` 1700 (min 20, max 120 epochs) gives every family about 1700 clip passes, about 38 epochs and
+430-460 steps. With about 45 clips a family: 1700 x 1.30 s = 37 min training, plus 3.5 min preprocessing, about
+0.67 h a family and 3.4 h for all five (rock's tensors already exist). Fewer clips mean more epochs, not more time.
 
 ## Tests
 
