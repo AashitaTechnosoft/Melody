@@ -80,14 +80,26 @@ def info(video_id: str) -> dict:
     return {k: data.get(k) for k in keep if data.get(k) is not None}
 
 
+# Player clients to try when the default ones meet YouTube's bot check (YTDLP_FALLBACK_CLIENTS, comma
+# separated; empty: no second try).
+FALLBACK_CLIENTS = os.environ.get("YTDLP_FALLBACK_CLIENTS", "tv,android_vr,web_safari,mweb").strip()
+BOT_CHECK_RE = re.compile(r"not a bot|sign in to confirm", re.I)
+
+
 def audio(video_id: str, work_root: Path) -> tuple[bytes, str]:
     """The video's best audio stream as it is (no ffmpeg here) → (bytes, file extension)."""
     url = watch_url(video_id)
     work = work_root / f"yt-{uuid.uuid4().hex}"
     work.mkdir(parents=True)
+    args = ["--no-progress", "--no-playlist", "-f", "bestaudio/best", "--max-filesize", "150M",
+            "-o", str(work / "source.%(ext)s"), "--", url]
     try:
-        run(["--no-progress", "--no-playlist", "-f", "bestaudio/best", "--max-filesize", "150M",
-             "-o", str(work / "source.%(ext)s"), "--", url])
+        try:
+            run(args)
+        except YoutubeError as e:
+            if not FALLBACK_CLIENTS or not BOT_CHECK_RE.search(str(e)):
+                raise
+            run(["--extractor-args", f"youtube:player_client={FALLBACK_CLIENTS}", *args])
         files = [f for f in work.iterdir() if f.name.startswith("source.") and f.suffix not in (".part", ".ytdl")]
         if not files:
             raise YoutubeError("yt-dlp wrote no audio file")
