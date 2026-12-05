@@ -1,0 +1,9 @@
+# style_eval.py (Python 3.11/3.12; tested with 3.12, torch 2.15, librosa 1.0, transformers 4.57)
+# uv venv -p python3.12 .venv && VIRTUAL_ENV=.venv uv pip install -r requirements.txt
+torch>=2.4
+librosa>=0.10
+soundfile
+numpy
+# Note: laion/larger_clap_music loads with an untrained text tower here (all similarities ~0),
+# so the default CLAP model is laion/clap-htsat-unfused; style_eval.py refuses a model that fails a sine check.
+transformers>=4.45,<5
