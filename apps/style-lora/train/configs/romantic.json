@@ -35,7 +35,7 @@
     },
     "batch_size": 1,
     "gradient_accumulation": 4,
-    "warmup_steps": 100,
+    "warmup_steps": 30,
     "weight_decay": 0.01,
     "max_grad_norm": 1.0,
     "optimizer": "adamw",
