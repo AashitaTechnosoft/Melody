@@ -63,7 +63,7 @@ const audioStorage = createStorage(config);
 const stemSplit = config.stemSplitUrl ? new StemSplitClient({ baseUrl: config.stemSplitUrl, apiKey: config.stemSplitApiKey }) : undefined;
 const stemVariants = stemSplit ? new StemVariants(audioStorage, stemSplit) : undefined;
 
-const aceStep = config.aceStepUrl ? new AceStepClient({ baseUrl: config.aceStepUrl, apiKey: config.aceStepApiKey }) : undefined;
+const aceStep = config.aceStepUrl ? new AceStepClient({ baseUrl: config.aceStepUrl, apiKey: config.aceStepApiKey, styleLoras: config.aceStepStyleLoras }) : undefined;
 const timing = loadTimingConfig();
 const songTimer = timing.python && stemSplit ? new SongTimer(whisperListener(timing.python, timing.script), stemSplit) : undefined;
 

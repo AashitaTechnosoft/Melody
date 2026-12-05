@@ -40,7 +40,7 @@ for (const o of only) {
 }
 
 const storage = createStorage(config);
-const ace = new AceStepClient({ baseUrl, apiKey: config.aceStepApiKey, pollMs: 1000, timeoutMs: 5 * 60_000 });
+const ace = new AceStepClient({ baseUrl, apiKey: config.aceStepApiKey, styleLoras: config.aceStepStyleLoras, pollMs: 1000, timeoutMs: 5 * 60_000 });
 const splitter = new StemSplitClient({ baseUrl: splitUrl, apiKey: config.stemSplitApiKey });
 const manifest = await readManifest(storage);
 const dir = await mkdtemp(join(tmpdir(), 'songmate-samples-'));
@@ -89,7 +89,8 @@ try {
         let best: { startSec: number; singingSec: number } | undefined;
         for (let attempt = 1; attempt <= 6 && (best?.singingSec ?? 0) < MIN_SINGING_SEC; attempt++) {
           const params = { ...text2musicParams(sampleSong(genre, mood)), use_random_seed: false, seed: randomInt(1, 2 ** 31) };
-          const result = await retry(id, async () => ace.wait(await ace.release(params)));
+          // With style LoRAs (ACESTEP_STYLE_LORAS) each style is made with its family's LoRA, like its songs.
+          const result = await retry(id, () => ace.render(params, { genre }));
           const split = await retry(id, () => splitter.split(aceStepAudioPath(result.file)));
           // The splitter's MP3s, not ACE-Step's 12 MB file: the link to the GPU box is slow.
           await writeFile(vocals, await retry(id, () => splitter.download(split.tracks.vocals ?? '')));

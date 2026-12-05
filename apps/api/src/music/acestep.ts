@@ -10,6 +10,7 @@
  *  - GET /v1/audio?path=... → the audio bytes.
  *  - Every response is wrapped as { data, code, error, timestamp, extra }.
  *  - Optional auth: `Authorization: Bearer <ACESTEP_API_KEY>`.
+ *  - LoRAs are loaded for the whole server, not per task: see style-lora.ts.
  */
 import { randomInt } from 'node:crypto';
 import { relayoutSong } from '../shared.ts';
@@ -21,6 +22,7 @@ import { OwnVoiceConverter } from './own-voice.ts';
 import type { SplitResult, StemSplitClient, SplitTrack } from './split.ts';
 import { WELL_SUNG_SHARE, type LineTimer, type TimedTake } from './timing.ts';
 import type { StemVariants } from './variants.ts';
+import { StyleLoraSwitch, type StyleLoras } from './style-lora.ts';
 
 type Fetch = typeof fetch;
 
@@ -39,7 +41,12 @@ export interface AceStepClientOptions {
   /** Give up on a task after this long (first run downloads ~10 GB of models). */
   timeoutMs?: number;
   sleep?: (ms: number) => Promise<void>;
+  /** Style LoRA per genre family (ACESTEP_STYLE_LORAS, see style-lora.ts). Unset or empty: no LoRAs. */
+  styleLoras?: StyleLoras;
 }
+
+/** A LoRA load or unload that takes longer than this has failed (it holds every render back). */
+const LORA_CALL_MS = 3 * 60_000;
 
 export interface SourceAudio {
   bytes: Uint8Array;
@@ -56,6 +63,7 @@ export class AceStepClient {
   private pollMs: number;
   private timeoutMs: number;
   private sleep: (ms: number) => Promise<void>;
+  private styles?: StyleLoraSwitch;
 
   constructor(private opts: AceStepClientOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, '');
@@ -63,6 +71,14 @@ export class AceStepClient {
     this.pollMs = opts.pollMs ?? 3000;
     this.timeoutMs = opts.timeoutMs ?? 30 * 60 * 1000;
     this.sleep = opts.sleep ?? defaultSleep;
+    if (opts.styleLoras && Object.keys(opts.styleLoras).length) {
+      this.styles = new StyleLoraSwitch(opts.styleLoras, <T,>(path: string, body?: unknown) =>
+        this.call<T>(path, {
+          ...(body === undefined ? { headers: this.headers(false) } : { method: 'POST', headers: this.headers(true), body: JSON.stringify(body) }),
+          signal: AbortSignal.timeout(LORA_CALL_MS),
+        }),
+      );
+    }
   }
 
   private headers(json: boolean): Record<string, string> {
@@ -135,10 +151,18 @@ export class AceStepClient {
     return { bytes: new Uint8Array(await res.arrayBuffer()), contentType: res.headers.get('content-type') ?? 'application/octet-stream' };
   }
 
-  /** release → wait → download. */
-  async run(params: Record<string, unknown>, src?: SourceAudio, onPoll?: (elapsedMs: number) => void | Promise<void>) {
-    const id = await this.release(params, src);
-    const result = await this.wait(id, onPoll);
+  /**
+   * release → wait, with the style LoRA of `genre` on the server when style LoRAs are set (none for a
+   * genre without one); renders that need another LoRA wait their turn. Without style LoRAs, just release → wait.
+   */
+  async render(params: Record<string, unknown>, opts: { genre?: Genre; src?: SourceAudio; onPoll?: (elapsedMs: number) => void | Promise<void> } = {}): Promise<AceStepTaskResult> {
+    const go = async () => this.wait(await this.release(params, opts.src), opts.onPoll);
+    return this.styles ? this.styles.run(opts.genre, go) : go();
+  }
+
+  /** render → download. */
+  async run(params: Record<string, unknown>, src?: SourceAudio, onPoll?: (elapsedMs: number) => void | Promise<void>, genre?: Genre) {
+    const result = await this.render(params, { genre, src, onPoll });
     return { ...(await this.download(result.file)), result };
   }
 }
@@ -548,10 +572,12 @@ export class AceStepMusicProvider implements MusicProvider {
     // Rough guess at render time (≈6 s for 30 s on an RTX 5060 Ti, plus queueing) to drive the bar.
     const expectedMs = 10_000 + seconds * 300;
     const [from, to] = band.render;
-    const taskId = await this.aceStep.release(params);
-    const result = await this.aceStep.wait(taskId, async (elapsed) => {
-      const progress = from + (to - from) * (1 - Math.exp(-elapsed / expectedMs));
-      await report({ step: progress < 35 ? 'composing' : 'recording_voices', progress });
+    const result = await this.aceStep.render(params, {
+      genre: song.genre,
+      onPoll: async (elapsed) => {
+        const progress = from + (to - from) * (1 - Math.exp(-elapsed / expectedMs));
+        await report({ step: progress < 35 ? 'composing' : 'recording_voices', progress });
+      },
     });
 
     await report({ step: 'splitting_parts', progress: band.split });
