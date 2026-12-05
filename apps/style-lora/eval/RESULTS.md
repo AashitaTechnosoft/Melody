@@ -167,3 +167,22 @@ python3 generate.py baseline.json OUT_DIR            # 29 jobs, one at a time, w
 .venv/bin/python style_eval.py OUT_DIR --out generated.jsonl --csv generated.csv
 python3 table.py generated.jsonl [--real real.jsonl]
 ```
+
+## Style LoRA eval (base vs LoRA)
+
+`generate.py --plan lora` renders each test song (now including `urdu-ghazal` for the classical family) as a
+user gets it: the genre's medium tempo and the song's natural mood (`params.app` from `test_songs.ts`),
+seeds 1234, 777 and 4242. Each is rendered on the plain model (`__base`) and with its family's LoRA
+(`__lora`), so every LoRA render has a same-seed base partner. `table.py` then adds a per-song summary
+with the mean CLAP margin, energy and tempo error of both arms and a verdict. "better" or "worse" means
+the mean margin moved by more than 0.03 (the seed noise above) and most seeds agree.
+
+```
+python3 generate.py baseline.json OUT --plan lora --loras "rock=D:/songmate-style/loras/v1/rock,..." [--dry-run]
+.venv/bin/python style_eval.py OUT --out lora.jsonl
+python3 table.py lora.jsonl
+```
+
+The server has one LoRA for every job, so while this runs real users' songs get the eval's LoRA. The
+script waits for an idle server before each job and always unloads the LoRA at the end. A LoRA that fails
+to load is reported as NOT MEASURED (exit 1). Its renders are skipped, never made on the plain model.

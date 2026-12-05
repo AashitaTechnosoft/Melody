@@ -263,7 +263,7 @@ def analyse(path: Path, clap: Clap | None, asked: float | None, expect: str | No
     asked = asked or meta.get("bpm")
     expect = expect or meta.get("expect")
     row: dict = {"file": str(path), "id": meta.get("id", path.stem)}
-    for k in ("song", "variant", "seed", "family", "genre", "title", "artist", "source_bpm"):
+    for k in ("song", "variant", "arm", "lora", "seed", "family", "genre", "title", "artist", "source_bpm"):
         if k in meta:
             row[k] = meta[k]
     y = load(path, TEMPO_SR, max_seconds, offset)
