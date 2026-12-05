@@ -29,7 +29,8 @@ Copy `.env.example` to `.env`. The server loads it on start.
 | `ACESTEP_URL` / `ACESTEP_API_KEY` | – | ACE-Step 1.5 API server (`acestep-api`), e.g. `http://gpu-box:8001`; the key only if the server runs with one |
 | `STEM_SPLIT_URL` / `STEM_SPLIT_API_KEY` | – | Stem-split service (`apps/stem-split`) on the same box, e.g. `http://gpu-box:8002`. Also turns on [catalog songs](#catalog-songs). |
 | `YTDLP_PATH` | `yt-dlp` | yt-dlp binary for catalog songs (search, download). |
-| `CATALOG_DOWNLOAD` | `local` | `split`: catalog video lookups and downloads run on the stem-split service (`GET /youtube/<id>/info`, `/audio`), for a server whose address YouTube blocks ("Sign in to confirm you're not a bot"). Search stays on this machine. |
+| `CATALOG_DOWNLOAD` | `local` | `split`: catalog video lookups and downloads run on the stem-split service (`GET /youtube/<id>/info`, `/audio`), for a server whose address YouTube blocks ("Sign in to confirm you're not a bot"). Search stays on this machine. Either way the other place is tried next, then JioSaavn. |
+| `CATALOG_SAAVN` | `1` | `0` turns off the last fallback: when YouTube gives no audio (it refuses this office's and the server's addresses), the same recording is looked up on JioSaavn by title and singer and its AAC file used. |
 | `FFMPEG_PATH` | `ffmpeg` | ffmpeg on the API host, used for [own voice](#own-voice) songs (reference prep and duet gating) and catalog songs (audio → FLAC). Homebrew: `brew install ffmpeg`. |
 | `LRCLIB_URL` | `https://lrclib.net` | Lyrics source for catalog songs. |
 | `LYRICS_ALIGN_PYTHON` | `apps/lyrics-align/.venv/bin/python` if it exists | Python that times untimed lyrics for catalog songs (see `apps/lyrics-align/README.md`). Not set up: only songs with synced lyrics can be imported. |

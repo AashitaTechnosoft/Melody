@@ -97,8 +97,8 @@ export class YtCatalogService implements CatalogService {
       e = await this.deps.ytdlp.info(videoId);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      // "Sign in to confirm you're not a bot" is YouTube blocking this server, not a missing video.
-      if (!/not a bot/i.test(message) && /unavailable|private|not exist|removed|terminated|confirm your age|sign in/i.test(message)) {
+      // "Sign in to confirm you're not a bot" / "... you're human" is YouTube blocking this server, not a missing video.
+      if (!/not a bot|you.re human/i.test(message) && /unavailable|private|not exist|removed|terminated|confirm your age|sign in/i.test(message)) {
         throw new HttpError(404, 'not_found', 'That video is not available.');
       }
       console.warn('[catalog] info:', message);

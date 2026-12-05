@@ -42,6 +42,8 @@ export interface ConvertResult {
 const SPLIT_TIMEOUT_MS = 600_000;
 /** A stem MP3 is a few MB; over Tailscale that is seconds, so a minute means the link is gone. */
 const DOWNLOAD_TIMEOUT_MS = 60_000;
+/** A YouTube download on the GPU box. */
+const YOUTUBE_TIMEOUT_MS = 360_000;
 
 /**
  * True when the connection dropped before an answer came ("fetch failed", or the body cut off).
@@ -233,7 +235,8 @@ export class StemSplitClient {
   async youtubeAudio(videoId: string): Promise<{ bytes: Uint8Array; ext: string }> {
     const res = await this.fetch(`${this.baseUrl}/youtube/${encodeURIComponent(videoId)}/audio`, {
       headers: this.headers(false),
-      signal: AbortSignal.timeout(SPLIT_TIMEOUT_MS),
+      // A little over the GPU box's own yt-dlp limit (YTDLP_TIMEOUT_S, 300 s), so another source can take over.
+      signal: AbortSignal.timeout(YOUTUBE_TIMEOUT_MS),
     });
     if (!res.ok) await this.json(res, 'YouTube download', () => false);
     const bytes = new Uint8Array(await res.arrayBuffer());

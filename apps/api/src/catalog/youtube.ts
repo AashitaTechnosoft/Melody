@@ -115,7 +115,8 @@ const NOISE_RE = new RegExp(`(^|[^\\p{L}\\p{N}])(${NOISE_PHRASES.map((p) => esca
 const BRACKETS_RE = /\([^)]*\)|\[[^\]]*\]|\{[^}]*\}|【[^】]*】|「[^」]*」/g;
 const EDGE_PUNCT_RE = /^[\s\-–—:|,.;'"“”‘’!_*~/\\]+|[\s\-–—:|,.;'"“”‘’!_*~/\\]+$/g;
 
-function stripNoise(s: string): string {
+/** `s` without brackets, hashtags, label names, video words and years. */
+export function stripNoise(s: string): string {
   return s
     .replace(BRACKETS_RE, ' ')
     .replace(/[@#][\p{L}\p{N}_]+/gu, ' ')
@@ -210,7 +211,34 @@ export interface YtDlpOptions {
   searchTimeoutMs?: number;
   infoTimeoutMs?: number;
   downloadTimeoutMs?: number;
+  /**
+   * Player clients to ask for the audio when the default ones meet YouTube's bot check (passed as
+   * `--extractor-args youtube:player_client=...`). Default: tv, android_vr, web_safari, mweb. Empty: no second try.
+   */
+  fallbackClients?: string[];
+  /** For the oEmbed lookup in infoBySearch (tests). */
+  fetch?: typeof fetch;
 }
+
+/** A video's title from YouTube's oEmbed endpoint (no duration; answers where yt-dlp is refused). */
+export async function oembedTitle(videoId: string, fetchImpl: typeof fetch = fetch): Promise<string> {
+  const url = `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(watchUrl(videoId))}`;
+  let res: Response;
+  try {
+    res = await fetchImpl(url, { signal: AbortSignal.timeout(15_000) });
+  } catch (err) {
+    throw new Error(`Looking up the video failed: ${err instanceof Error ? err.message : err}`);
+  }
+  // 401/403: embedding is off, 404: no such video.
+  if (res.status === 404 || res.status === 400) throw new Error('Looking up the video failed: Video unavailable.');
+  if (!res.ok) throw new Error(`Looking up the video failed (HTTP ${res.status}).`);
+  const body = (await res.json().catch(() => ({}))) as { title?: unknown };
+  if (typeof body.title !== 'string' || !body.title.trim()) throw new Error('Looking up the video failed: no title.');
+  return body.title;
+}
+
+export const FALLBACK_CLIENTS = ['tv', 'android_vr', 'web_safari', 'mweb'];
+const BOT_CHECK_RE = /not a bot|sign in to confirm/i;
 
 const BASE_ARGS = ['--ignore-config', '--no-warnings', '--no-progress'];
 
@@ -258,10 +286,42 @@ export class YtDlp {
   }
 
   /**
+   * The video's search entry (title, duration, uploader), found by searching for its id. YouTube
+   * answers searches where it refuses the video page itself, so this still works when info() is blocked.
+   */
+  async infoBySearch(videoId: string): Promise<YtEntry> {
+    const find = async (q: string) => {
+      const body = (await this.json([...BASE_ARGS, '--flat-playlist', '-J', '--', `ytsearch10:${q}`], this.opts.searchTimeoutMs ?? 20_000, 'Looking up the video')) as {
+        entries?: YtEntry[];
+      };
+      return (body?.entries ?? []).find((x) => x.id === videoId && x.title);
+    };
+    const byId = await find(`"${videoId}"`).catch(() => undefined);
+    if (byId) return byId;
+    // Searching for an id finds only some videos; its title (from oEmbed, which is not blocked) finds the rest.
+    const title = await oembedTitle(videoId, this.opts.fetch);
+    const byTitle = await find(title);
+    if (!byTitle) throw new Error('Looking up the video failed: search did not find it.');
+    return byTitle;
+  }
+
+  /**
    * Downloads the best audio stream into `dir` and returns its path. `onProgress` gets 0..1.
+   * When YouTube asks for a bot check, tries once more as other player clients.
    */
   async downloadAudio(videoId: string, dir: string, onProgress?: (fraction: number) => void): Promise<string> {
+    try {
+      return await this.downloadWith(videoId, dir, [], onProgress);
+    } catch (err) {
+      const clients = this.opts.fallbackClients ?? FALLBACK_CLIENTS;
+      if (!clients.length || !BOT_CHECK_RE.test(err instanceof Error ? err.message : String(err))) throw err;
+      return this.downloadWith(videoId, dir, ['--extractor-args', `youtube:player_client=${clients.join(',')}`], onProgress);
+    }
+  }
+
+  private async downloadWith(videoId: string, dir: string, extra: string[], onProgress?: (fraction: number) => void): Promise<string> {
     const args = [
+      ...extra,
       '--ignore-config',
       '--no-warnings',
       '--no-playlist',

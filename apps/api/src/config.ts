@@ -176,6 +176,8 @@ export interface CatalogConfig {
   download: 'local' | 'split';
   /** ffmpeg binary (FFMPEG_PATH, default `ffmpeg` on the PATH). */
   ffmpegPath: string;
+  /** Get the song from JioSaavn when YouTube will not give it (CATALOG_SAAVN=0 turns this off). */
+  saavn: boolean;
   /** LRCLIB base URL (LRCLIB_URL, default https://lrclib.net). */
   lrclibUrl: string;
   /** Python with apps/lyrics-align's packages (LYRICS_ALIGN_PYTHON, default its .venv); undefined when not set up. */
@@ -190,6 +192,7 @@ export function loadCatalogConfig(env: NodeJS.ProcessEnv = process.env): Catalog
     ytDlpPath: env.YTDLP_PATH || 'yt-dlp',
     download: env.CATALOG_DOWNLOAD === 'split' ? 'split' : 'local',
     ffmpegPath: ffmpegPath(env),
+    saavn: env.CATALOG_SAAVN !== '0',
     lrclibUrl: (env.LRCLIB_URL || 'https://lrclib.net').replace(/\/+$/, ''),
     alignPython: env.LYRICS_ALIGN_PYTHON || (existsSync(venvPython) ? venvPython : undefined),
     alignScript: join(alignDir, 'align.py'),

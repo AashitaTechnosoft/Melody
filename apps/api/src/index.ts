@@ -6,6 +6,9 @@ import { CatalogImporter } from './catalog/importer.ts';
 import { PythonAligner } from './catalog/align.ts';
 import { LrcLib } from './catalog/lrclib.ts';
 import { RemoteYouTube, YtDlp, toFlac } from './catalog/youtube.ts';
+import { FallbackAudio, FallbackInfo } from './catalog/fallback.ts';
+import type { AudioSource, VideoLookup } from './catalog/fallback.ts';
+import { JioSaavn } from './catalog/saavn.ts';
 import { createApp } from './app.ts';
 import pg from 'pg';
 import { GUEST_USER_ID, MemoryRepo } from './repo.ts';
@@ -98,11 +101,25 @@ function makeCatalog() {
   if (!stemSplit || !config.catalogEnabled) return undefined;
   const cc = loadCatalogConfig();
   const ytdlp = new YtDlp({ bin: cc.ytDlpPath });
-  // CATALOG_DOWNLOAD=split: YouTube blocks this server's lookups and downloads, so the GPU box does them.
-  const videos = cc.download === 'split' ? new RemoteYouTube(stemSplit) : ytdlp;
+  const remote = new RemoteYouTube(stemSplit);
+  // Audio from wherever answers first: YouTube on the GPU box and here (CATALOG_DOWNLOAD=split puts
+  // the GPU box first, for a server whose address YouTube blocks), then the same song on JioSaavn.
+  const youtube: AudioSource[] = [
+    { name: 'YouTube (GPU box)', download: (s, dir, p) => remote.downloadAudio(s.videoId, dir, p) },
+    { name: 'YouTube', download: (s, dir, p) => ytdlp.downloadAudio(s.videoId, dir, p) },
+  ];
+  if (cc.download !== 'split') youtube.reverse();
+  const saavn = new JioSaavn();
+  const audio = new FallbackAudio(cc.saavn ? [...youtube, { name: 'JioSaavn', download: (s, dir, p) => saavn.downloadAudio(s, dir, p) }] : youtube);
+  const lookups: VideoLookup[] = [
+    { name: 'GPU box', info: (id) => remote.info(id) },
+    { name: 'here', info: (id) => ytdlp.info(id) },
+  ];
+  if (cc.download !== 'split') lookups.reverse();
+  const videos = new FallbackInfo([...lookups, { name: 'search', info: (id) => ytdlp.infoBySearch(id) }]);
   const importer = new CatalogImporter({
     fetcher: {
-      downloadAudio: (videoId, dir, onProgress) => videos.downloadAudio(videoId, dir, onProgress),
+      downloadAudio: (videoId, dir, onProgress, song) => audio.downloadAudio({ videoId, title: song?.title ?? '', artist: song?.artist ?? '', ...song }, dir, onProgress),
       toFlac: (src, dst) => toFlac(src, dst, { bin: cc.ffmpegPath }),
     },
     splitter: stemSplit,

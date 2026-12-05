@@ -26,11 +26,15 @@ import type { AlignResult, LyricsAligner } from './align.ts';
 import { parseLrc } from './lrclib.ts';
 import type { LrcEntry, LyricsSource, PlainCandidate } from './lrclib.ts';
 import { singersIn } from './youtube.ts';
+import type { WantedSong } from './saavn.ts';
 
 /** What the importer needs from yt-dlp + ffmpeg (YtDlp / toFlac in youtube.ts; fakes in tests). */
 export interface AudioFetcher {
-  /** Downloads the video's audio into `dir`; returns the file path. `onProgress` gets 0..1. */
-  downloadAudio(videoId: string, dir: string, onProgress?: (fraction: number) => void): Promise<string>;
+  /**
+   * Downloads the video's audio into `dir`; returns the file path. `onProgress` gets 0..1. `song`
+   * names the song, so a source other than YouTube can find the same recording.
+   */
+  downloadAudio(videoId: string, dir: string, onProgress?: (fraction: number) => void, song?: WantedSong): Promise<string>;
   /** Converts `src` to 44.1 kHz stereo FLAC at `dst`. */
   toFlac(src: string, dst: string): Promise<void>;
 }
@@ -83,7 +87,7 @@ export class CatalogImporter {
     }
 
     // 2. Audio → FLAC.
-    const flac = await this.fetchFlac(info.videoId, onProgress);
+    const flac = await this.fetchFlac(info.videoId, onProgress, { title: song.title, artist, originalTitle: info.originalTitle, durationMs: song.durationMs });
 
     // 3. Stems + vocal pitch on the GPU box.
     await onProgress({ step: 'splitting_parts', progress: 35 });
@@ -191,7 +195,7 @@ export class CatalogImporter {
     return entriesFromAlignment(best.text, best.r);
   }
 
-  private async fetchFlac(videoId: string, onProgress: Progress): Promise<Uint8Array> {
+  private async fetchFlac(videoId: string, onProgress: Progress, want: WantedSong): Promise<Uint8Array> {
     const dir = await mkdtemp(join(this.deps.tmpRoot ?? tmpdir(), 'songmate-catalog-'));
     try {
       await onProgress({ step: 'downloading', progress: 5 });
@@ -202,7 +206,7 @@ export class CatalogImporter {
           last = p;
           void onProgress({ step: 'downloading', progress: p }).catch(() => {});
         }
-      });
+      }, want);
       await onProgress({ step: 'downloading', progress: 29 });
       const dst = join(dir, 'audio.flac');
       await this.deps.fetcher.toFlac(src, dst);

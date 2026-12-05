@@ -89,6 +89,7 @@ worker's python process too.
 | `SEEDVC_AUTOSTART` | `1` | `0`: never start the worker, only use one that is running |
 | `YTDLP` | this Python's `-m yt_dlp` | The yt-dlp command for `/youtube/...` |
 | `YTDLP_TIMEOUT_S` | `300` | How long a download may take |
+| `YTDLP_FALLBACK_CLIENTS` | `tv,android_vr,web_safari,mweb` | Player clients for a second try when YouTube answers with its bot check; empty: no second try |
 
 The worker reads `SEEDVC_HOST` (`127.0.0.1`), `SEEDVC_PORT` (`8003`), `SEEDVC_STEPS` (`30`
 diffusion steps), `SEEDVC_CFG` (`0.7`), `SEEDVC_FP16` (`1`) and `SEEDVC_REF_S` (`20`).
