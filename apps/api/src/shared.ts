@@ -17,4 +17,5 @@ export * from '@songmate/shared/src/scoring.ts';
 export * from '@songmate/shared/src/shayari.ts';
 export * from '@songmate/shared/src/history.ts';
 export { syllableCount } from '@songmate/shared/src/words.ts';
+export * from '@songmate/shared/src/tempo.ts';
 export { buildLines, newSong, relayoutSong, mockSongs, MOODS, GENRES, GENRE_GROUPS, LANGUAGES, RHYTHMS, INSTRUMENTS, GHAZAL_GENRES } from '@songmate/shared/src/mock.ts';

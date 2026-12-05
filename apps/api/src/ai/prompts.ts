@@ -2,7 +2,7 @@
  * Prompts for every Claude call. The user's own words always go inside tags in the
  * user turn. The lyric prompts follow what they ask of the song and nothing else.
  */
-import { GHAZAL_GENRES, midiToName } from '../shared.ts';
+import { genreBpm, genreTempo, GHAZAL_GENRES, isHighEnergy, midiToName } from '../shared.ts';
 import type {
   CreateSongInput,
   Genre,
@@ -34,7 +34,14 @@ const LANGUAGE_RULES: Record<CreateSongInput['language'], string> = {
   french: 'Write in French.',
 };
 
-const TEMPO_WORDS = { slow: 'slow (about 76 bpm)', medium: 'mid-tempo (about 96 bpm)', fast: 'up-tempo (about 118 bpm)' };
+const TEMPO_WORDS = { slow: 'the slower side', medium: 'the middle', fast: 'the faster side' };
+
+/** The tempo the song is made at: the user's choice inside the genre's range (shared tempo.ts). */
+export function tempoText(genre: Genre, tempo: CreateSongInput['tempo']): string {
+  const { min, max } = genreTempo(genre);
+  const drive = isHighEnergy(genre) ? ' The genre sets the groove and energy; the mood colours the words, not the tempo.' : '';
+  return `about ${genreBpm(genre, tempo)} bpm, ${TEMPO_WORDS[tempo]} of ${GENRE_WORDS[genre] ?? genre} (${min}–${max} bpm); write lines that ride that pulse.${drive}`;
+}
 
 const GENRE_WORDS: Record<Genre, string> = {
   pop: 'pop',
@@ -100,7 +107,13 @@ function styleText(genre: Genre, rhythm: Rhythm | undefined, light: boolean | un
   const out = [`Genre: ${GENRE_WORDS[genre] ?? genre}.`];
   if (rhythm && rhythm !== 'auto') out.push(`Rhythm: ${RHYTHM_WORDS[rhythm]}; let the line stresses fall naturally on that groove.`);
   if (instruments.length) out.push(`Instruments: ${listWords(instruments)}; let the phrasing suit them, but don't name them in the lyrics unless it fits the story.`);
-  if (light) out.push('Feel: light and soft, a gentle intimate arrangement; keep the words tender and unhurried, no shouting hooks.');
+  if (light) {
+    out.push(
+      isHighEnergy(genre)
+        ? "Feel: a lighter, stripped-back arrangement, but the genre's beat and tempo stay; the words can be tender, no shouting hooks."
+        : 'Feel: light and soft, a gentle intimate arrangement; keep the words tender and unhurried, no shouting hooks.',
+    );
+  }
   return out.join(' ');
 }
 
@@ -157,7 +170,7 @@ export function lyricsUserPrompt(input: CreateSongInput, profile?: VoiceProfile)
 ${input.thoughts}
 </thoughts>
 
-Mood: ${input.mood}. Tempo: ${TEMPO_WORDS[input.tempo]}.
+Mood: ${input.mood}. Tempo: ${tempoText(input.genre, input.tempo)}
 ${styleText(input.genre, input.rhythm, input.light, input.instruments)}
 Language: ${LANGUAGE_RULES[input.language]}${GHAZAL_GENRES.includes(input.genre) ? `\n${GHAZAL_FORM}` : ''}
 Format: ${input.isDuet ? 'duet (male + female)' : 'solo'}.

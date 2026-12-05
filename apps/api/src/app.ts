@@ -4,7 +4,7 @@ import type { Context } from 'hono';
 import { cors } from 'hono/cors';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
-import { bestTranspose, buildLines, HISTORY_PAGE_SIZE, newSong, relayoutSong, scoreTake, SHAYARI_LIMITS, transposeKey } from './shared.ts';
+import { bestTranspose, buildLines, HISTORY_PAGE_SIZE, newSong, relayoutSong, scoreTake, SHAYARI_LIMITS, songBpm, transposeKey } from './shared.ts';
 import type { CreateSongInput, Exercise, Generation, GenerationKind, ProgressPoint, Song, VoiceProfile } from './shared.ts';
 import type { Config } from './config.ts';
 import { EmailTakenError, GUEST_USER_ID, sessionExpiry } from './repo.ts';
@@ -910,10 +910,14 @@ export function createApp(deps: AppDeps) {
     }
     const { lines, ...fields } = patch;
     let next: Song = { ...song, ...fields };
+    // A new tempo or genre keeps the song inside the genre's tempo range (catalog songs keep their own).
+    // Only on a real change: clients send the whole song back, and an older song saved out of range
+    // must not lose its audio to a rename.
+    if ((patch.bpm !== undefined && patch.bpm !== song.bpm) || (patch.genre !== undefined && patch.genre !== song.genre)) next = { ...next, bpm: songBpm(next) };
     const lyricsChanged =
       lines !== undefined &&
       (lines.length !== song.lines.length || lines.some((l, i) => l.text !== song.lines[i].text || l.part !== song.lines[i].part || l.section !== song.lines[i].section));
-    const bpmChanged = patch.bpm !== undefined && patch.bpm !== song.bpm;
+    const bpmChanged = next.bpm !== song.bpm;
     // Unchanged lines keep their times: a generated song's are fitted to its singing (music/timing.ts).
     if (lines && lyricsChanged) next = { ...next, lines: lines.map((l, i) => ({ ...l, id: `${song.id}-l${i}`, startMs: 0, endMs: 0, notes: [] })) };
     // Audio no longer matches new lyrics/tempo/parts: back to the planned times and to draft, so the client regenerates.

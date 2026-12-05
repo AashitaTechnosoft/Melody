@@ -32,7 +32,7 @@ if (unknown.length) {
 }
 
 const storage = createStorage(config);
-const ace = new AceStepClient({ baseUrl: config.aceStepUrl, apiKey: config.aceStepApiKey, pollMs: 1000, timeoutMs: 5 * 60_000 });
+const ace = new AceStepClient({ baseUrl: config.aceStepUrl, apiKey: config.aceStepApiKey, styleLoras: config.aceStepStyleLoras, pollMs: 1000, timeoutMs: 5 * 60_000 });
 const splitter = new StemSplitClient({ baseUrl: config.stemSplitUrl, apiKey: config.stemSplitApiKey });
 const ffmpeg = ffmpegTool();
 const dir = await mkdtemp(join(tmpdir(), 'songmate-voices-'));
@@ -69,11 +69,12 @@ try {
       let best: { start: number; sung: number } | undefined;
       const kept = join(dir, 'kept.mp3');
       for (let attempt = 1; attempt <= 4 && (best?.sung ?? 0) < GOOD_SECONDS; attempt++) {
-        const result = await ace.wait(
-          await ace.release({
+        // No genre: with style LoRAs on, the voices are made on the plain model.
+        const result = await ace.render(
+          {
             task_type: 'text2music', prompt: voice.caption, lyrics: LYRICS, vocal_language: 'en', bpm: 84, audio_duration: 45, batch_size: 1,
             audio_format: 'wav', thinking: false, use_cot_caption: false, use_cot_language: false, use_random_seed: false, seed: randomInt(1, 2 ** 31),
-          }),
+          },
         );
         const split = await splitter.split(aceStepAudioPath(result.file));
         const file = join(dir, 'vocals.mp3');

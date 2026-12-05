@@ -12,3 +12,4 @@ export * from './mock.ts';
 export * from './shayari.ts';
 export * from './history.ts';
 export * from './playback.ts';
+export * from './tempo.ts';

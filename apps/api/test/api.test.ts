@@ -4,6 +4,7 @@ import { BASE, draftInput, makeApp, profile, sleep } from './helpers.ts';
 import { linesForChoice, midiToHz, scoreTake } from '../src/shared.ts';
 import type { PitchSample, Song } from '../src/shared.ts';
 import type { MusicProvider } from '../src/music/provider.ts';
+import { GUEST_USER_ID } from '../src/repo.ts';
 
 /** Samples that sing `choice` perfectly (optionally detuned by `cents`, with some lines skipped). */
 function singSong(song: Song, choice: 'male' | 'female' | 'both' | 'solo', opts: { transpose?: number; cents?: number; skip?: Set<string> } = {}): PitchSample[] {
@@ -48,7 +49,8 @@ test('POST /api/songs/draft (mock) returns a draft Song with parts and timings',
   assert.match(song.id, /^song-[0-9a-f-]{36}$/);
   assert.equal(song.status, 'draft');
   assert.equal(song.isDuet, true);
-  assert.equal(song.bpm, 96);
+  // Medium pop: the middle of pop's 96–124 bpm.
+  assert.equal(song.bpm, 110);
   assert.ok(song.lines.length >= 4);
   const parts = new Set(song.lines.map((l) => l.part));
   assert.ok(parts.has('male') && parts.has('female') && parts.has('both'));
@@ -160,6 +162,32 @@ test('a generated song gets the line times of its audio; saving it unchanged kee
   assert.equal(changed.status, 'draft');
   assert.equal(changed.audio, undefined);
   assert.equal(changed.lines[1].startMs, song.lines[1].startMs, 'back to the planned times');
+});
+
+test('PUT /api/songs/:id keeps the tempo inside the genre range', async () => {
+  const { call } = makeApp();
+  const rock = await draft(call, { genre: 'rock', tempo: 'slow', mood: 'romantic' });
+  assert.equal(rock.bpm, 122, 'slow rock is still rock');
+
+  const slowed = (await call('PUT', `/api/songs/${rock.id}`, { bpm: 76 })).json as Song;
+  assert.equal(slowed.bpm, 116, 'rock goes no slower than 116 bpm');
+  assert.ok(slowed.lines[1].startMs > rock.lines[1].startMs, 'relaid out at the new tempo');
+
+  const ghazal = (await call('PUT', `/api/songs/${rock.id}`, { genre: 'ghazal' })).json as Song;
+  assert.equal(ghazal.bpm, 80, 'a new genre brings the tempo into its range');
+  const same = (await call('PUT', `/api/songs/${rock.id}`, { title: 'Renamed' })).json as Song;
+  assert.equal(same.bpm, 80);
+});
+
+test('PUT /api/songs/:id: a song made before the genre ranges keeps its tempo and audio when sent back whole', async () => {
+  const { call, repo } = makeApp();
+  const song = await draft(call, { genre: 'rock' });
+  const old: Song = { ...song, bpm: 76, status: 'ready', audio: { full: 'https://example.test/full.mp3' } };
+  await repo.saveSong(GUEST_USER_ID, old);
+  const r = (await call('PUT', `/api/songs/${song.id}`, { ...old, title: 'Renamed' })).json as Song;
+  assert.equal(r.bpm, 76);
+  assert.equal(r.status, 'ready');
+  assert.ok(r.audio?.full);
 });
 
 test('POST /api/songs/:id/regenerate-section replaces only that section', async () => {

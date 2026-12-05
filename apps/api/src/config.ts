@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { STYLE_FAMILIES, styleLora, type StyleFamily, type StyleLoras } from './music/style-lora.ts';
 
 /** off: no AI key, so lyric endpoints answer 503 `ai_not_configured`. */
 export type AiMode = 'off' | 'live';
@@ -30,6 +31,8 @@ export interface Config {
   aceStepUrl?: string;
   /** Bearer key when the ACE-Step server runs with ACESTEP_API_KEY. */
   aceStepApiKey?: string;
+  /** The style LoRA of each genre family that has one (ACESTEP_STYLE_LORAS). Empty: no LoRAs. */
+  aceStepStyleLoras: StyleLoras;
   /** Stem-split service (apps/stem-split) next to ACE-Step, e.g. http://gpu-box:8002. Required for acestep. */
   stemSplitUrl?: string;
   stemSplitApiKey?: string;
@@ -104,6 +107,45 @@ function loadMusicProvider(env: NodeJS.ProcessEnv): MusicProviderName {
   return 'mock';
 }
 
+/** A LoRA strength: the server takes 0..1. */
+function loraScale(raw: string, what: string): number | undefined {
+  const n = Number(raw);
+  if (raw.trim() && Number.isFinite(n) && n >= 0 && n <= 1) return n;
+  console.warn(`[config] ${what}=${raw} is not a number from 0 to 1; using 1.`);
+  return undefined;
+}
+
+/** "D:songmate-style..." is what systemd makes of an unquoted D:\songmate-style\...: a drive with no slash after it. */
+const lostBackslashes = (path: string) => /^[A-Za-z]:[^\\/]/.test(path);
+
+/**
+ * ACESTEP_STYLE_LORAS="rock=/data/loras/rock/final,punjabi=punjabi@0.8": family=path on the GPU box,
+ * optionally @scale. A path without a slash is a folder in ACESTEP_STYLE_LORA_DIR. ACESTEP_STYLE_LORA_SCALE
+ * (0..1, default 1) is the scale of those without their own. Write Windows paths with forward slashes
+ * (D:/songmate-style/loras/rock): systemd's EnvironmentFile drops an unquoted backslash.
+ */
+export function loadStyleLoras(env: NodeJS.ProcessEnv): StyleLoras {
+  const out: StyleLoras = {};
+  const scale = env.ACESTEP_STYLE_LORA_SCALE ? (loraScale(env.ACESTEP_STYLE_LORA_SCALE, 'ACESTEP_STYLE_LORA_SCALE') ?? 1) : 1;
+  const dir = env.ACESTEP_STYLE_LORA_DIR?.trim().replace(/[\\/]+$/, '');
+  for (const item of (env.ACESTEP_STYLE_LORAS ?? '').split(',').map((x) => x.trim()).filter(Boolean)) {
+    const m = /^(\w+)\s*=\s*(.+?)(?:@([^@\\/]*))?$/.exec(item);
+    const family = m?.[1] as StyleFamily | undefined;
+    if (!m || !family || !STYLE_FAMILIES.includes(family)) {
+      console.warn(`[config] ACESTEP_STYLE_LORAS: ignoring "${item}" (families: ${STYLE_FAMILIES.join(', ')}).`);
+      continue;
+    }
+    let path = m[2].trim();
+    if (dir && !/[\\/]/.test(path)) path = `${dir}${dir.includes('\\') ? '\\' : '/'}${path}`;
+    if (lostBackslashes(path)) {
+      console.warn(`[config] ACESTEP_STYLE_LORAS ${family}=${path} looks like a Windows path that lost its backslashes (systemd drops them); write it with forward slashes, e.g. D:/songmate-style/loras/${family}.`);
+    }
+    const own = m[3] !== undefined ? loraScale(m[3], `ACESTEP_STYLE_LORAS ${family}`) : undefined;
+    out[family] = styleLora(family, path, own ?? scale);
+  }
+  return out;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const port = Number(env.PORT ?? 8787);
   let aiMode: AiMode = env.AI_MODE === 'live' ? 'live' : 'off';
@@ -126,6 +168,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     elevenLabsApiKey: env.ELEVENLABS_API_KEY || undefined,
     aceStepUrl: env.ACESTEP_URL?.replace(/\/+$/, '') || undefined,
     aceStepApiKey: env.ACESTEP_API_KEY || undefined,
+    aceStepStyleLoras: loadStyleLoras(env),
     stemSplitUrl: env.STEM_SPLIT_URL?.replace(/\/+$/, '') || undefined,
     stemSplitApiKey: env.STEM_SPLIT_API_KEY || undefined,
     databaseUrl: env.DATABASE_URL || undefined,

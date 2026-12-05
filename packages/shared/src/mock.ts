@@ -15,6 +15,7 @@ import type {
   Take,
   VoiceProfile,
 } from './types.ts';
+import { genreBpm, lineBars } from './tempo.ts';
 
 // ---------- melody builder ----------
 
@@ -63,11 +64,15 @@ interface RawLine {
 /** Root note per part: male guide sits an octave-ish below the female guide. */
 const ROOT: Record<Part, number> = { male: 55, female: 64, both: 60 };
 
+/** One lyric line: two bars, four at double-time tempos (lineBars). The intro and outro are as long. */
+function phraseMs(bpm: number): number {
+  return (60000 / bpm) * 4 * lineBars(bpm);
+}
+
 export function buildLines(songId: string, raw: RawLine[], bpm: number): LyricLine[] {
-  const barMs = (60000 / bpm) * 4;
-  let t = barMs * 2; // 2-bar intro
+  const len = phraseMs(bpm);
+  let t = len; // intro
   return raw.map((r, i) => {
-    const len = barMs * 2;
     const line: LyricLine = {
       id: `${songId}-l${i}`,
       section: r.section,
@@ -85,8 +90,7 @@ export function buildLines(songId: string, raw: RawLine[], bpm: number): LyricLi
 function makeSong(partial: Omit<Song, 'lines' | 'durationMs' | 'archived' | 'picture'> & { raw: RawLine[] }): Song {
   const { raw, ...rest } = partial;
   const lines = buildLines(rest.id, raw, rest.bpm);
-  const barMs = (60000 / rest.bpm) * 4;
-  return { ...rest, archived: false, picture: null, lines, durationMs: Math.round((lines.at(-1)?.endMs ?? 0) + barMs * 2) };
+  return { ...rest, archived: false, picture: null, lines, durationMs: Math.round((lines.at(-1)?.endMs ?? 0) + phraseMs(rest.bpm)) };
 }
 
 // ---------- mock songs ----------
@@ -242,8 +246,6 @@ export const mockProgress: ProgressPoint[] = Array.from({ length: 14 }, (_, i) =
 
 // ---------- draft generator (stand-in for the AI lyrics API) ----------
 
-const TEMPO_BPM = { slow: 76, medium: 96, fast: 118 } as const;
-
 const GRADIENTS: [string, string][] = [
   ['#FF4F81', '#9B6BFF'],
   ['#4F8CFF', '#3DDC97'],
@@ -255,7 +257,8 @@ const GRADIENTS: [string, string][] = [
 /** A new draft song with the user's choices and no lyrics yet: the AI or the user writes the title and lines. */
 export function newSong(input: CreateSongInput): Song {
   const id = `song-${Date.now()}`;
-  const bpm = TEMPO_BPM[input.tempo];
+  // The genre sets the tempo range; slow / medium / fast is a place inside it (tempo.ts).
+  const bpm = genreBpm(input.genre, input.tempo);
   return {
     id,
     title: 'Untitled Song',
@@ -288,8 +291,7 @@ export function relayoutSong(song: Song): Song {
     song.lines.map((l) => ({ section: l.section, text: l.text, part: l.part })),
     song.bpm,
   );
-  const barMs = (60000 / song.bpm) * 4;
-  return { ...song, lines, durationMs: Math.round((lines.at(-1)?.endMs ?? 0) + barMs * 2) };
+  return { ...song, lines, durationMs: Math.round((lines.at(-1)?.endMs ?? 0) + phraseMs(song.bpm)) };
 }
 
 export const MOODS = ['happy', 'sad', 'romantic', 'energetic', 'calm', 'nostalgic', 'hopeful'] as const;

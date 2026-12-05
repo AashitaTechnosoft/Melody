@@ -319,29 +319,36 @@ test('generate passes the consent recording to the provider for own-voice songs 
 
 // ---------- instruments in the caption and the lyric prompt ----------
 
-test('caption: chosen instruments replace the genre defaults; none leaves it unchanged', () => {
+test('caption: chosen instruments replace the genre defaults; the groove and the way of singing stay', () => {
   const base = { thoughts: 'old letters', mood: 'nostalgic', language: 'hindi', isDuet: false, tempo: 'slow' } as const;
   const song = (extra: Partial<Song> & Pick<Song, 'genre'>): Song => ({ ...draftSong({ ...base, genre: extra.genre }), ...extra });
 
-  // Empty instruments: exactly the old captions.
-  assert.equal(caption(song({ genre: 'pop', instruments: [] })), 'catchy pop, nostalgic mood, expressive lead vocal, Hindi lyrics');
+  // Empty instruments: the genre's own.
+  assert.equal(
+    caption(song({ genre: 'pop', instruments: [] })),
+    'catchy modern pop, upbeat, bright synths, punchy drums, bass, steady pop groove, polished production, big hook, clear confident pop vocal, nostalgic mood, Hindi lyrics',
+  );
   assert.equal(
     caption(song({ genre: 'ghazal', instruments: [] })),
-    'classical ghazal, harmonium, tabla, sarangi, unhurried vocal with graceful ornaments, dadra taal, lilting 6/8 tabla groove, nostalgic mood, expressive lead vocal, Hindi lyrics',
+    'classical ghazal, slow and unhurried, harmonium, tabla, sarangi, sparse intimate setting, dadra taal, lilting 6/8 tabla groove, unhurried vocal with graceful ornaments, nostalgic mood, Hindi lyrics',
   );
-  assert.match(caption(song({ genre: 'lofi', instruments: [] })), /^lo-fi, mellow beat, warm keys, vinyl texture, /);
+  assert.match(caption(song({ genre: 'lofi', instruments: [] })), /^lo-fi, mellow beat, warm keys, dusty laid-back drums, vinyl texture, /);
 
   assert.equal(
     caption(song({ genre: 'bollywood', instruments: ['tabla', 'dholak', 'flute'] })),
-    'Bollywood film song, featuring tabla, dholak and flute, nostalgic mood, expressive lead vocal, Hindi lyrics',
+    'Bollywood film song, featuring tabla, dholak and flute, melodic film orchestration, flowing rhythm, melodious playback vocal, nostalgic mood, Hindi lyrics',
   );
-  assert.match(caption(song({ genre: 'pop', instruments: ['piano'] })), /^catchy pop, featuring piano, nostalgic mood/);
-  assert.match(caption(song({ genre: 'ghazal', instruments: ['sitar', 'bass'] })), /^classical ghazal, featuring sitar and bass guitar, unhurried vocal/);
-  assert.match(caption(song({ genre: 'edm', instruments: ['synth', 'synth', 'drums'] })), /^EDM, featuring synth and drums, four-on-the-floor beat/);
+  assert.match(caption(song({ genre: 'pop', instruments: ['piano'] })), /^catchy modern pop, upbeat, featuring piano, steady pop groove/);
+  assert.match(caption(song({ genre: 'ghazal', instruments: ['sitar', 'bass'] })), /^classical ghazal, slow and unhurried, featuring sitar and bass guitar, sparse intimate setting/);
+  assert.match(caption(song({ genre: 'edm', instruments: ['synth', 'synth', 'drums'] })), /^EDM, festival energy, featuring synth and drums, pounding four-on-the-floor kick/);
+  // Rock with a flute is still rock: the drive and the belted vocal are not instruments.
+  assert.match(caption(song({ genre: 'rock', instruments: ['flute'] })), /^rock, high energy, featuring flute, driving guitar riffs, hard-hitting drums, loud and powerful, powerful belted rock vocal/);
 
-  // Light feel + many instruments: the light wording stays.
+  // Light feel + many instruments: the light wording stays; on a high-energy genre the beat keeps driving.
   const busy = caption(song({ genre: 'rock', light: true, instruments: ['drums', 'guitar', 'bass', 'piano', 'strings', 'synth'] }));
-  assert.match(busy, /^rock, featuring drums, guitar, bass guitar, piano, strings and synth, light and soft arrangement, gentle intimate vocal, sparse instrumentation, minimal percussion, /);
+  assert.match(busy, /^rock, high energy, featuring drums, guitar, bass guitar, piano, strings and synth, driving guitar riffs, hard-hitting drums, loud and powerful, lighter stripped-back arrangement, fewer layers, the beat keeps driving, /);
+  const soft = caption(song({ genre: 'acoustic', light: true, instruments: ['guitar', 'piano'] }));
+  assert.match(soft, /^acoustic, featuring guitar and piano, warm natural sound, light and soft arrangement, gentle intimate vocal, sparse instrumentation, minimal percussion, /);
 });
 
 test('lyric prompt: chosen instruments are mentioned, none adds nothing', () => {
