@@ -13,9 +13,9 @@ export default function manifest(): MetadataRoute.Manifest {
     start_url: "/app",
     scope: "/",
     display: "standalone",
-    // Keep in sync with --sm-bg (light) in globals.css.
-    background_color: "#FFFFFF",
-    theme_color: "#FFFFFF",
+    // Keep in sync with --sm-bg (dark, the default theme) in globals.css.
+    background_color: "#000000",
+    theme_color: "#000000",
     categories: ["music", "entertainment"],
     icons: [
       { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },

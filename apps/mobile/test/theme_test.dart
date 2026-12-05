@@ -11,10 +11,10 @@ void main() {
   setUpAll(() => useGoogleFonts = false);
 
   group('theme mode', () {
-    test('parse defaults to light', () {
-      expect(AppThemeMode.parse(null), AppThemeMode.light);
-      expect(AppThemeMode.parse('nonsense'), AppThemeMode.light);
-      expect(AppThemeMode.parse('dark'), AppThemeMode.dark);
+    test('parse defaults to dark', () {
+      expect(AppThemeMode.parse(null), AppThemeMode.dark);
+      expect(AppThemeMode.parse('nonsense'), AppThemeMode.dark);
+      expect(AppThemeMode.parse('light'), AppThemeMode.light);
       expect(AppThemeMode.parse('system'), AppThemeMode.system);
     });
 
@@ -25,13 +25,13 @@ void main() {
         storage: storage,
       );
       final store = make();
-      expect(store.themeMode, AppThemeMode.light);
-      store.setThemeMode(AppThemeMode.dark);
       expect(store.themeMode, AppThemeMode.dark);
-      expect(await storage.get(AppStore.themeModeKey), 'dark');
+      store.setThemeMode(AppThemeMode.light);
+      expect(store.themeMode, AppThemeMode.light);
+      expect(await storage.get(AppStore.themeModeKey), 'light');
       final restarted = make();
       await restarted.init();
-      expect(restarted.themeMode, AppThemeMode.dark);
+      expect(restarted.themeMode, AppThemeMode.light);
     });
   });
 

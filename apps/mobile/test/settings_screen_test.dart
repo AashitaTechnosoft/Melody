@@ -97,9 +97,9 @@ void main() {
     testWidgets('appearance switches the theme', (tester) async {
       final store = await _store();
       await _pump(tester, store, const SettingsScreen());
-      await tester.tap(find.text('Dark'));
+      await tester.tap(find.text('Light'));
       await tester.pump();
-      expect(store.themeMode, AppThemeMode.dark);
+      expect(store.themeMode, AppThemeMode.light);
       await tester.tap(find.text('System'));
       await tester.pump();
       expect(store.themeMode, AppThemeMode.system);

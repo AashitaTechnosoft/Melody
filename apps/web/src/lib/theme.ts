@@ -1,8 +1,8 @@
 /**
  * Theme-aware colour references for inline styles and SVG.
  *
- * Every value is a CSS variable defined in globals.css for both the light (default) and the
- * dark theme, so components never hard-code a palette. Use `tint()` instead of appending a hex
+ * Every value is a CSS variable defined in globals.css for both the dark (default) and the
+ * light theme, so components never hard-code a palette. Use `tint()` instead of appending a hex
  * alpha suffix (`${color}22`), which doesn't work on `var(...)` values.
  *
  * <canvas> can't resolve CSS variables: canvas code keeps the hex values from @songmate/shared
@@ -48,5 +48,5 @@ export function tint(color: string, pct: number) {
 export type Theme = "light" | "dark";
 export const THEME_KEY = "songmate-theme";
 
-/** Runs in <head> before first paint: applies a saved theme. Light is the default. */
+/** Runs in <head> before first paint: applies a saved theme. Dark is the default. */
 export const themeScript = `(function(){try{var t=localStorage.getItem("${THEME_KEY}");if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t)}catch(e){}})()`;
