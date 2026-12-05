@@ -263,3 +263,25 @@ test('config: ACESTEP_STYLE_LORAS with paths, a folder, own scales and a default
   assert.notEqual(styleLora('rock', '/other', 1).adapter, c.rock!.adapter, 'a new path is a new adapter');
   assert.equal(warned.length, 2, 'jazz and the bad scale are reported');
 });
+
+test('config: Windows paths with forward slashes work; one that lost its backslashes to systemd is reported', () => {
+  const warn = console.warn;
+  const warned: string[] = [];
+  console.warn = (m: string) => void warned.push(m);
+  const ok = loadConfig({
+    ACESTEP_STYLE_LORAS: 'rock=rock,punjabi=punjabi@0.8,dance=D:/other/dance',
+    ACESTEP_STYLE_LORA_DIR: 'D:/songmate-style/loras/v1/',
+  }).aceStepStyleLoras;
+  assert.equal(ok.rock!.path, 'D:/songmate-style/loras/v1/rock');
+  assert.equal(ok.punjabi!.path, 'D:/songmate-style/loras/v1/punjabi');
+  assert.equal(ok.punjabi!.scale, 0.8);
+  assert.equal(ok.dance!.path, 'D:/other/dance');
+  assert.deepEqual(warned, []);
+  // What systemd's EnvironmentFile makes of an unquoted rock=D:\songmate-style\loras\rock: the path is
+  // still used (the load then fails on the GPU box and songs are made plain), but it is reported.
+  const lost = loadConfig({ ACESTEP_STYLE_LORAS: 'rock=D:songmate-stylelorasrock' }).aceStepStyleLoras;
+  console.warn = warn;
+  assert.equal(lost.rock!.path, 'D:songmate-stylelorasrock');
+  assert.equal(warned.length, 1);
+  assert.match(warned[0], /lost its backslashes.*forward slashes/);
+});

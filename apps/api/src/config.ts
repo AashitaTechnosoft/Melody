@@ -115,10 +115,14 @@ function loraScale(raw: string, what: string): number | undefined {
   return undefined;
 }
 
+/** "D:songmate-style..." is what systemd makes of an unquoted D:\songmate-style\...: a drive with no slash after it. */
+const lostBackslashes = (path: string) => /^[A-Za-z]:[^\\/]/.test(path);
+
 /**
  * ACESTEP_STYLE_LORAS="rock=/data/loras/rock/final,punjabi=punjabi@0.8": family=path on the GPU box,
  * optionally @scale. A path without a slash is a folder in ACESTEP_STYLE_LORA_DIR. ACESTEP_STYLE_LORA_SCALE
- * (0..1, default 1) is the scale of those without their own.
+ * (0..1, default 1) is the scale of those without their own. Write Windows paths with forward slashes
+ * (D:/songmate-style/loras/rock): systemd's EnvironmentFile drops an unquoted backslash.
  */
 export function loadStyleLoras(env: NodeJS.ProcessEnv): StyleLoras {
   const out: StyleLoras = {};
@@ -133,6 +137,9 @@ export function loadStyleLoras(env: NodeJS.ProcessEnv): StyleLoras {
     }
     let path = m[2].trim();
     if (dir && !/[\\/]/.test(path)) path = `${dir}${dir.includes('\\') ? '\\' : '/'}${path}`;
+    if (lostBackslashes(path)) {
+      console.warn(`[config] ACESTEP_STYLE_LORAS ${family}=${path} looks like a Windows path that lost its backslashes (systemd drops them); write it with forward slashes, e.g. D:/songmate-style/loras/${family}.`);
+    }
     const own = m[3] !== undefined ? loraScale(m[3], `ACESTEP_STYLE_LORAS ${family}`) : undefined;
     out[family] = styleLora(family, path, own ?? scale);
   }
