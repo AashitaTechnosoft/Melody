@@ -179,7 +179,7 @@ test('genre feel: the genre sets tempo, energy and singing; the mood does not sl
   // Bhangra counts in its double-time dhol feel; Punjabi pop bounces; the romantic ballad stays slow and tender.
   const bhangra = text2musicParams(make('bhangra', { tempo: 'fast', mood: 'happy' }));
   assert.equal(bhangra.bpm, 171);
-  assert.match(String(bhangra.prompt), /^Punjabi bhangra, fast and high energy, dhol, tumbi, hand claps, pounding double-time dhol beat, .*loud high-energy Punjabi folk vocal.*joyful mood/);
+  assert.match(String(bhangra.prompt), /^Punjabi bhangra, dhol, tumbi, hand claps, .*high-energy folk vocal.*joyful mood/);
   const punjabiPop = text2musicParams(make('punjabiPop', { tempo: 'medium' }));
   assert.equal(punjabiPop.bpm, 101);
   assert.match(String(punjabiPop.prompt), /^Punjabi pop, upbeat, tumbi hook, dhol, 808 bass, crisp drums, bouncy danceable groove, confident catchy Punjabi vocal, passionate mood/);

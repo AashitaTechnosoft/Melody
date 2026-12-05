@@ -242,7 +242,8 @@ const GENRE_CAPTION: Record<Song['genre'], { style: string; instruments?: string
   sufiGhazal: { style: 'sufi ghazal', instruments: 'harmonium, dholak, tabla, hand claps', groove: 'steady swaying groove', vocal: 'soulful devotional vocal' },
   qawwali: { style: 'qawwali, rousing', instruments: 'harmonium, dholak, tabla, group hand claps', groove: 'rhythmic hand claps, builds in intensity', vocal: 'powerful full-throated devotional lead vocal with chorus responses' },
   sufiRock: { style: 'sufi rock, high energy', instruments: 'distorted electric guitars, live drums, harmonium', groove: 'driving rock beat, hard-hitting drums', vocal: 'soaring powerful soulful vocal' },
-  bhangra: { style: 'Punjabi bhangra, fast and high energy', instruments: 'dhol, tumbi, hand claps', groove: 'pounding double-time dhol beat, dance floor energy', vocal: 'loud high-energy Punjabi folk vocal with shouted ad-libs' },
+  // Measured 5 Dec 2026 (apps/style-lora/eval): the plain wording sounds most like bhangra; dance-floor words pushed it to dance.
+  bhangra: { style: 'Punjabi bhangra', instruments: 'dhol, tumbi, hand claps', vocal: 'high-energy folk vocal' },
   punjabiPop: { style: 'Punjabi pop, upbeat', instruments: 'tumbi hook, dhol, 808 bass, crisp drums', groove: 'bouncy danceable groove', vocal: 'confident catchy Punjabi vocal' },
   garba: { style: 'Gujarati garba folk dance, festive and lively', instruments: 'dhol, dholak, hand claps, shehnai', groove: 'energetic circular dance rhythm', vocal: 'festive group vocal' },
   rajasthaniFolk: { style: 'Rajasthani folk', instruments: 'sarangi, dholak, khartal, morchang', groove: 'lively folk rhythm', vocal: 'earthy full-throated folk vocal' },
