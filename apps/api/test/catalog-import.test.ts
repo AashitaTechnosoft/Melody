@@ -2,7 +2,7 @@
 // splitter: POST /api/catalog/songs → import_catalog job → a ready song with stems, lines and parts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createApp } from '../src/app.ts';
 import { GUEST_USER_ID, MemoryRepo } from '../src/repo.ts';
@@ -24,6 +24,7 @@ import type { YtEntry } from '../src/catalog/youtube.ts';
 import type { CatalogHit, Part, Song } from '../src/shared.ts';
 import { cleanDuetParts, cleanVoicesGuess } from '../src/ai/service.ts';
 import type { DuetLinesInput, SongVoicesGuess } from '../src/ai/service.ts';
+import type { Hear } from '../src/music/timing.ts';
 import { BASE, deviceGuest, sleep } from './helpers.ts';
 
 const SOLO_ID = 'BjL7AuPsmEk';
@@ -80,6 +81,8 @@ interface Fakes {
   voices?: SongVoicesGuess | null | 'never';
   /** What the AI says about whose each line of a duet is; unset: no answer. */
   duetParts?: Part[] | null | 'never';
+  /** Whisper on the vocal; unset: the lines keep the LRC's times. */
+  hear?: Hear;
 }
 
 function setup(fakes: Fakes = {}, opts: { catalog?: boolean; repo?: Repo } = {}) {
@@ -167,7 +170,7 @@ function setup(fakes: Fakes = {}, opts: { catalog?: boolean; repo?: Repo } = {})
     if (fakes.duetParts === 'never') return new Promise<null>(() => {});
     return fakes.duetParts ?? null;
   };
-  const importer = new CatalogImporter({ fetcher, splitter, lyrics, aligner, storage, voices, voicesWaitMs: 50, duetLines, duetLinesWaitMs: 50 });
+  const importer = new CatalogImporter({ fetcher, splitter, lyrics, aligner, storage, voices, voicesWaitMs: 50, duetLines, duetLinesWaitMs: 50, hear: fakes.hear });
   const catalog = opts.catalog === false ? undefined : new YtCatalogService({ ytdlp, repo, jobs, importer });
   const app = createApp({ repo, ai: new MockAi(), jobs, config: { aiMode: 'off', musicProvider: 'mock' }, storage, catalog });
 
@@ -267,6 +270,52 @@ test('importing a solo song: free, generating at once, then ready with stems, li
   // The lyrics of an imported song are locked.
   const patch = await call('PUT', `/api/songs/${song.id}`, { bpm: 120 });
   assert.equal(patch.status, 409);
+});
+
+test('with Whisper, every line and word is timed from the singing; the vocal is fetched once', async () => {
+  // The LRC is timed to another release, later and later; Whisper hears each line where it is sung.
+  const late = LINE_STARTS.map((s, i) => `[00:${((s + i * 80) / 1000).toFixed(2).padStart(5, '0')}]${TEXTS[i]}`).join('\n');
+  const asked: { texts: string[]; audio: string }[] = [];
+  const hear: Hear = async (path, texts) => {
+    asked.push({ texts, audio: await readFile(path, 'utf8') });
+    const lines = texts.map((text, i) => {
+      const words = text.split(' ');
+      const at = LINE_STARTS[i];
+      return { startMs: at, endMs: at + 3400, score: 0.8, words: words.map((_, k) => ({ startMs: at + k * 300, endMs: at + k * 300 + 250, p: 0.9 })) };
+    });
+    return { lines, words: [] };
+  };
+  const { call, waitJob, calls } = setup({ lyrics: [{ id: 1, trackName: 'x', artistName: 'y', durationMs: SONG_MS, synced: late }], hear });
+  await call('GET', '/api/catalog/search?q=tum%20hi%20ho');
+  const job = await waitJob((await call('POST', '/api/catalog/songs', { videoId: SOLO_ID })).json.jobId);
+  assert.equal(job.status, 'done', job.error);
+  assert.equal(asked.length, 1);
+  assert.deepEqual(asked[0], { texts: TEXTS, audio: 'mp3 /stems/stem1/vocals.mp3' });
+  const lines = job.song.lines;
+  assert.deepEqual(
+    lines.map((l: any) => l.startMs),
+    LINE_STARTS,
+  );
+  for (const l of lines) {
+    assert.equal(l.words.length, l.text.split(' ').length);
+    assert.equal(l.words[0].startMs, l.startMs);
+    assert.ok(l.words.every((w: any, k: number) => w.endMs > w.startMs && (k === 0 || w.startMs >= l.words[k - 1].startMs)));
+  }
+  assert.deepEqual(calls.downloads.filter((u) => u.endsWith('vocals.mp3')), ['/stems/stem1/vocals.mp3']);
+  for (let i = 1; i < calls.progress.length; i++) assert.ok(calls.progress[i] >= calls.progress[i - 1], `progress ${calls.progress.join(',')}`);
+});
+
+test('lyrics of another song (Whisper finds hardly a line of them sung) fail the job and store nothing', async () => {
+  const hear: Hear = async (_path, texts) => ({
+    lines: texts.map((_, i) => ({ startMs: LINE_STARTS[i], endMs: LINE_STARTS[i] + 3400, score: i === 0 ? 0.8 : 0.3, ...(i % 2 ? { unsung: true } : {}) })),
+    words: [],
+  });
+  const { call, waitJob, storage } = setup({ hear });
+  await call('GET', '/api/catalog/search?q=tum%20hi%20ho');
+  const job = await waitJob((await call('POST', '/api/catalog/songs', { videoId: SOLO_ID })).json.jobId);
+  assert.equal(job.status, 'failed');
+  assert.match(job.error, /^The lyrics found for "Tum Hi Ho" by Arijit Singh don.t match what is sung in this video/);
+  assert.equal(storage.objects.size, 0);
 });
 
 test('importing a duet marks the lines and keeps the whole vocal', async () => {

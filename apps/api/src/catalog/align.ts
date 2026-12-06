@@ -80,8 +80,11 @@ export class PythonAligner implements LyricsAligner {
   }
 }
 
-/** Runs a Python script with `input` on stdin and answers its stdout; the last error line on failure. */
-export function runPython(python: string, args: string[], input: string, timeoutMs: number): Promise<string> {
+/**
+ * Runs a Python script with `input` on stdin and answers its stdout; the last error line on failure.
+ * `onStderr` gets the end of what it wrote to stderr when it succeeds (notes such as how long it took).
+ */
+export function runPython(python: string, args: string[], input: string, timeoutMs: number, onStderr?: (stderr: string) => void): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(python, args, { stdio: ['pipe', 'pipe', 'pipe'], shell: false });
     let stdout = '';
@@ -101,7 +104,10 @@ export function runPython(python: string, args: string[], input: string, timeout
       clearTimeout(timer);
       if (timedOut) reject(new Error('it took too long'));
       else if (code !== 0) reject(new Error(lastErrorLine(stderr) || `the aligner exited with ${code}`));
-      else resolve(stdout);
+      else {
+        onStderr?.(stderr);
+        resolve(stdout);
+      }
     });
     // A process that dies early closes its stdin; the exit code reports that.
     child.stdin.on('error', () => {});

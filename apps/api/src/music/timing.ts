@@ -31,8 +31,15 @@ export interface HeardLine {
   score: number;
   /** Its words are not in what Whisper wrote down: the line may be skipped. */
   unsung?: boolean;
+  /** Found where Whisper wrote down its words (withWords): where it is sung, whatever the forced alignment said. */
+  heard?: boolean;
   /** Where Whisper places each of the line's words (split on spaces), when it could tell. */
   words?: AlignedWord[];
+  /**
+   * Heard starting later than the forced alignment surely put its first word (withWords): the word
+   * may have been missed in the writing down, or left out by the singer. The pitch decides (sync.ts).
+   */
+  forcedFirst?: AlignedWord;
 }
 
 /** One word of a line as Whisper places it; `p` (0..1) is how sure it is. */
@@ -50,7 +57,7 @@ export interface LineTime {
 // ---------- placing (pure) ----------
 
 /** A line counts as found from this score (measured: right words 0.40, another song's 0.0 to 0.2). */
-const FOUND_SCORE = 0.35;
+export const FOUND_SCORE = 0.35;
 /** Whisper is believed when it found this share of the lines, and at least two; else only the pitch is used. */
 const FOUND_SHARE = 0.25;
 /**
@@ -95,7 +102,7 @@ const INTRO_COST = 0.25;
 /** Ignore a phrase that only just begins before a line's end: it belongs to the next line. */
 const OVERHANG_MS = 300;
 /** A line that was heard to this share is where its words are; below the other, it may not be sung. */
-const HEARD_SHARE = 0.6;
+export const HEARD_SHARE = 0.6;
 const UNSUNG_SHARE = 0.5;
 /** Whisper's words are used when at least this share of the lines is in them. */
 const READ_SHARE = 0.4;
@@ -107,6 +114,26 @@ const HEARD_WORD_P = 0.9;
 const WORDS_SHARE = 0.4;
 /** The forced alignment and what Whisper heard agree on a word this close. */
 const AGREE_MS = 300;
+/**
+ * Seconds a start Whisper is sure of costs, per unit of trust: a phrase start or breath closer than
+ * this still wins (the pitch is sharper in time), a further one does not. Measured on a catalog song
+ * (song-42cde0b8, line 23): a line Whisper aligned surely at 190.38 s, inside a stretch of pitch from
+ * 189.80 s (instruments left in the vocal stem, running on into the singing), was moved to 189.80 s
+ * as a mid-phrase start cost more than the move, and lit up 0.6 s before it was sung.
+ */
+const HEARD_START_S = 0.15;
+
+/**
+ * Whisper is sure where the line starts: the line is trusted (well heard, room for its syllables,
+ * sung there) and its first word, surely placed, starts there too. A first word the forced alignment
+ * surely put earlier than the words written down, which nothing settled (forcedFirst; earlierStarts
+ * settles it for catalog songs), is not: then the pitch decides as before.
+ */
+function heardStart(h: HeardLine, trust: number): boolean {
+  const w = h.words?.[0];
+  if (trust < 0.5 || !w || w.p < SURE_WORD || Math.abs(w.startMs - h.startMs) > AGREE_MS) return false;
+  return !h.forcedFirst || h.forcedFirst.startMs >= h.startMs;
+}
 
 /** Share (0..1) of the lines Whisper heard sung: found, and not perhaps left out. */
 export function heardShare(heard: HeardLine[]): number {
@@ -120,7 +147,11 @@ export function withWords(texts: string[], aligned: HeardLine[], words: HeardWor
   if (read < Math.max(2, texts.length * READ_SHARE)) return aligned;
   return aligned.map((line, i) => {
     const m = matches[i];
-    if (m && m.share >= HEARD_SHARE) return { startMs: m.startMs, endMs: m.endMs, score: Math.min(1, m.share), words: heardWords(m.words, line.words) };
+    if (m && m.share >= HEARD_SHARE) {
+      const first = line.words?.[0];
+      const early = first && first.p >= SURE_WORD && first.endMs > first.startMs && first.startMs < m.startMs - AGREE_MS;
+      return { startMs: m.startMs, endMs: m.endMs, score: Math.min(1, m.share), words: heardWords(m.words, line.words), heard: true, ...(early ? { forcedFirst: first } : {}) };
+    }
     // Aligned between the lines around it, it may be right; elsewhere it is not.
     const before = Math.max(0, ...matches.slice(0, i).map((x) => (x && x.share >= HEARD_SHARE ? x.endMs : 0)));
     const after = Math.min(Infinity, ...matches.slice(i + 1).map((x) => (x && x.share >= HEARD_SHARE ? x.startMs : Infinity)));
@@ -138,7 +169,7 @@ export function withWords(texts: string[], aligned: HeardLine[], words: HeardWor
  * two agree the forced time stays (it is the finer one). A word with consonants that was not heard is
  * not sure; one with none to look for ("I", "a") keeps the forced alignment.
  */
-function heardWords(heard: WordMatch['words'], forced: AlignedWord[] | undefined): AlignedWord[] | undefined {
+export function heardWords(heard: WordMatch['words'], forced: AlignedWord[] | undefined): AlignedWord[] | undefined {
   if (forced && forced.length !== heard.length) return forced;
   if (!forced && !heard.some(Boolean)) return undefined;
   return heard.map((h, i) => {
@@ -252,10 +283,15 @@ export function placeLines(texts: string[], heard: HeardLine[], track: PitchTrac
     const after = anyUnsung && trust[i] >= 0.5 ? sungMs(Math.min(b, heard[i].endMs + FAR_S * 1000), b) : 0;
     return (UNUSED_COST * after) / 1000 + SQUEEZE_COST * Math.max(0, 1 - ratio / 0.6) + STRETCH_COST * (1 - trust[i]) * Math.min(3, Math.max(0, ratio - 1.6));
   };
+  // A start Whisper is sure of is no mid-phrase guess for its own line: it is kept unless the pitch
+  // starts a phrase or breath very near it (the vocal stem often carries instruments on into a line).
+  // Lines Whisper is unsure of, or did not hear, are placed as before.
+  const heardAt = heard.map((h, i) => heardStart(h, trust[i]));
   const own = (i: number, c: number) => {
     if (silences.has(at[c]) && trust[i] >= UNHEARD_TRUST) return Infinity;
     const off = Math.abs(at[c] - heard[i].startMs) / 1000;
-    return trust[i] * (off + Math.max(0, off - FAR_S) ** 2) + starts.get(at[c])!;
+    const startCost = heardAt[i] && at[c] === heard[i].startMs ? Math.min(trust[i] * HEARD_START_S, starts.get(at[c])!) : starts.get(at[c])!;
+    return trust[i] * (off + Math.max(0, off - FAR_S) ** 2) + startCost;
   };
   // best[i][c]: line i starts at at[c]; the lines between it and the one before may be left out.
   const skippable = heard.map((h) => h.unsung === true);
@@ -334,6 +370,59 @@ const SNAP_GUESS_MS = 300;
 const LINE_START_PULL_MS = 500;
 /** Singing pace when a song gives nothing to measure it by. */
 const DEFAULT_SYLLABLE_MS = 250;
+/**
+ * A break in the pitch this long between words is a breath or a rest: a held word ends where the
+ * voice stops before it. Shorter breaks are the consonants between words (measured 0 to 130 ms, sync.ts).
+ */
+const WORD_BREAK_MS = 150;
+/** Whisper starts a word at most this late after the singing that carries it begins. */
+const LATE_WORD_MS = 400;
+
+/**
+ * Where the singing of a word that starts at `startMs` stops: at the first break of WORD_BREAK_MS or
+ * more that runs on past `ownEndMs`, Whisper's end for it (a break before that is inside the word);
+ * `untilMs` when it is sung on until then, the next word's start or the line's end. Whisper's end is
+ * no more than a hint: it ends a held word early, where the vowel's first moment ends, and stretches
+ * a line's last word over the breath after it, up to the next line. Without `ownEndMs` (a guessed
+ * word), silence before its first sung frame is passed over; nothing sung at all is `untilMs`.
+ */
+export function sungUntil(track: PitchTrack, startMs: number, untilMs: number, ownEndMs?: number): number {
+  const hop = track.hopMs;
+  const brk = Math.ceil(WORD_BREAK_MS / hop);
+  // A break that runs on to `untilMs` is past Whisper's end too, wherever Whisper put it.
+  const own = ownEndMs === undefined ? undefined : Math.min(ownEndMs, untilMs);
+  let end: number | undefined;
+  let gap = 0;
+  for (let i = Math.max(0, Math.floor(startMs / hop)); i * hop < untilMs; i++) {
+    if (i < track.midi.length && track.midi[i] !== null) {
+      end = (i + 1) * hop;
+      gap = 0;
+    } else if (++gap >= brk && (own === undefined ? end !== undefined : (i + 1) * hop >= own)) {
+      return Math.min(untilMs, end ?? own!);
+    }
+  }
+  return untilMs;
+}
+
+/**
+ * Where the singing going on at `atMs` began after a breath, when that is less than LATE_WORD_MS
+ * before it and not before `floorMs`; undefined when nothing is sung at `atMs` or the singing goes
+ * back further (sung on from the word before: the pitch can't tell where one word ends).
+ */
+export function singingSince(track: PitchTrack, atMs: number, floorMs: number): number | undefined {
+  const hop = track.hopMs;
+  const brk = Math.ceil(WORD_BREAK_MS / hop);
+  const at = Math.floor(atMs / hop);
+  if (track.midi[at] == null) return undefined;
+  const bound = Math.max(floorMs, atMs - LATE_WORD_MS);
+  let first = at;
+  for (let i = at - 1; ; i--) {
+    if (first * hop < bound) return undefined;
+    if (i < 0) return first * hop;
+    if (track.midi[i] !== null) first = i;
+    else if (first - i >= brk) return first * hop;
+  }
+}
 
 /** Typical time per syllable in this song: between surely placed words one after the other. */
 export function syllablePace(texts: string[], heard: HeardLine[]): number {
@@ -356,8 +445,12 @@ export function syllablePace(texts: string[], heard: HeardLine[]): number {
  * before the first and after the last sure word, so an unsung stretch is not read as theirs. Each
  * start then moves to a note start nearby. Undefined when Whisper was sure of no word of the line:
  * the app's own estimate (from the notes) is as good then.
+ *
+ * With the vocal's pitch, a word lasts as long as it is sung (sungUntil): until the next word starts,
+ * or where the voice stops before a breath or at the line's end, whatever Whisper's end for it. A
+ * sure word Whisper starts a little after the singing resumes from a breath starts with the singing.
  */
-export function placeWords(text: string, line: LineTime, notes: MelodyNote[], aligned: AlignedWord[] | undefined, msPerSyllable: number): LineWord[] | undefined {
+export function placeWords(text: string, line: LineTime, notes: MelodyNote[], aligned: AlignedWord[] | undefined, msPerSyllable: number, track?: PitchTrack): LineWord[] | undefined {
   const words = text.split(/\s+/).filter(Boolean);
   const n = words.length;
   if (!n || aligned?.length !== n || line.endMs - line.startMs < n * MIN_WORD_MS) return undefined;
@@ -405,13 +498,18 @@ export function placeWords(text: string, line: LineTime, notes: MelodyNote[], al
     const reach = sure[i] === undefined ? SNAP_GUESS_MS : SNAP_SURE_MS;
     const lo = i ? out[i - 1] + MIN_WORD_MS : line.startMs;
     const hi = latest - (n - 1 - i) * MIN_WORD_MS;
-    const near = onsets.filter((ms) => Math.abs(ms - starts[i]) <= reach && ms >= lo && ms <= hi);
-    const at = near.length ? near.reduce((x, y) => (Math.abs(y - starts[i]) < Math.abs(x - starts[i]) ? y : x)) : starts[i];
+    // Whisper may start a word late, after the breath before it: it starts where the singing does.
+    // Only after a sure word (or at the line's start): after a guess, that singing may be the guess's.
+    const after = i ? (sure[i - 1] !== undefined ? Math.max(lo, aligned[i - 1].endMs) : undefined) : line.startMs;
+    const since = track && sure[i] !== undefined && after !== undefined ? singingSince(track, starts[i], after) : undefined;
+    const want = since ?? starts[i];
+    const near = onsets.filter((ms) => Math.abs(ms - want) <= reach && ms >= lo && ms <= hi);
+    const at = near.length ? near.reduce((x, y) => (Math.abs(y - want) < Math.abs(x - want) ? y : x)) : want;
     out.push(Math.round(Math.min(hi, Math.max(lo, at))));
   }
   return out.map((startMs, i) => {
     const next = i + 1 < n ? out[i + 1] : line.endMs;
-    const own = sure[i] !== undefined ? aligned[i].endMs : next;
+    const own = track ? sungUntil(track, startMs, next, sure[i] !== undefined ? aligned[i].endMs : undefined) : sure[i] !== undefined ? aligned[i].endMs : next;
     return { startMs, endMs: Math.round(Math.max(startMs + MIN_WORD_MS, Math.min(next, own))) };
   });
 }
@@ -463,24 +561,109 @@ export function describeWords(words: HeardWord[] | undefined): string {
   return words?.length ? words.map((w) => `${w.text}@${sec(w.startMs)}`).join(' ') : 'nothing';
 }
 
-export function whisperListener(python: string, script: string, log: TimingLog = toConsole): Listener {
-  // One at a time: a run takes several CPU cores and 2 GB.
+/** What Whisper made of a vocal: each line where the forced alignment put it, and the words it wrote down unprompted. */
+export interface Hearing {
+  lines: HeardLine[];
+  words: HeardWord[];
+  /** Where the words were written down, when not everywhere. */
+  listened?: LineTime[];
+  /** What the script said of the run: the model, the device (mps is the Mac's GPU) and how long each half took. */
+  took?: string;
+}
+
+/** Which Whisper, where (whisper_align.py's --model, --listen-model and --device; see loadTimingConfig). */
+export interface WhisperOptions {
+  model?: string;
+  listenModel?: string;
+  device?: string;
+}
+
+/**
+ * For one run. Writing down the words is the slow half: with `prior` (each line's time from synced
+ * lyrics), Whisper writes them down only around the lines it is unsure of or placed far from their
+ * prior, and in the `listen` stretches.
+ */
+export interface HearOptions {
+  prior?: LineTime[];
+  listen?: LineTime[];
+  /** Only the audio up to here (the rest is a copy the caller times itself). */
+  untilMs?: number;
+}
+
+/** Runs Whisper on an audio file for these lines; `language` is a Whisper code ("hi"). */
+export type Hear = (audioPath: string, texts: string[], language: string, timeoutMs: number, opts?: HearOptions) => Promise<Hearing>;
+
+const span = (t: LineTime): [number, number] => [Math.round(t.startMs), Math.round(t.endMs)];
+
+export function whisperHear(python: string, script: string, whisper: WhisperOptions = {}, log: TimingLog = toConsole): Hear {
+  // One at a time: a run takes several CPU cores (or the GPU) and 2 GB.
   let queue: Promise<unknown> = Promise.resolve();
-  return (audioPath, texts, language, timeoutMs) => {
+  return (audioPath, texts, language, timeoutMs, opts = {}) => {
     const run = queue.then(async () => {
-      const stdout = await runPython(python, [script, audioPath, '--language', language], JSON.stringify({ lines: texts }), timeoutMs);
-      const { lines, words } = JSON.parse(stdout) as { lines?: HeardLine[]; words?: HeardWord[] };
+      const args = [script, audioPath, '--language', language];
+      if (whisper.model) args.push('--model', whisper.model);
+      if (whisper.listenModel) args.push('--listen-model', whisper.listenModel);
+      if (whisper.device) args.push('--device', whisper.device);
+      if (opts.prior) args.push('--listen', 'auto');
+      if (opts.untilMs) args.push('--until', (opts.untilMs / 1000).toFixed(2));
+      const input = { lines: texts, ...(opts.prior ? { prior: opts.prior.map(span), listen: (opts.listen ?? []).map(span) } : {}) };
+      // The script's own lines ("[whisper] large-v3 on mps: loaded in ...", a GPU that failed) say where the time went.
+      let took = '';
+      const stdout = await runPython(python, args, JSON.stringify(input), timeoutMs, (stderr) => {
+        took = stderr.split('\n').flatMap((l) => (l.startsWith('[whisper] ') ? [l.slice(10).trim()] : [])).join('; ');
+      });
+      const { lines, words, listened } = JSON.parse(stdout) as { lines?: HeardLine[]; words?: HeardWord[]; listened?: [number, number][] };
       if (!Array.isArray(lines) || lines.length !== texts.length) throw new Error('unexpected answer');
-      log(`[timing] Whisper aligned the lines:\n${describeLines(texts, lines)}\n[timing] Whisper heard: ${describeWords(words)}`);
-      return words?.length ? withWords(texts, lines, words) : lines;
+      const where = Array.isArray(listened) ? listened.map(([startMs, endMs]) => ({ startMs, endMs })) : undefined;
+      const said = where ? ` (listened at ${where.map((w) => `${sec(w.startMs)}-${sec(w.endMs)}`).join(', ') || 'no stretch'})` : '';
+      log(`[timing] Whisper ${took || 'ran'}; aligned the lines:\n${describeLines(texts, lines)}\n[timing] Whisper heard${said}: ${describeWords(words)}`);
+      return { lines, words: Array.isArray(words) ? words : [], ...(where ? { listened: where } : {}), ...(took ? { took } : {}) };
     });
     queue = run.catch(() => {});
     return run;
   };
 }
 
+/** The lines as SongTimer wants them: with what Whisper wrote down taken into account. */
+export function listenerFrom(hear: Hear): Listener {
+  return async (audioPath, texts, language, timeoutMs) => {
+    const { lines, words } = await hear(audioPath, texts, language, timeoutMs);
+    return words.length ? withWords(texts, lines, words) : lines;
+  };
+}
+
+export function whisperListener(python: string, script: string, log: TimingLog = toConsole, whisper: WhisperOptions = {}): Listener {
+  return listenerFrom(whisperHear(python, script, whisper, log));
+}
+
+/** A placed line with its melody notes (from the pitch) and, where Whisper was sure of some, its words. */
+export interface FinishedLine extends LineTime {
+  notes: MelodyNote[];
+  words?: LineWord[];
+}
+
+/** Notes and words for lines placed at `times` (placeLines), kept inside the song. */
+export function finishLines(texts: string[], heard: HeardLine[], times: LineTime[], track: PitchTrack, durationMs: number): FinishedLine[] {
+  const pace = syllablePace(texts, heard);
+  return texts.map((text, i) => {
+    const startMs = Math.min(times[i].startMs, durationMs);
+    const endMs = Math.min(times[i].endMs, durationMs);
+    const notes = segmentNotes(track, startMs, endMs);
+    const words = placeWords(text, { startMs, endMs }, notes, heard[i]?.words, pace, track);
+    return { startMs, endMs, notes, ...(words ? { words } : {}) };
+  });
+}
+
 /** Whisper listens twice, each at about the song's own length or more on a busy machine; the first run also downloads the model. */
-const timeoutFor = (durationMs: number) => 240_000 + 8 * durationMs;
+export const timeoutFor = (durationMs: number) => 240_000 + 8 * durationMs;
+
+/** The pitch of a vocal MP3, from the stem splitter (it gives the pitch only with a split). */
+export async function vocalPitch(mp3: string, flac: string, splitter: Pick<StemSplitClient, 'splitAudio'>, ffmpeg: FfmpegRunner = ffmpegRunner()): Promise<PitchTrack> {
+  await ffmpeg(['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', mp3, '-ac', '1', '-c:a', 'flac', flac]);
+  const { f0 } = await splitter.splitAudio(await readFile(flac), 'audio/flac', { f0: true });
+  if (!f0) throw new Error('the stem splitter returned no pitch');
+  return new PitchTrack(f0);
+}
 
 export class SongTimer implements LineTimer {
   constructor(
@@ -514,14 +697,8 @@ export class SongTimer implements LineTimer {
         console.warn('[timing] too little singing for these words; keeping the planned times.');
         return { heard: heardOf };
       }
-      const pace = syllablePace(texts, heard.value);
-      const lines = song.lines.map(({ words: _old, ...l }, i) => {
-        const startMs = Math.min(times[i].startMs, song.durationMs);
-        const endMs = Math.min(times[i].endMs, song.durationMs);
-        const notes = segmentNotes(track.value, startMs, endMs);
-        const words = placeWords(l.text, { startMs, endMs }, notes, heard.value[i].words, pace);
-        return { ...l, startMs, endMs, notes, ...(words ? { words } : {}) };
-      });
+      const finished = finishLines(texts, heard.value, times, track.value, song.durationMs);
+      const lines = song.lines.map(({ words: _old, ...l }, i) => ({ ...l, ...finished[i] }));
       this.log(`${about}; lines with the words heard, then placed:\n${describeLines(texts, heard.value, lines)}`);
       return { lines, heard: heardOf };
     } catch (err) {
@@ -532,10 +709,7 @@ export class SongTimer implements LineTimer {
     }
   }
 
-  private async pitch(mp3: string, flac: string): Promise<PitchTrack> {
-    await this.ffmpeg(['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', mp3, '-ac', '1', '-c:a', 'flac', flac]);
-    const { f0 } = await this.splitter.splitAudio(await readFile(flac), 'audio/flac', { f0: true });
-    if (!f0) throw new Error('the stem splitter returned no pitch');
-    return new PitchTrack(f0);
+  private pitch(mp3: string, flac: string): Promise<PitchTrack> {
+    return vocalPitch(mp3, flac, this.splitter, this.ffmpeg);
   }
 }

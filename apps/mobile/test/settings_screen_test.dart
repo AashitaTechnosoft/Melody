@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:songmate/api/api_client.dart';
 import 'package:songmate/api/kv_store.dart';
 import 'package:songmate/state/app_store.dart';
+import 'package:songmate/state/sing_sync.dart';
 import 'package:songmate/ui/screens/profile_screen.dart';
 import 'package:songmate/ui/screens/settings_screen.dart';
 import 'package:songmate/ui/theme.dart';
@@ -113,6 +114,21 @@ void main() {
       }
       await tester.scrollUntilVisible(find.text('Server'), 200);
       expect(find.text('http://api.test'), findsOneWidget);
+    });
+
+    testWidgets('the headphones delay is set once for the phone, with a Bluetooth preset', (tester) async {
+      final kv = MemoryKeyValueStore();
+      SingSync.defaultStorage = kv;
+      addTearDown(() => SingSync.defaultStorage = PrefsKeyValueStore());
+      await _pump(tester, await _store(), const SettingsScreen());
+      await tester.scrollUntilVisible(find.text('Headphones delay'), 200);
+      expect(find.text('None'), findsOneWidget);
+      await tester.tap(find.text('Headphones delay'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Bluetooth ~200 ms'));
+      await tester.pumpAndSettle();
+      expect(kv.values[SingSync.headphonesKey], '200');
+      expect(find.text('200 ms'), findsNWidgets(2)); // in the sheet and on the row
     });
 
     testWidgets('clearing this phone asks first, then says so', (tester) async {

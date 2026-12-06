@@ -196,7 +196,7 @@ class ApiClient {
       }
     }
     final err = parseError(res.statusCode, text, res.headers['retry-after']);
-    if (err.isUnauthorized && token != null && err.code != 'invalid_credentials') {
+    if (err.isUnauthorized && token != null && !_wrongAnswer.contains(err.code)) {
       // The stored session is no longer valid: continue as this device's guest (a new one if that was it).
       if (token == _guestToken) await _setGuestToken(null);
       if (_token == token) await setToken(null);
@@ -204,6 +204,9 @@ class ApiClient {
     }
     throw err;
   }
+
+  /// 401s that mean a wrong password or code, not that the stored session ended.
+  static const _wrongAnswer = {'invalid_credentials', 'code_invalid'};
 
   /// Builds an [ApiException] from an error response body.
   static ApiException parseError(int status, String body, [String? retryAfter]) {
@@ -279,6 +282,37 @@ class ApiClient {
   Future<AuthResult> login({required String email, required String password}) async {
     final j = await _send('POST', '/api/auth/login', body: {'email': email, 'password': password});
     final r = _parse(j, (j) => AuthResult.fromJson(_map(j)));
+    await setToken(r.token);
+    return r;
+  }
+
+  /// `GET /api/auth/methods`: the ways in this server offers.
+  Future<AuthMethods> authMethods() async => _parse(
+    await _send('GET', '/api/auth/methods', session: false, timeout: const Duration(seconds: 8)),
+    (j) => AuthMethods.fromJson(_map(j)),
+  );
+
+  /// `POST /api/auth/email/start`: emails a 6-digit sign-in code.
+  /// 404 `email_code_off`, 429 `too_many_requests`, 502 `email_not_sent`.
+  Future<EmailCodeSent> startEmailCode(String email) async => _parse(
+    await _send('POST', '/api/auth/email/start', body: {'email': email.trim()}, session: false),
+    (j) => EmailCodeSent.fromJson(_map(j)),
+  );
+
+  /// `POST /api/auth/email/verify`: signs in to the account with this email, or makes one
+  /// ([AuthResult.created]). 401 `code_invalid` for a wrong or expired code.
+  Future<AuthResult> verifyEmailCode(String email, String code, {String? displayName}) async {
+    await _ensureSession();
+    final sentAs = _token;
+    final j = await _send('POST', '/api/auth/email/verify', body: {
+      'email': email.trim(),
+      'code': code.trim(),
+      if (displayName != null && displayName.trim().isNotEmpty) 'displayName': displayName.trim(),
+    });
+    final r = _parse(j, (j) => AuthResult.fromJson(_map(j)));
+    // A new account made with this device's guest token is that guest (as with signup): the guest
+    // session is gone. Signing in to an existing account keeps the guest for the next sign-out (as login).
+    if (r.created && _guestToken != null && sentAs == _guestToken) await _setGuestToken(null);
     await setToken(r.token);
     return r;
   }

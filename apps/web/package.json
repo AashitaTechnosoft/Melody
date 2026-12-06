@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@mediabunny/aac-encoder": "1.66.4",
+    "@simplewebauthn/browser": "^14.0.0",
     "@songmate/shared": "*",
     "api": "*",
     "lucide-react": "^1.84.0",

@@ -11,13 +11,16 @@ import '../../audio/synth.dart';
 import '../../audio/stem_player.dart';
 import '../../audio/take_recorder.dart';
 import '../../core/core.dart';
+import '../../core/karaoke.dart';
 import '../../core/vocal_spans.dart';
 import '../../state/app_store.dart';
+import '../../state/sing_sync.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/karaoke_lyrics.dart';
 import '../widgets/meters.dart';
 import '../widgets/pitch_lane.dart';
-import '../widgets/typed_line.dart';
+import '../widgets/sync_panel.dart';
 import 'take_review_screen.dart';
 
 enum _Phase { loading, ready, countdown, playing, paused, finishing }
@@ -106,14 +109,25 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
   bool _resumeAfterChange = false;
   int _changeGen = 0;
 
-  // Song clock: songMs = base + stopwatch * tempo.
+  // Song clock: songMs = base + stopwatch * tempo, kept on the player's
+  // position. It is the audio's time; [_now] is lyrics time (see [_lyricAt]).
   late final Ticker _ticker;
   final _sw = Stopwatch();
   double _baseMs = 0;
   final _now = ValueNotifier<double>(0);
   int _lastResync = 0;
   int _ignoreResyncUntil = 0;
-  int _activeIndex = -1;
+  bool _resyncBusy = false;
+  double _lastDrift = 0;
+
+  /// Bumped on every clock set and pause, so late player answers are dropped.
+  int _clockGen = 0;
+  int _playGen = 0;
+
+  // Sync: the phone's headphones delay and this song's lyrics offset.
+  final _sync = SingSync();
+  int _headphonesMs = 0;
+  int _lyricsOffsetMs = 0;
 
   // Words: one list of timings per line, and the laid-out words of the lane.
   List<List<WordTiming>> _words = const [];
@@ -126,6 +140,9 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
   /// time where the vocal stems play at the guide level (see [ownVocalSpans]).
   /// Null for every other song and choice.
   List<VocalSpan>? _vocalSpans;
+
+  /// Every line of the song is the user's to sing.
+  bool _allMine = false;
   final _mic = MicPitchStream();
   late final _recorder = TakeRecorder(sampleRate: _mic.sampleRate);
   StreamSubscription<PitchReading>? _micSub;
@@ -137,10 +154,6 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
   List<PitchSample>? _prevLoopPass;
   final List<TracePoint> _trace = [];
   final _singWatch = Stopwatch();
-
-  // Lyrics auto-scroll.
-  final _scroll = ScrollController();
-  final Map<String, GlobalKey> _lineKeys = {};
 
   @override
   void initState() {
@@ -167,25 +180,24 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
       setState(() => _phase = _Phase.ready);
       return;
     }
-    _song = song;
     _transpose = (widget.args.transpose ?? suggestedTranspose(song, store.effectiveProfile, widget.args.choice)).clamp(
       -6,
       6,
     );
-    for (final l in song.lines) {
-      _lineKeys[l.id] = GlobalKey();
-    }
+    final (headphones, offset) = await (_sync.headphonesDelayMs(), _sync.lyricsOffsetMs(song.id)).wait;
+    if (!mounted) return;
+    _headphonesMs = headphones;
+    _lyricsOffsetMs = offset;
+    _song = song;
     _words = [for (final l in song.lines) wordTimings(l)];
     final choice = widget.args.choice;
-    _vocalSpans = song.source == SongSource.catalog && (choice == SingChoice.male || choice == SingChoice.female)
+    _allMine = song.lines.every((l) => isUserLine(l.part, choice));
+    _vocalSpans = song.source == SongSource.catalog && !_allMine && (choice == SingChoice.male || choice == SingChoice.female)
         ? ownVocalSpans(song.lines, choice)
         : null;
     final loop = _loopLine;
-    if (loop != null) _setClock(_loopStart(loop).toDouble());
-    // Show the first line to sing before the music starts.
-    _activeIndex = _indexAt(_now.value);
+    _setClock(loop != null ? _audioFor(_loopStart(loop).toDouble()) : 0);
     setState(() {});
-    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToActive());
 
     final micFuture = _startMic();
     await _renderBacking();
@@ -207,8 +219,9 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
   bool get _isOriginal => _transpose == 0 && (_tempo - 1).abs() < 0.001;
 
   /// The stems to play from [a] (instrumental + AI partner vocal, plus your
-  /// own part as a guide), or null when [a] lacks one of them.
-  List<String>? _stemUrls(SongAudio? a) {
+  /// own part as a guide), or null when [a] lacks one of them. Each comes
+  /// with its volume: the partner loud, your own part at the guide level.
+  List<(String, double)>? _stemUrls(SongAudio? a) {
     final inst = a?.instrumental;
     if (a == null || inst == null) return null;
     final api = AppScope.read(context).api;
@@ -218,9 +231,11 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
       // plays, turned down to the guide level line by line ([_syncVocals]).
       final vocals = [a.maleVocal, a.femaleVocal].whereType<String>().toSet();
       if (vocals.isEmpty) return null;
-      return [inst, ...vocals].map(api.resolveMediaUrl).toList();
+      return [for (final u in [inst, ...vocals]) (api.resolveMediaUrl(u), _vocalFull)];
     }
-    final partner = switch (widget.args.choice) {
+    // Every line yours (a solo song, or both parts): no partner to hear.
+    final choice = _allMine ? SingChoice.solo : widget.args.choice;
+    final partner = switch (choice) {
       SingChoice.male => [a.femaleVocal],
       SingChoice.female => [a.maleVocal],
       SingChoice.both || SingChoice.solo => const <String?>[],
@@ -230,13 +245,19 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
     final all = [a.maleVocal, a.femaleVocal].whereType<String>().toSet().toList();
     final own = !_guide
         ? const <String?>[]
-        : switch (widget.args.choice) {
+        : switch (choice) {
             SingChoice.male => [a.maleVocal],
             SingChoice.female => [a.femaleVocal],
             SingChoice.both || SingChoice.solo => all.isEmpty ? const <String?>[null] : all,
           };
     if (partner.contains(null) || own.contains(null)) return null;
-    return [inst, ...partner.cast<String>(), ...own.cast<String>()].map(api.resolveMediaUrl).toList();
+    // A solo song (or both parts) is all yours: its vocal stays at the
+    // guide level the whole way through, gaps included.
+    return [
+      (api.resolveMediaUrl(inst), 1.0),
+      for (final u in partner.cast<String>()) (api.resolveMediaUrl(u), _vocalFull),
+      for (final u in own.cast<String>()) (api.resolveMediaUrl(u), _vocalGuide),
+    ];
   }
 
   /// Loads the backing. At the original key and speed that is the generated
@@ -253,9 +274,9 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
     });
     final hasStems = song.audio?.instrumental != null;
     if (hasStems && _isOriginal) {
-      final urls = _stemUrls(song.audio);
-      if (urls != null) {
-        final ok = await _player.loadUrls(urls);
+      final stems = _stemUrls(song.audio);
+      if (stems != null) {
+        final ok = await _player.loadUrls([for (final s in stems) s.$1], volumes: [for (final s in stems) s.$2]);
         if (!mounted || gen != _renderGen) return;
         if (ok) {
           setState(() {
@@ -297,17 +318,18 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
   /// cancels it; failures leave the synth playing.
   Future<void> _swapInStemVariant(Song song, int gen) async {
     setState(() => _stemsPending = true);
-    List<String>? urls;
+    List<(String, double)>? stems;
     try {
       final audio = await AppScope.read(context).api.audioVariant(song.id, transpose: _transpose, tempo: _tempo);
       if (!mounted || gen != _renderGen) return;
-      urls = _stemUrls(audio);
+      stems = _stemUrls(audio);
     } catch (e) {
       debugPrint('stem variant failed: $e');
     }
     if (!mounted || gen != _renderGen) return;
     final next = StemPlayer();
-    final ok = urls != null && await next.loadUrls(urls);
+    final ok =
+        stems != null && await next.loadUrls([for (final s in stems) s.$1], volumes: [for (final s in stems) s.$2]);
     if (!ok || !mounted || gen != _renderGen) {
       unawaited(next.dispose());
       if (mounted && gen == _renderGen) setState(() => _stemsPending = false);
@@ -317,12 +339,12 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
     // so the same position maps straight across.
     final old = _player;
     _player = next;
-    _syncVocals(_phase == _Phase.playing ? _songMs : _now.value);
+    _syncVocals(_songMs);
     if (_phase == _Phase.playing) {
       _ignoreResyncUntil = DateTime.now().millisecondsSinceEpoch + 900;
       await next.playFrom(_audioPos(_songMs));
     } else {
-      await next.seek(_audioPos(_now.value));
+      await next.seek(_audioPos(_songMs));
     }
     await old.stop();
     unawaited(old.dispose());
@@ -331,22 +353,37 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
 
   // ---------------------------------------------------------------- clock
 
+  /// Where the player is, in song ms (the audio's own time).
   double get _songMs => _baseMs + _sw.elapsedMicroseconds / 1000 * _tempo;
 
+  /// Lyrics time for audio time [audioMs]: what is heard (the headphones
+  /// play [_headphonesMs] late, in real ms) less the song's lyrics offset.
+  /// Lyrics, word fill, pitch lane, guide volume and scoring all use it.
+  double _lyricAt(double audioMs) => audioMs - _headphonesMs * _tempo - _lyricsOffsetMs;
+
+  /// The audio time that holds lyrics time [lyricMs] (where to seek).
+  double _audioFor(double lyricMs) => lyricMs + _lyricsOffsetMs;
+
+  /// Sets the song clock to audio time [ms].
   void _setClock(double ms) {
     _baseMs = ms;
     _sw.reset();
-    _now.value = ms;
+    _clockGen++;
+    _lastDrift = 0;
+    _now.value = _lyricAt(ms);
   }
 
   Duration _audioPos(double songMs) => Duration(milliseconds: math.max(0, songMs / _tempo).round());
 
-  /// Sets the vocal stems' volume for song time [songMs] when [_vocalSpans]
+  /// Sets the vocal stems' volume for audio time [audioMs] when [_vocalSpans]
   /// apply: the guide level (silent with the guide off) inside your spans,
   /// full outside. Called every frame; the player only acts when it changes.
-  void _syncVocals(double songMs) {
+  void _syncVocals(double audioMs) {
     final spans = _vocalSpans;
     if (spans == null || !_player.usingStems) return;
+    // The spans are in lyrics time; the volume acts on what plays now, before
+    // the headphones delay, so only the lyrics offset applies.
+    final songMs = audioMs - _lyricsOffsetMs;
     // The lead is in audio time, so it covers more song time when faster.
     final lead = _vocalSwitchLeadMs * _tempo;
     final inside = spans.any((s) => songMs >= s.startMs - lead && songMs < s.endMs + lead);
@@ -356,7 +393,8 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
   void _onTick(Duration _) {
     final song = _song;
     if (song == null || _phase != _Phase.playing) return;
-    var t = _songMs;
+    final audio = _songMs;
+    final t = _lyricAt(audio);
 
     final loop = _loopLine;
     if (loop != null && t >= loop.endMs + 400) {
@@ -364,75 +402,102 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
       _prevLoopPass = [..._samples];
       _samples.clear();
       _trace.clear();
-      t = _loopStart(loop).toDouble();
-      _seekTo(t);
-    } else if (loop == null && t >= song.durationMs) {
+      _seekTo(_audioFor(_loopStart(loop).toDouble()));
+      return;
+    } else if (loop == null && audio >= song.durationMs) {
       _now.value = song.durationMs.toDouble();
       _finish(auto: true);
       return;
     }
     _now.value = t;
 
-    _syncVocals(t);
-    _syncActive(t);
-    _maybeResync(t);
+    _syncVocals(audio);
+    _maybeResync();
   }
 
-  void _syncActive(double t) {
-    final idx = _indexAt(t);
-    if (idx == _activeIndex) return;
-    setState(() => _activeIndex = idx);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToActive());
-  }
-
-  /// Nudges the song clock towards the real audio position (start latency).
-  void _maybeResync(double t) {
+  /// Keeps the song clock on the player's real position, checked four times
+  /// a second: small drifts glide out, a stall or a jump is followed at once
+  /// (see [clockNudge]), so a long song, a seek or a pause never leaves the
+  /// words behind the music.
+  void _maybeResync() {
     final wall = DateTime.now().millisecondsSinceEpoch;
-    if (!_player.isLoaded || wall < _ignoreResyncUntil || wall - _lastResync < 500) return;
+    if (_resyncBusy || !_player.isLoaded || wall < _ignoreResyncUntil || wall - _lastResync < 250) return;
     _lastResync = wall;
+    _resyncBusy = true;
+    final gen = _clockGen;
+    final before = _songMs;
     _player.position().then((pos) {
-      if (pos == null || !mounted || _phase != _Phase.playing) return;
+      _resyncBusy = false;
+      if (pos == null || !mounted || _phase != _Phase.playing || gen != _clockGen) return;
       if (DateTime.now().millisecondsSinceEpoch < _ignoreResyncUntil) return;
-      final audioSongMs = pos.inMilliseconds * _tempo;
-      if (audioSongMs <= 0) return;
-      final drift = audioSongMs - _songMs;
-      if (drift.abs() > 90 && drift.abs() < 1500) _setClock(_songMs + drift * 0.8);
+      final audio = pos.inMicroseconds / 1000 * _tempo;
+      if (audio <= 0) return;
+      // The position was read somewhere between asking and the answer.
+      final drift = audio - (before + _songMs) / 2;
+      final nudge = clockNudge(drift, _lastDrift);
+      _lastDrift = drift - nudge;
+      if (nudge != 0) {
+        _baseMs += nudge;
+        _now.value = _lyricAt(_songMs);
+      }
     });
   }
 
-  void _seekTo(double songMs) {
-    _setClock(songMs);
+  void _seekTo(double audioMs) {
+    _setClock(audioMs);
     _ignoreResyncUntil = DateTime.now().millisecondsSinceEpoch + 700;
-    _player.seek(_audioPos(songMs));
+    _player.seek(_audioPos(audioMs));
   }
 
-  static bool _isTimed(LyricLine l) => l.endMs > l.startMs;
-
-  /// The line being sung, or the one to get ready for: moves on as soon as a
-  /// line is over, so there is time to read the next one before it starts.
-  int _indexAt(double t) {
-    final lines = _song?.lines ?? const <LyricLine>[];
-    var last = -1;
-    for (var i = 0; i < lines.length; i++) {
-      if (!_isTimed(lines[i])) continue;
-      last = i;
-      final next = lines.skip(i + 1).where(_isTimed).firstOrNull;
-      if (next == null) break;
-      if (t < math.min(lines[i].endMs + 150, next.startMs - 250)) return i;
-    }
-    return last;
-  }
-
-  void _scrollToActive() {
+  /// The line shown large now (see [karaokeView]), or -1.
+  int get _focusIndex {
     final song = _song;
-    if (!mounted || song == null || _activeIndex < 0) return;
-    final ctx = _lineKeys[song.lines[_activeIndex].id]?.currentContext;
-    if (ctx == null) return;
-    Scrollable.ensureVisible(
-      ctx,
-      alignment: 0.06, // near the top, so the next lines are in view before they are sung
-      duration: const Duration(milliseconds: 450),
-      curve: Curves.easeOutCubic,
+    if (song == null) return -1;
+    final v = karaokeView(song.lines, _words, _now.value, beatMs: leadInBeatMs(song.bpm));
+    return v.focus >= 0 ? v.focus : v.next.firstOrNull ?? -1;
+  }
+
+  // ---------------------------------------------------------------- sync
+
+  Future<void> _setLyricsOffset(int ms) async {
+    final song = _song;
+    if (song == null) return;
+    HapticFeedback.selectionClick();
+    final v = ms.clamp(-SingSync.maxOffsetMs, SingSync.maxOffsetMs);
+    setState(() => _lyricsOffsetMs = v);
+    _now.value = _lyricAt(_songMs);
+    await _sync.setLyricsOffsetMs(song.id, v);
+  }
+
+  Future<void> _setHeadphonesDelay(int ms) async {
+    HapticFeedback.selectionClick();
+    final v = ms.clamp(0, SingSync.maxHeadphonesMs);
+    setState(() => _headphonesMs = v);
+    _now.value = _lyricAt(_songMs);
+    await _sync.setHeadphonesDelayMs(v);
+  }
+
+  Future<void> _openSync() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: context.colors.bg,
+      showDragHandle: true,
+      builder: (ctx) => ForceDarkTheme(
+        child: StatefulBuilder(
+          builder: (ctx, setSheet) => SyncPanel(
+            lyricsOffsetMs: _lyricsOffsetMs,
+            headphonesMs: _headphonesMs,
+            onLyricsOffset: (v) {
+              _setLyricsOffset(v);
+              setSheet(() {});
+            },
+            onHeadphones: (v) {
+              _setHeadphonesDelay(v);
+              setSheet(() {});
+            },
+          ),
+        ),
+      ),
     );
   }
 
@@ -468,17 +533,15 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
         break;
       }
     }
-    pick ??= _activeIndex >= 0 ? song.lines[_activeIndex] : song.lines.first;
+    final focus = _focusIndex;
+    pick ??= focus >= 0 ? song.lines[focus] : song.lines.first;
     setState(() {
       _loopLineId = pick!.id;
       _samples.clear();
       _prevLoopPass = null;
       _trace.clear();
     });
-    if (t < _loopStart(pick) || t > pick.endMs) {
-      _seekTo(_loopStart(pick).toDouble());
-      _syncActive(_now.value);
-    }
+    if (t < _loopStart(pick) || t > pick.endMs) _seekTo(_audioFor(_loopStart(pick).toDouble()));
   }
 
   // ---------------------------------------------------------------- transport
@@ -527,11 +590,14 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
     // Loop passes become local-only takes, so they are not recorded.
     _recorder.capturing = _loopLineId == null;
     _ignoreResyncUntil = DateTime.now().millisecondsSinceEpoch + 900;
-    _sw.start();
     _singWatch.start();
     if (!_ticker.isActive) _ticker.start();
     _syncVocals(_songMs);
+    // The clock starts once the player has, not while it is still seeking.
+    final gen = ++_playGen;
     await _player.playFrom(_audioPos(_songMs));
+    if (!mounted || gen != _playGen || _phase != _Phase.playing) return;
+    _sw.start();
   }
 
   Future<void> _pause() async {
@@ -541,6 +607,8 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
     _sw
       ..stop()
       ..reset();
+    _clockGen++;
+    _playGen++;
     _singWatch.stop();
     _ticker.stop();
     _recorder.capturing = false;
@@ -572,10 +640,9 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
     _trace.clear();
     _recorder.clear();
     _singWatch.reset();
-    _setClock(loop == null ? 0 : _loopStart(loop).toDouble());
-    await _player.seek(_audioPos(_now.value));
+    _setClock(loop == null ? 0 : _audioFor(_loopStart(loop).toDouble()));
+    await _player.seek(_audioPos(_songMs));
     if (!mounted) return;
-    _syncActive(_now.value);
     _startCountdown();
   }
 
@@ -596,7 +663,7 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
   }
 
   void _setTempo(double v) {
-    final t = _now.value;
+    final t = _songMs;
     _changeSettings(() {
       _tempo = v;
       _setClock(t); // clock is in song time; only the rate changes
@@ -615,7 +682,8 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
   void _onReading(PitchReading r) {
     _live.value = r;
     if (_phase != _Phase.playing) return;
-    final t = (_songMs - _micLatencyMs * _tempo).round();
+    // In lyrics time, like the lines it is scored against.
+    final t = (_lyricAt(_songMs) - _micLatencyMs * _tempo).round();
     if (t < 0) return;
     _samples.add(PitchSample(tMs: t, hz: r.hz));
     _trace.add(TracePoint(t, r.midi));
@@ -788,7 +856,6 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
     _player.dispose();
     _now.dispose();
     _live.dispose();
-    _scroll.dispose();
     super.dispose();
   }
 
@@ -911,6 +978,17 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
             builder: (context, t, _) => Text(
               '${formatMs(t.round().clamp(0, song.durationMs))} / ${formatMs(song.durationMs)}',
               style: monoStyle(fontSize: 12, color: c.textMuted),
+            ),
+          ),
+          const SizedBox(width: 4),
+          IconButton(
+            tooltip: 'Sync',
+            onPressed: _phase == _Phase.finishing ? null : _openSync,
+            // Lit while this song or phone has its own timing.
+            icon: Icon(
+              Icons.tune_rounded,
+              size: 20,
+              color: _lyricsOffsetMs != 0 || _headphonesMs != 0 ? c.accent : c.textMuted,
             ),
           ),
         ],
@@ -1242,155 +1320,15 @@ class _SingStudioScreenState extends State<_Studio> with SingleTickerProviderSta
     return Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(color: c.card, borderRadius: BorderRadius.circular(AppRadius.lg)),
-      // Not a lazy list: scrolling to the active line needs every line laid out.
-      child: SingleChildScrollView(
-        controller: _scroll,
-        padding: const EdgeInsets.fromLTRB(8, 20, 8, 120),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [for (var i = 0; i < song.lines.length; i++) _lyricLine(song, i)],
-        ),
-      ),
-    );
-  }
-
-  Widget _lyricLine(Song song, int i) {
-    final c = context.colors;
-    final l = song.lines[i];
-    final mine = isUserLine(l.part, widget.args.choice);
-    final active = i == _activeIndex;
-    final past = _activeIndex >= 0 && i < _activeIndex;
-    final next = _activeIndex >= 0 && i == _activeIndex + 1;
-    final color = song.isDuet ? c.part(l.part) : c.text;
-    final newSection = i == 0 || song.lines[i - 1].section != l.section;
-    final looped = l.id == _loopLineId;
-
-    final base = (active ? context.text.headlineMedium : context.text.titleLarge)?.copyWith(
-      fontWeight: FontWeight.w600,
-      height: 1.25,
-    );
-    final words = i < _words.length ? _words[i] : const <WordTiming>[];
-    final text = active && words.isNotEmpty
-        ? TypedLine(
-            words: words,
-            now: _now,
-            style: base ?? const TextStyle(),
-            color: !mine
-                ? c.textMuted
-                : song.isDuet
-                ? color
-                : c.accent,
-            textColor: mine ? c.text : c.textMuted,
-          )
-        : Text(l.text, style: base?.copyWith(color: mine || next ? c.text : c.textMuted));
-
-    final tagStyle = TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: c.textFaint);
-    return Padding(
-      key: _lineKeys[l.id],
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (newSection)
-            Padding(
-              padding: EdgeInsets.fromLTRB(12, i == 0 ? 0 : 14, 12, 4),
-              child: Text(
-                sectionLabel[l.section]!.toUpperCase(),
-                style: context.text.labelSmall?.copyWith(color: c.textFaint, letterSpacing: 1),
-              ),
-            ),
-          AnimatedOpacity(
-            duration: const Duration(milliseconds: 200),
-            opacity: active
-                ? 1
-                : past
-                ? 0.4
-                : next
-                ? 0.9
-                : 0.6,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 250),
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(AppRadius.md),
-                border: Border.all(color: looped ? c.tint(c.accent, 60) : Colors.transparent),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      if (active)
-                        ValueListenableBuilder<double>(
-                          valueListenable: _now,
-                          builder: (context, t, _) => _lineTag(_activeTag(l, t), strong: true),
-                        )
-                      else if (next)
-                        _lineTag('Next'),
-                      if (active || next) const SizedBox(width: 6),
-                      if (song.isDuet)
-                        if (mine) ...[
-                          Container(
-                            width: 6,
-                            height: 6,
-                            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            l.part == Part.both
-                                ? 'Together'
-                                : widget.args.choice == SingChoice.both
-                                ? partLabel[l.part]!
-                                : 'Your part',
-                            style: tagStyle.copyWith(color: color),
-                          ),
-                        ] else
-                          Text(
-                            '${song.source == SongSource.catalog ? 'Original' : 'AI'} · ${partLabel[l.part]}',
-                            style: tagStyle,
-                          ),
-                      const Spacer(),
-                      if (looped) Icon(Icons.repeat_rounded, size: 14, color: c.accent),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  text,
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// "Now" while the line is sung, else the seconds until it starts.
-  String _activeTag(LyricLine l, double t) {
-    final wait = l.startMs - t;
-    return !_isTimed(l)
-        ? 'Get ready'
-        : wait > 0
-        ? 'In ${(wait / 1000 / _tempo).ceil()}'
-        : 'Now';
-  }
-
-  Widget _lineTag(String label, {bool strong = false}) {
-    final c = context.colors;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(
-        color: strong ? c.text : c.tint(c.text, 10),
-        borderRadius: BorderRadius.circular(AppRadius.full),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
-          color: strong ? c.bg : c.text,
-          fontFeatures: const [FontFeature.tabularFigures()],
-        ),
+      child: KaraokeLyrics(
+        lines: song.lines,
+        words: _words,
+        now: _now,
+        choice: widget.args.choice,
+        isDuet: song.isDuet,
+        beatMs: leadInBeatMs(song.bpm),
+        fromSearch: song.source == SongSource.catalog,
+        loopLineId: _loopLineId,
       ),
     );
   }

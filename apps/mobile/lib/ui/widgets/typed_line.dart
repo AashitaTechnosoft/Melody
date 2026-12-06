@@ -5,9 +5,9 @@ import 'package:flutter/material.dart';
 
 import '../../core/core.dart';
 
-/// A lyric line that types itself in time: sung words are in [color], the word
-/// being sung fills letter by letter over an underline, and the words to come
-/// stay readable in [textColor].
+/// A lyric line that fills in time, karaoke style: sung words are in [color],
+/// the word being sung fills smoothly from left to right over an underline,
+/// and the words to come stay readable in [textColor].
 class TypedLine extends StatefulWidget {
   const TypedLine({
     super.key,
@@ -100,8 +100,8 @@ class _TypedLinePainter extends CustomPainter {
     for (var i = 0; i <= at.index; i++) {
       final end = offset + words[i].text.length;
       final current = i == at.index && at.frac < 1;
-      final letters = words[i].text.characters.length;
-      var fill = current ? (at.frac * letters).ceil() / letters : 1.0;
+      // Smooth, left to right over the word's own time, every frame.
+      final fill = current ? at.frac : 1.0;
       final boxes = sung.getBoxesForSelection(TextSelection(baseOffset: offset, extentOffset: end));
       // Usually one box; more when a long word wraps, filled one after another.
       final total = boxes.fold<double>(0, (s, b) => s + (b.right - b.left));

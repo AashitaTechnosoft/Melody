@@ -34,7 +34,10 @@ import type { StemVariants } from './music/variants.ts';
 import type { CatalogService } from './catalog/service.ts';
 import { toolRoutes } from './tools/routes.ts';
 import type { ToolRunner } from './tools/runner.ts';
+import { isAdmin, signInRoutes } from './signin.ts';
+import type { SignInConfig } from './signin.ts';
 import { listVoices } from './tools/voices.ts';
+import { fixLineTimes, LineTimesError } from './line-times.ts';
 import {
   ArchiveBodySchema,
   ArchivedQuerySchema,
@@ -48,6 +51,7 @@ import {
   GenerationIdSchema,
   HistoryQuerySchema,
   IdeaIdSchema,
+  LineTimesBodySchema,
   LoginBodySchema,
   PushEndpointBodySchema,
   PushSubscriptionBodySchema,
@@ -101,6 +105,8 @@ export interface AppDeps {
   maxPerUser?: { songs: number; takes: number };
   /** Push notifications (push.ts). Unset: the push routes answer 503. */
   push?: Notifier;
+  /** Google, passkeys, emailed codes and the admin page (loadSignInConfig). Unset: email + password only. */
+  signIn?: SignInConfig;
 }
 
 const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
@@ -444,6 +450,7 @@ export function createApp(deps: AppDeps) {
     await limitPerAddress(c, 'guest', 60);
     await repo.deleteExpiredGuests().catch((err) => console.warn('[guests] cleanup failed:', err instanceof Error ? err.message : err));
     const user = await repo.createGuest();
+    await repo.recordAuthEvent(user.id, 'guest', 'guest');
     // Public servers: a copy of the demo songs to start with.
     for (const demo of deps.privateGuests?.demoSongs ?? []) {
       const id = `song-${randomUUID()}`;
@@ -462,10 +469,10 @@ export function createApp(deps: AppDeps) {
       // (and its guest sessions end).
       const caller = uid(c);
       const upgraded = caller !== GUEST_USER_ID ? await repo.upgradeGuest(caller, account) : undefined;
-      if (upgraded) return c.json(await startSession(upgraded), 201);
-      if (caller !== GUEST_USER_ID) throw new HttpError(409, 'signed_in', 'Sign out before creating another account.');
-      const user = await repo.createUser(account);
-      return c.json(await startSession(user), 201);
+      if (!upgraded && caller !== GUEST_USER_ID) throw new HttpError(409, 'signed_in', 'Sign out before creating another account.');
+      const user = upgraded ?? (await repo.createUser(account));
+      await repo.recordAuthEvent(user.id, 'signup', 'password');
+      return c.json({ ...(await startSession(user)), created: true }, 201);
     } catch (err) {
       if (err instanceof EmailTakenError) throw new HttpError(409, 'email_taken', err.message);
       throw err;
@@ -481,9 +488,13 @@ export function createApp(deps: AppDeps) {
     if (!found || !matches) {
       throw new HttpError(401, 'invalid_credentials', 'That email and password don’t match.');
     }
-    const { passwordHash: _, ...user } = found;
-    return c.json(await startSession(user));
+    const { passwordHash: _, emailVerified: __, ...user } = found;
+    await repo.recordAuthEvent(user.id, 'signin', 'password');
+    return c.json({ ...(await startSession(user)), created: false });
   });
+
+  const signInConfig: SignInConfig = deps.signIn ?? { adminEmails: [] };
+  signInRoutes(app, { repo, config: signInConfig, uid, body, limitPerAddress, startSession, now });
 
   app.post('/api/auth/logout', async (c) => {
     const tokenHash = c.get('tokenHash');
@@ -493,7 +504,8 @@ export function createApp(deps: AppDeps) {
 
   app.get('/api/me', async (c) => {
     const user = await currentUser(c);
-    return c.json({ user: publicUser(user), voiceProfile: (await repo.getVoiceProfile(user.id)) ?? null, billing: billingInfo(user, now()) });
+    const admin = await isAdmin(repo, signInConfig, user.id);
+    return c.json({ user: publicUser(user), voiceProfile: (await repo.getVoiceProfile(user.id)) ?? null, billing: billingInfo(user, now()), ...(admin ? { admin } : {}) });
   });
 
   // Plan and credits only (the same object as `billing` on /api/me), e.g. to refresh after a 402.
@@ -729,6 +741,26 @@ export function createApp(deps: AppDeps) {
     const kind: VoiceKind = isDuet ? 'duet' : parts.includes('male') ? 'male' : parts.includes('female') ? 'female' : was && was.kind !== 'duet' ? was.kind : vocalSinger;
     const catalog = song.catalog && { ...song.catalog, voices: { kind, singers: was?.singers ?? [], verified: true } };
     return c.json(await repo.saveSong(uid(c), { ...song, lines, isDuet, catalog }));
+  });
+
+  // When lines are sung, fixed by hand in the studio: alignment can be a line or a second or two off.
+  // Only the given lines' times and words change, and which of them the notes nearby belong to (line-times.ts).
+  app.put('/api/songs/:id/line-times', async (c) => {
+    if (uid(c) === GUEST_USER_ID) throw new HttpError(403, 'sign_in_required', 'Sign in to fix the timing of the lyrics.');
+    const song = await getSongOr404(c, c.req.param('id'));
+    if (song.status !== 'ready') throw new HttpError(409, 'song_not_ready', 'Fix the timing once the song is ready.');
+    const { lines } = await body(c, LineTimesBodySchema);
+    let changed;
+    try {
+      changed = fixLineTimes(song, lines).changed;
+    } catch (err) {
+      if (err instanceof LineTimesError) throw new HttpError(400, err.code, err.message);
+      throw err;
+    }
+    if (!changed.length) return c.json(song);
+    const saved = await repo.setLineTimes(uid(c), song.id, changed);
+    if (!saved) throw notFound('Song', song.id);
+    return c.json(saved);
   });
 
   // The shared guest account's songs are everybody's: archiving them or changing their picture would be too.

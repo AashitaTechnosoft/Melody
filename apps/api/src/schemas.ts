@@ -137,6 +137,22 @@ export const CatalogSearchQuerySchema = z.object({ q: z.string().trim().min(2).m
 /** PUT /api/songs/:id/parts: who sings each line of a song from search, in line order. */
 export const SongPartsBodySchema = z.object({ parts: z.array(PartSchema).min(1).max(2000) });
 
+const songMs = z.number().int().min(0).max(24 * 60 * 60 * 1000);
+/** PUT /api/songs/:id/line-times: new times for some of a song's lines (see line-times.ts). */
+export const LineTimesBodySchema = z.object({
+  lines: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(200),
+        startMs: songMs,
+        endMs: songMs,
+        words: z.array(z.object({ startMs: songMs, endMs: songMs })).max(200).optional(),
+      }),
+    )
+    .min(1)
+    .max(2000),
+});
+
 /** POST /api/catalog/songs: a YouTube video id (11 characters). */
 export const CatalogImportBodySchema = z.object({ videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/, 'Not a valid video id.') });
 

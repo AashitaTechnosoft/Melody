@@ -54,9 +54,10 @@ class StemPlayer {
     await _main.load(wav);
   }
 
-  /// Loads every URL (first = instrumental). Returns false if any fails,
-  /// in which case nothing is kept loaded from the stems.
-  Future<bool> loadUrls(List<String> urls) async {
+  /// Loads every URL (first = instrumental), each at its entry of [volumes]
+  /// when given (full otherwise). Returns false if any fails, in which case
+  /// nothing is kept loaded from the stems.
+  Future<bool> loadUrls(List<String> urls, {List<double>? volumes}) async {
     await _dropExtra();
     if (urls.isEmpty) return false;
     final players = [for (var i = 1; i < urls.length; i++) WavPlayer(takesFocus: false)];
@@ -65,6 +66,12 @@ class StemPlayer {
       for (var i = 1; i < urls.length; i++) players[i - 1].loadUrl(urls[i]),
     ]);
     if (results.every((ok) => ok)) {
+      if (volumes != null) {
+        await Future.wait([
+          for (var i = 0; i < urls.length && i < volumes.length; i++)
+            if (volumes[i] != 1) (i == 0 ? _main : players[i - 1]).setVolume(volumes[i]),
+        ]);
+      }
       _extra.addAll(players);
       usingStems = true;
       return true;

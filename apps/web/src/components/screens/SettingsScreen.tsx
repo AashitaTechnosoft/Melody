@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Loader2, LogIn, LogOut, Mic, Moon, RotateCcw, Sun, UserPlus } from "lucide-react";
+import { BarChart3, Check, Loader2, LogIn, LogOut, Mic, Moon, RotateCcw, Sun } from "lucide-react";
 import type { BillingInfo } from "@/lib/api";
 import { creditsResetLabel, signOut, useAccount } from "@/lib/data";
 import { localPrefs } from "@/lib/store";
@@ -14,6 +14,7 @@ import { consentUpload } from "@/components/voice/consentUpload";
 import { ButtonRow, Group, LinkRow, Row } from "@/components/voice/Group";
 import { InstallRow } from "@/components/pwa/InstallApp";
 import { NotificationsGroup } from "@/components/pwa/Notifications";
+import { PasskeysGroup } from "@/components/auth/PasskeysGroup";
 
 const PRO_PERKS = ["Unlimited songs", "Studio-quality AI voices & stems", "Full coach plan + weekly reports", "Download songs and takes"];
 
@@ -39,8 +40,7 @@ export function SettingsScreen() {
 
         {user.isGuest ? (
           <Group title="Account" note="You're a guest. Sign up to keep your songs, takes and voice profile.">
-            <LinkRow href="/signin?mode=signup&next=/app/settings" icon={UserPlus} title="Create account" />
-            <LinkRow href="/signin?next=/app/settings" icon={LogIn} title="Sign in" />
+            <LinkRow href="/signin?next=/app/settings" icon={LogIn} title="Sign in or create an account" sub="With Google, a passkey or your email" />
           </Group>
         ) : (
           <Group title="Account">
@@ -58,8 +58,11 @@ export function SettingsScreen() {
                 setMsg("Signed out. You're back on the guest account.");
               }}
             />
+            {account.data.admin && <LinkRow href="/app/admin" icon={BarChart3} title="Sign-ups and sign-ins" sub="Admin" />}
           </Group>
         )}
+
+        {!user.isGuest && <PasskeysGroup />}
 
         {billing && <PlanGroup billing={billing} />}
 

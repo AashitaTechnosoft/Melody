@@ -138,6 +138,8 @@ test('CATALOG_DOWNLOAD=split: lookups and downloads go to the GPU box', async ()
 test('title cleanup drops video noise, labels and film credits', () => {
   assert.equal(cleanTitle('Aashiqui 2: Tum Hi Ho 8K Full Song | Aditya Roy Kapur | Arijit Singh'), 'Tum Hi Ho');
   assert.equal(cleanTitle('Kesariya - Brahmastra | Ranbir Kapoor | Alia Bhatt | Pritam | Arijit Singh'), 'Kesariya');
+  // Only the singer after the colon: the song is before it, not the actor in the next part.
+  assert.equal(cleanTitle('Likhe Jo Khat Tujhe \u{1F48C} Full Song : Mohammed Rafi | Shashi Kapoor | Hindi Song \u{1F493} Old | Asha Parekh'), 'Likhe Jo Khat Tujhe');
   assert.equal(cleanTitle('Arijit Singh - Channa Mereya (Official Video)'), 'Channa Mereya');
   assert.equal(cleanTitle('TUM HI HO (OFFICIAL VIDEO)'), 'Tum Hi Ho');
   assert.equal(cleanTitle('Raabta (Lyrical) | Agent Vinod | T-Series'), 'Raabta');

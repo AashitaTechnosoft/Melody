@@ -7,6 +7,7 @@
  * without signing in and nobody else sees what the guest makes. Servers without private guests
  * (404 there) use one shared guest user instead.
  */
+import type { AuthenticationResponseJSON, PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON, RegistrationResponseJSON } from "@simplewebauthn/browser";
 import type {
   CatalogHit,
   CatalogImportResult,
@@ -15,6 +16,7 @@ import type {
   Generation,
   Genre,
   Idea,
+  LineTimeFix,
   MidiData,
   Mood,
   Part,
@@ -369,11 +371,40 @@ export interface MeResponse {
   voiceProfile: VoiceProfile | null;
   /** Missing only on servers older than billing. */
   billing?: BillingInfo;
+  /** True for the admins who may see /app/admin. */
+  admin?: boolean;
 }
 
 export interface AuthResponse {
   token: string;
   user: ApiUser;
+  /** A new account was made (from this browser's guest, when it sent one). */
+  created?: boolean;
+}
+
+/** GET /api/auth/methods: the ways in this server offers. */
+export interface AuthMethods {
+  password: boolean;
+  google: { clientId: string } | null;
+  emailCode: boolean;
+  passkey: boolean;
+}
+
+export interface PasskeyInfo {
+  id: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export type AuthMethod = "password" | "google" | "email_code" | "passkey" | "guest";
+export type AuthEventKind = "signup" | "signin" | "guest";
+
+/** GET /api/admin/auth-stats. Days are YYYY-MM-DD in `timeZone`. */
+export interface AuthStats {
+  timeZone: string;
+  since: string;
+  totals: { kind: AuthEventKind; method: AuthMethod; count: number }[];
+  days: { day: string; kind: AuthEventKind; method: AuthMethod; count: number }[];
 }
 
 export type JobStatus = "queued" | "running" | "done" | "failed";
@@ -469,6 +500,17 @@ export interface HistoryQuery {
 const enc = encodeURIComponent;
 const outputPath = (runId: string, output: string) => `/api/tools/runs/${enc(runId)}/outputs/${enc(output)}`;
 
+/**
+ * Runs a sign-in that can make a new account from the caller. When the call went out as this browser's
+ * guest and made the account, the guest is the account now: its token is forgotten, as after signup.
+ */
+async function asGuest<T>(call: () => Promise<T>): Promise<T> {
+  const wasGuest = getToken() !== null && getToken() === getGuestToken();
+  const r = await call();
+  if (wasGuest && r && typeof r === "object" && "created" in r && r.created) setGuestToken(null);
+  return r;
+}
+
 // ---------- endpoints ----------
 
 export const api = {
@@ -480,6 +522,21 @@ export const api = {
     return r;
   },
   login: (input: { email: string; password: string }) => request<AuthResponse>("POST", "/api/auth/login", input, { auth: false }),
+  authMethods: () => request<AuthMethods>("GET", "/api/auth/methods", undefined, { auth: false }),
+  /** Google's ID token from its sign-in button. Sent as this browser's guest: a new account is made from it. */
+  googleSignIn: (credential: string) => asGuest(() => request<AuthResponse>("POST", "/api/auth/google", { credential })),
+  startEmailCode: (email: string) => request<{ sentTo: string; expiresInMinutes: number }>("POST", "/api/auth/email/start", { email }, { auth: false }),
+  verifyEmailCode: (input: { email: string; code: string; displayName?: string }) => asGuest(() => request<AuthResponse>("POST", "/api/auth/email/verify", input)),
+  passkeyRegisterOptions: (displayName?: string) =>
+    request<{ challengeId: string; options: PublicKeyCredentialCreationOptionsJSON }>("POST", "/api/auth/passkey/register/options", displayName ? { displayName } : {}),
+  /** Signed in: adds the passkey (`{added: true}`). Otherwise: a new account, from this browser's guest. */
+  passkeyRegister: (input: { challengeId: string; response: RegistrationResponseJSON; displayName?: string }) =>
+    asGuest(() => request<AuthResponse | { added: true }>("POST", "/api/auth/passkey/register/verify", input)),
+  passkeyLoginOptions: () => request<{ challengeId: string; options: PublicKeyCredentialRequestOptionsJSON }>("POST", "/api/auth/passkey/login/options", {}, { auth: false }),
+  passkeyLogin: (input: { challengeId: string; response: AuthenticationResponseJSON }) => request<AuthResponse>("POST", "/api/auth/passkey/login/verify", input, { auth: false }),
+  passkeys: () => request<PasskeyInfo[]>("GET", "/api/auth/passkeys"),
+  deletePasskey: (id: string) => request<void>("DELETE", `/api/auth/passkeys/${enc(id)}`),
+  authStats: (days = 30) => request<AuthStats>("GET", `/api/admin/auth-stats?days=${days}`),
   logout: () => request<void>("POST", "/api/auth/logout"),
   me: () => request<MeResponse>("GET", "/api/me"),
   billing: () => request<BillingInfo>("GET", "/api/billing"),
@@ -527,6 +584,11 @@ export const api = {
   deleteSong: (id: string) => request<void>("DELETE", `/api/songs/${enc(id)}`),
   /** Who sings each line of a song from search, in line order (PUT /api/songs/:id/parts). 403 `sign_in_required` for the old shared guest. */
   setSongParts: (id: string, parts: Part[]) => request<Song>("PUT", `/api/songs/${enc(id)}/parts`, { parts }),
+  /**
+   * New times for some lines (PUT /api/songs/:id/line-times): the studio's Fix timing. Without words, the server moves
+   * the stored ones with the line. 400 when lines would overlap or leave the song; 403 `sign_in_required` for the old shared guest.
+   */
+  setLineTimes: (id: string, lines: LineTimeFix[]) => request<Song>("PUT", `/api/songs/${enc(id)}/line-times`, { lines }),
   /** Hides the song from the lists (or brings it back). Nothing is deleted. */
   archiveSong: (id: string, archived: boolean) => request<Song>("PUT", `/api/songs/${enc(id)}/archive`, { archived }),
   /** The lyric picture's design (the web app's own shape; the server only keeps it). null clears it. */

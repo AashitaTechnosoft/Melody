@@ -157,17 +157,47 @@ class MeResponse {
   );
 }
 
-/// `POST /api/auth/signup` and `/login`.
+/// `POST /api/auth/signup`, `/login` and `/email/verify`.
 class AuthResult {
-  const AuthResult({required this.token, required this.user});
+  const AuthResult({required this.token, required this.user, this.created = false});
 
   final String token;
   final ApiUser user;
 
+  /// A new account was made (from this device's guest, when its token was sent);
+  /// false for a sign-in to an existing one (and on servers that don't say).
+  final bool created;
+
   factory AuthResult.fromJson(Map<String, dynamic> j) => AuthResult(
     token: j['token'] as String,
     user: ApiUser.fromJson(j['user'] as Map<String, dynamic>),
+    created: j['created'] as bool? ?? false,
   );
+}
+
+/// `GET /api/auth/methods`: the ways in a server offers. Google and passkeys
+/// need native setup the app doesn't have yet, so only these two are read.
+class AuthMethods {
+  const AuthMethods({this.password = true, this.emailCode = false});
+
+  final bool password;
+
+  /// Sign in (or sign up) with a code sent by email.
+  final bool emailCode;
+
+  factory AuthMethods.fromJson(Map<String, dynamic> j) =>
+      AuthMethods(password: j['password'] as bool? ?? true, emailCode: j['emailCode'] as bool? ?? false);
+}
+
+/// `POST /api/auth/email/start`.
+class EmailCodeSent {
+  const EmailCodeSent({required this.sentTo, required this.expiresInMinutes});
+
+  final String sentTo;
+  final int expiresInMinutes;
+
+  factory EmailCodeSent.fromJson(Map<String, dynamic> j) =>
+      EmailCodeSent(sentTo: j['sentTo'] as String, expiresInMinutes: (j['expiresInMinutes'] as num?)?.toInt() ?? 10);
 }
 
 /// `POST /api/catalog/songs` (201): the new song (`generating`) and the

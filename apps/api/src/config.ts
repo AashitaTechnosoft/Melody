@@ -139,6 +139,12 @@ export interface TimingConfig {
   /** Python with whisper_align.py's packages (WHISPER_ALIGN_PYTHON, default apps/lyrics-align/.venv-whisper); undefined when not set up. */
   python?: string;
   script: string;
+  /** The model that aligns the lines (WHISPER_MODEL, default large-v3: it places them best). */
+  model: string;
+  /** The model that writes down what is sung (WHISPER_LISTEN_MODEL, default large-v3-turbo: four times faster, as good for this). */
+  listenModel: string;
+  /** cpu, mps, cuda or auto (WHISPER_DEVICE, default auto: Apple's GPU on a Mac, else the CPU). */
+  device: string;
 }
 
 /** Generated songs get their line times from the singing when this is set up (music/timing.ts). */
@@ -148,6 +154,9 @@ export function loadTimingConfig(env: NodeJS.ProcessEnv = process.env): TimingCo
   return {
     python: env.WHISPER_ALIGN_PYTHON || (existsSync(venvPython) ? venvPython : undefined),
     script: join(dir, 'whisper_align.py'),
+    model: env.WHISPER_MODEL || 'large-v3',
+    listenModel: env.WHISPER_LISTEN_MODEL || 'large-v3-turbo',
+    device: env.WHISPER_DEVICE || 'auto',
   };
 }
 

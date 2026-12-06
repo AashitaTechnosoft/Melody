@@ -151,11 +151,12 @@ export function cleanTitle(raw: string): string {
   let best = '';
   for (const seg of segments) {
     let s = seg;
-    // "Movie: Song" or "Full Song: Song" → the part after the colon.
+    // "Movie: Song" or "Full Song: Song" → the part after the colon; "Song Full Song : Singer" → the part before.
     const colon = s.split(/\s*:\s+|\s*:\s*(?=\p{Lu})/u);
     if (colon.length > 1) {
       const after = stripNoise(colon.slice(1).join(' '));
-      if (after) s = colon.slice(1).join(' ');
+      if (after && !isCreditsOnly(after)) s = colon.slice(1).join(' ');
+      else if (after && stripNoise(colon[0])) s = colon[0];
     }
     // "Singer - Song" → right; "Song - Movie" → left.
     const dash = s.split(/\s+[-–—]\s+/);
@@ -167,6 +168,8 @@ export function cleanTitle(raw: string): string {
     break;
   }
   if (!best) best = stripNoise(raw) || raw.trim();
+  // Emoji are decoration ("Likhe Jo Khat Tujhe 💌").
+  best = best.replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, ' ').replace(/\s+/g, ' ').trim() || best;
   const letters = best.replace(/[^\p{L}]/gu, '');
   if (letters && /[A-Za-z]/.test(letters) && (letters === letters.toLowerCase() || letters === letters.toUpperCase())) best = titleCase(best);
   return best.slice(0, 120);

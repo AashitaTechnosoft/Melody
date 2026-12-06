@@ -13,7 +13,7 @@
  * a soft pad + bass + light kick/click at song.bpm, and an oscillator "guide vocal"
  * for every melody note.
  */
-import { isUserLine, midiToHz, ownVocalSpans, type Part, type SingChoice, type Song } from "@songmate/shared";
+import { isUserLine, midiToHz, ownVocalSpans, type LyricLine, type Part, type SingChoice, type Song } from "@songmate/shared";
 import { onSilence } from "./appSounds";
 import { getAudioContext } from "./mic";
 
@@ -123,6 +123,12 @@ export interface PlayerOptions {
   click: boolean;
   /** Use the generated stems when they are usable (default true). */
   preferStems?: boolean;
+  /**
+   * The song's lyrics moved later (+) or earlier (−) to match its recording, in ms. The recording's
+   * vocal is turned down where the user's lines are heard, so those spans move with it. Not for the synth:
+   * it plays the lines' own times.
+   */
+  lyricsOffsetMs?: number;
 }
 
 const variantKey = (transpose: number, tempo: number) => `${transpose}:${Math.round(tempo * 100)}`;
@@ -257,6 +263,20 @@ export class SongPlayer {
     return this.rangeEnd;
   }
 
+  /** How long the sound takes from the player to the speakers, as the browser reports it (0 before the first play). */
+  get outputLatencyMs(): number {
+    const ctx = this.ctx;
+    if (!ctx) return 0;
+    const out = Number.isFinite(ctx.outputLatency) && ctx.outputLatency > 0 ? ctx.outputLatency : ctx.baseLatency;
+    return Number.isFinite(out) ? out * 1000 : 0;
+  }
+
+  /** The single vocal of a song from search is turned down line by line (see scheduleStems). */
+  private get splitsVocal(): boolean {
+    const { choice } = this.opts;
+    return this.source === "stems" && this.song.source === "catalog" && (choice === "male" || choice === "female");
+  }
+
   async play(fromMs: number, toMs = this.song.durationMs) {
     const ctx = await getAudioContext();
     this.ctx = ctx;
@@ -307,13 +327,28 @@ export class SongPlayer {
 
   /** Changes options; reschedules from the current position if playing. */
   async update(opts: Partial<PlayerOptions>) {
+    const offsetOnly = Object.keys(opts).every((k) => k === "lyricsOffsetMs");
+    if (offsetOnly && (opts.lyricsOffsetMs ?? 0) === (this.opts.lyricsOffsetMs ?? 0)) return;
     const pos = this.positionMs;
+    // Restart the clock here, so a new speed doesn't move the position while the music is rescheduled.
+    if (this.playing && this.ctx && this.ctx.currentTime > this.ctxStart) {
+      this.songStart = pos;
+      this.ctxStart = this.ctx.currentTime;
+    }
     this.opts = { ...this.opts, ...opts };
+    // A new offset only matters where it moves the vocal's volume.
+    if (this.playing && offsetOnly && !this.splitsVocal) return;
     if (this.playing) await this.play(pos, this.rangeEnd);
     else {
       this.songStart = pos;
       this.preload();
     }
+  }
+
+  /** The lines were fixed (the studio's Fix timing): where the vocal is turned down follows the new times. */
+  setLines(lines: LyricLine[]) {
+    this.song = { ...this.song, lines };
+    if (this.playing && this.splitsVocal) void this.play(this.positionMs, this.rangeEnd);
   }
 
   dispose() {
@@ -365,7 +400,8 @@ export class SongPlayer {
     if (this.song.source === "catalog" && (choice === "male" || choice === "female")) {
       // One vocal with both singers on it (older imports: cut by part, so both play): guide level
       // during the user's lines, full elsewhere.
-      const spans = ownVocalSpans(this.song.lines, choice);
+      const offset = this.opts.lyricsOffsetMs ?? 0;
+      const spans = ownVocalSpans(this.song.lines, choice).map((s) => ({ startMs: s.startMs + offset, endMs: s.endMs + offset }));
       const at = (ms: number) => t0 + sec(ms - from);
       const curve = (g: AudioParam) => {
         const inside = (ms: number) => spans.some((s) => ms >= s.startMs && ms < s.endMs);

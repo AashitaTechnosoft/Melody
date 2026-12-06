@@ -401,6 +401,13 @@ class AppStore extends ChangeNotifier {
     _afterAuth(r.user);
   }
 
+  /// Signs in with an emailed code, or makes the account (from this device's guest) when the email is new.
+  Future<AuthResult> signInWithEmailCode({required String email, required String code}) async {
+    final r = await api.verifyEmailCode(email, code);
+    _afterAuth(r.user);
+    return r;
+  }
+
   Future<void> signOut() async {
     await ideas.flush(); // while the token still works
     await api.logout();

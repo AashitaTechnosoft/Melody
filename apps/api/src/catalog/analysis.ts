@@ -4,7 +4,7 @@
  * for the pitch lane and scoring, and a key / bpm / language / mood guess. Pure functions, no I/O.
  */
 import { hzToMidi } from '../shared.ts';
-import type { CatalogVoices, Language, LyricLine, MelodyNote, Mood, Part, SectionKind } from '../shared.ts';
+import type { CatalogVoices, Language, LineWord, LyricLine, MelodyNote, Mood, Part, SectionKind } from '../shared.ts';
 import type { SongVoicesGuess } from '../ai/service.ts';
 import type { VocalF0 } from '../music/split.ts';
 import type { LrcEntry } from './lrclib.ts';
@@ -76,8 +76,8 @@ const LINE_TAIL_MS = 250;
 const MIN_LINE_MS = 600;
 
 /**
- * How well lyric line starts fit the vocal: singing right after each start, less just before it.
- * Higher is better; roughly -0.5..1.
+ * How well lyric line starts fit the vocal: singing right after each start, less just before it; a
+ * line outside the song counts 0. Higher is better; roughly -0.5..1.
  */
 export function alignmentScore(entries: LrcEntry[], track: PitchTrack, offsetMs: number): number {
   let sum = 0;
@@ -85,26 +85,42 @@ export function alignmentScore(entries: LrcEntry[], track: PitchTrack, offsetMs:
   for (const e of entries) {
     if (!e.text) continue;
     const s = e.startMs + offsetMs;
+    n++;
+    // A line shifted out of the song is a miss: else dropping the lines that fit worst would win.
     if (s < 0 || s > track.durationMs) continue;
     sum += track.voicedFraction(s, s + 1500) - 0.5 * track.voicedFraction(s - 600, s - 100);
-    n++;
   }
   return n ? sum / n : -1;
 }
 
+/** Shifts up to this are common (a video's intro, a release's longer one); a shift beyond needs more proof. */
+const NEAR_SHIFT_MS = 20_000;
+/** How much better than no shift a near shift must fit, and a far one (also better than every near one by NEAR_MARGIN). */
+const NEAR_MARGIN = 0.05;
+const FAR_MARGIN = 0.1;
+
 /**
  * The shift (ms, added to every LRC time) that best fits the lyrics to this audio: video versions
- * often add an intro. Searches ±20 s; stays at 0 unless a shift is clearly better.
+ * often add an intro, and an LRC timed to a release with a longer one is late by as much. Searches
+ * ±60 s at 50 ms (a few thousand alignmentScore calls, each O(lines): milliseconds); stays at 0 unless
+ * a shift is clearly better. A shift beyond ±20 s must win by more, and beat every near one too, so a
+ * song whose tune repeats does not jump a verse on a small edge. alignmentScore only sees where the
+ * vocal has pitch, so a vocal stem voiced almost throughout (music bleeding in through the interludes)
+ * fits every shift about as well and keeps 0: there sync.ts, which hears the words, has to move it.
  */
-export function bestOffset(entries: LrcEntry[], track: PitchTrack, maxShiftMs = 20_000): { offsetMs: number; score: number } {
+export function bestOffset(entries: LrcEntry[], track: PitchTrack, maxShiftMs = 60_000): { offsetMs: number; score: number } {
   const step = Math.max(track.hopMs, 50);
   const zero = alignmentScore(entries, track, 0);
-  let best = { offsetMs: 0, score: zero };
-  for (let o = -maxShiftMs; o <= maxShiftMs; o += step) {
+  let near = { offsetMs: 0, score: zero };
+  let far = { offsetMs: 0, score: -Infinity };
+  for (let o = -Math.floor(maxShiftMs / step) * step; o <= maxShiftMs; o += step) {
     const score = alignmentScore(entries, track, o);
-    if (score > best.score) best = { offsetMs: o, score };
+    if (Math.abs(o) <= NEAR_SHIFT_MS) {
+      if (score > near.score) near = { offsetMs: o, score };
+    } else if (score > far.score) far = { offsetMs: o, score };
   }
-  return best.score - zero > 0.05 ? best : { offsetMs: 0, score: zero };
+  if (far.score - zero > FAR_MARGIN && far.score - near.score > NEAR_MARGIN) return far;
+  return near.score - zero > NEAR_MARGIN ? near : { offsetMs: 0, score: zero };
 }
 
 export interface TimedText {
@@ -483,11 +499,27 @@ const latinShare = (entries: LrcEntry[]) => {
   return letters ? (text.match(/[A-Za-z]/g)?.length ?? 0) / letters.length : 0;
 };
 
+export interface CatalogInput {
+  songId: string;
+  candidates: LrcEntry[][];
+  f0: VocalF0;
+  durationMs: number;
+  hint?: PartHint;
+  aligned?: boolean;
+}
+
 /**
- * Picks the lyrics that fit the vocal best (romanised ones by a nose, as the app shows them),
- * times them, and works out parts, notes, key, bpm, language and mood.
+ * A line timed from the vocal (sync.ts): `from` is the line of the picked lyrics it is (or repeats),
+ * whose section it takes.
  */
-export function analyseCatalogSong(input: { songId: string; candidates: LrcEntry[][]; f0: VocalF0; durationMs: number; hint?: PartHint; aligned?: boolean }): CatalogAnalysis {
+export interface RetimedText extends TimedText {
+  from: number;
+  notes?: MelodyNote[];
+  words?: LineWord[];
+}
+
+/** The lyrics that fit the vocal best (romanised ones by a nose, as the app shows them), with their LRC times. */
+export function pickLyrics(input: CatalogInput): { timed: TimedText[]; candidate: number; offsetMs: number } {
   const track = new PitchTrack(input.f0);
   const songMs = input.durationMs > 0 ? input.durationMs : track.durationMs;
   let pick: { i: number; offsetMs: number; score: number } | undefined;
@@ -502,16 +534,29 @@ export function analyseCatalogSong(input: { songId: string; candidates: LrcEntry
 
   const timed = timeLines(input.candidates[pick.i], track, songMs, pick.offsetMs);
   if (timed.length < 4) throw new Error('The lyrics found for this song do not fit its audio.');
-  const sections = assignSections(timed);
+  return { timed, candidate: pick.i, offsetMs: pick.offsetMs };
+}
+
+/**
+ * Picks the lyrics, times them (from the LRC, or as `retimed` from the vocal) and works out parts,
+ * notes, key, bpm, language and mood.
+ */
+export function analyseCatalogSong(input: CatalogInput, retimed?: RetimedText[]): CatalogAnalysis {
+  const track = new PitchTrack(input.f0);
+  const pick = pickLyrics(input);
+  // Sections come from the lyrics as written: a song sung twice is not all chorus.
+  const written = assignSections(pick.timed);
+  const timed: RetimedText[] = retimed?.length ? retimed : pick.timed.map((t, i) => ({ ...t, from: i }));
   const parts = detectParts(timed, track, input.hint);
   const lines: LyricLine[] = timed.map((t, i) => ({
     id: `${input.songId}-l${i}`,
-    section: sections[i],
+    section: written[t.from] ?? 'verse',
     text: t.text,
     part: parts.parts[i],
     startMs: t.startMs,
     endMs: t.endMs,
-    notes: segmentNotes(track, t.startMs, t.endMs),
+    notes: t.notes ?? segmentNotes(track, t.startMs, t.endMs),
+    ...(t.words ? { words: t.words } : {}),
   }));
   const notes = lines.flatMap((l) => l.notes);
   const bpm = estimateBpm(notes);
@@ -524,7 +569,7 @@ export function analyseCatalogSong(input: { songId: string; candidates: LrcEntry
     bpm,
     language: guessLanguage(texts),
     mood: guessMood(texts, bpm),
-    candidate: pick.i,
+    candidate: pick.candidate,
     offsetMs: pick.offsetMs,
   };
 }

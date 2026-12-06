@@ -1,33 +1,50 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bot } from "lucide-react";
 import { isUserLine, partLabel, wordTimings, type SingChoice, type Song } from "@songmate/shared";
 import { groupSections, isCatalog, SECTION_LABEL } from "@/lib/songs";
 import { c, partColor, tint } from "@/lib/theme";
+import { useLocalPrefs } from "@/lib/store";
 import { isTimed } from "@/components/sing/key";
+import type { Clock } from "@/components/sing/clock";
 import { TypedLine } from "@/components/sing/TypedLine";
 import { cx } from "@/components/ui";
 
 /** A line stays lit this long after its end. */
 const LINGER_MS = 300;
+/** A line lights up this long before its start (the position is read a few times a second). */
+const LEAD_MS = 120;
 /** The page doesn't follow the song this soon after the user scrolled it. */
 const SCROLLED_MS = 4000;
 
-/** Where the player is, in ms, updated every frame while it plays; null until it has been started. */
-function usePosition(audio: HTMLAudioElement | null): number | null {
+/** Lyric time of the player a few times a second (null until it has been started), and exactly at any moment. */
+function usePosition(audio: HTMLAudioElement | null, song: Song): { pos: number | null; clock: Clock } {
+  const { lyricsOffsetBySong, headphonesDelayMs } = useLocalPrefs();
+  // The same lyrics offset (set in the studio) and headphones delay as when singing.
+  const sync = useRef({ offset: 0, delay: 0 });
+  useEffect(() => {
+    sync.current = { offset: lyricsOffsetBySong[song.id] ?? 0, delay: headphonesDelayMs };
+  }, [lyricsOffsetBySong, headphonesDelayMs, song.id]);
+  // The offset is in song time; the delay is real time, so it counts for more song when the player is faster.
+  const clock = useCallback<Clock>(() => (audio ? audio.currentTime * 1000 - sync.current.offset - sync.current.delay * audio.playbackRate : 0), [audio]);
   const [pos, setPos] = useState<number | null>(null);
   useEffect(() => {
     if (!audio) return;
     let raf = 0;
-    const read = () => setPos(audio.currentTime * 1000);
-    const tick = () => {
-      read();
+    let last = 0;
+    const read = () => setPos(clock());
+    const tick = (now: number) => {
+      if (now - last > 80) {
+        last = now;
+        read();
+      }
       raf = requestAnimationFrame(tick);
     };
     const play = () => {
       cancelAnimationFrame(raf);
-      tick();
+      last = 0;
+      raf = requestAnimationFrame(tick);
     };
     const stop = () => {
       cancelAnimationFrame(raf);
@@ -49,13 +66,13 @@ function usePosition(audio: HTMLAudioElement | null): number | null {
       audio.removeEventListener("seeked", read);
       audio.removeEventListener("ended", end);
     };
-  }, [audio]);
-  return pos;
+  }, [audio, clock]);
+  return { pos, clock };
 }
 
-/** The lyrics of a song. While `audio` plays, the line being sung fills letter by letter. */
+/** The lyrics of a song. While `audio` plays, the line being sung fills word by word in time with it. */
 export function SongLyrics({ song, choice, audio }: { song: Song; choice: SingChoice; audio: HTMLAudioElement | null }) {
-  const pos = usePosition(audio);
+  const { pos, clock } = usePosition(audio, song);
   const words = useMemo(() => song.lines.map((l) => (isTimed(l) ? wordTimings(l) : [])), [song.lines]);
   const box = useRef<HTMLDivElement>(null);
   const scrolledAt = useRef(0);
@@ -64,7 +81,8 @@ export function SongLyrics({ song, choice, audio }: { song: Song; choice: SingCh
   let active = -1;
   if (pos !== null)
     song.lines.forEach((l, i) => {
-      if (isTimed(l) && pos >= l.startMs && pos < l.endMs + LINGER_MS) active = i;
+      // A little early, so the first word's fill is already there when it is sung.
+      if (isTimed(l) && pos >= l.startMs - LEAD_MS && pos < l.endMs + LINGER_MS) active = i;
     });
 
   useEffect(() => {
@@ -124,7 +142,7 @@ export function SongLyrics({ song, choice, audio }: { song: Song; choice: SingCh
                       sung ? "text-faint" : !mine && !now && "text-fg/75",
                     )}
                   >
-                    {now ? <TypedLine words={words[index]} pos={pos} color={color} /> : line.text}
+                    {now ? <TypedLine words={words[index]} clock={clock} color={color} /> : line.text}
                   </span>
                 </li>
               );

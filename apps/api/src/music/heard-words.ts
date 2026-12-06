@@ -30,11 +30,15 @@ for (const [sound, letters] of [
   ['p', 'पफਪਫ'], ['b', 'बभਬਭ'], ['m', 'मਮ'], ['r', 'रਰੜ'], ['l', 'लळਲ'], ['v', 'वਵ'], ['s', 'सशषਸ'],
 ]) for (const letter of letters) SOUNDS[letter] = sound;
 
-/** The consonant sounds of a word; h, y and nasal marks come and go, so they are left out. */
+/** The consonant sounds of a word; h, y and nasal marks (also an n before a stop) come and go, so they are left out. */
 export function consonants(word: string): string {
   const text = word
     .normalize('NFD')
     .toLowerCase()
+    // An n sung into a stop is a nasal mark that Indian scripts leave out: "angadaai" is अंगडाई.
+    .replace(/n(?=[kgcjtdpbqz]h?(?:[aeiou]|$))/g, '')
+    // A nasal mark at the end is the n that romanised Hindi writes: "jahan" is जहां, "main" मैं.
+    .replace(/[\u0901\u0902\u0A02\u0A70]$/, 'n')
     .replace(/[डढ]़/g, 'र')
     .replace(/tion/g, 'sn').replace(/ght/g, 't').replace(/ch+/g, 'C').replace(/sh/g, 's').replace(/ph/g, 'p').replace(/x/g, 'ks')
     .replace(/c(?=[eiy])/g, 's').replace(/[cq]/g, 'k').replace(/f/g, 'p').replace(/z/g, 'j').replace(/w/g, 'v').replace(/C/g, 'c');
@@ -58,6 +62,9 @@ const SPLIT_MS = 3000;
 const SILENT_SPLIT_MS = 8000;
 /** Whisper stretches a line's first word back over the silence before it; a syllable takes at most this. */
 const FIRST_SYLLABLE_MS = 300;
+
+/** A word with no consonants this close before a line's first heard word may be its first word. */
+const LEAD_GAP_MS = 1000;
 
 /** For each line, where its words were heard (in order); undefined when none were. */
 export function matchWords(texts: string[], words: HeardWord[]): (WordMatch | undefined)[] {
@@ -117,15 +124,23 @@ export function matchWords(texts: string[], words: HeardWord[]): (WordMatch | un
     }
     const run = runs.sort((x, y) => y.length - x.length)[0];
     if (!run) return undefined;
-    const startMs = Math.max(run[0].startMs, run[0].endMs - syllableCount(run[0].text) * FIRST_SYLLABLE_MS);
+    // A line that opens with words of no consonants ("Ye", "O") starts at such words heard just before.
+    const lead = split[line].findIndex((w) => consonants(w));
+    let first = run[0];
+    for (let k = 0, at = order.get(first)!; k < lead && at > 0; k++, at--) {
+      const before = words[at - 1];
+      if (consonants(before.text) || first.startMs - before.endMs > LEAD_GAP_MS) break;
+      first = before;
+    }
+    const startMs = Math.max(first.startMs, first.endMs - syllableCount(first.text) * FIRST_SYLLABLE_MS);
     const inRun = new Set(run);
-    const words = split[line].map((w, word) => {
+    const times = split[line].map((w, word) => {
       if (!consonants(w)) return undefined;
       const at = heardAs[line][word].filter((h) => inRun.has(h));
       if (!at.length) return null;
       // The line's first word was stretched back over the silence like the line's start.
       return { startMs: at[0] === run[0] ? startMs : at[0].startMs, endMs: at.at(-1)!.endMs };
     });
-    return { share: run.length / a.filter((x) => x.line === line).length, startMs, endMs: run.at(-1)!.endMs, words };
+    return { share: run.length / a.filter((x) => x.line === line).length, startMs, endMs: run.at(-1)!.endMs, words: times };
   });
 }

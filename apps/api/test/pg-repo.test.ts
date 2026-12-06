@@ -387,3 +387,71 @@ test('settings are made once', opts, async () => {
   assert.deepEqual(await repo.initSetting('vapid_keys_test', { publicKey: 'c', privateKey: 'd' }), { publicKey: 'a', privateKey: 'b' });
   assert.deepEqual(await repo.getSetting('vapid_keys_test'), { publicKey: 'a', privateKey: 'b' });
 });
+
+test('sign-in: accounts without a password or email, Google links, proven emails, passkeys, codes, challenges and counts', opts, async () => {
+  // No password (Google, code) and no email (passkey) are both allowed now.
+  const coded = await repo.createUser({ email: 'code@example.test', passwordHash: null, displayName: 'C', emailVerified: true });
+  const keyOnly = await repo.createUser({ email: null, passwordHash: null, displayName: 'K' });
+  assert.equal(keyOnly.email, null);
+  assert.equal((await repo.getUserByEmail('code@example.test'))?.emailVerified, true);
+
+  const g = await repo.createGuest();
+  const upgraded = await repo.upgradeGuest(g.id, { email: 'goog@example.test', passwordHash: null, displayName: 'G', emailVerified: true, googleSub: 'sub-1' });
+  assert.equal(upgraded?.id, g.id);
+  assert.equal((await repo.getUserByGoogleSub('sub-1'))?.id, g.id);
+  await repo.linkGoogle(coded.id, 'sub-2');
+  assert.equal((await repo.getUserByGoogleSub('sub-2'))?.id, coded.id);
+
+  // A password account's first proven sign-in drops the password and its sessions; later ones change nothing.
+  const pw = await repo.createUser({ email: 'pw-sign@example.test', passwordHash: 'h', displayName: 'P' });
+  await repo.createSession('pw-s', pw.id, new Date(Date.now() + 60_000));
+  assert.equal((await repo.getUserByEmail('pw-sign@example.test'))?.emailVerified, false);
+  await repo.markEmailVerified(pw.id);
+  const after1 = await repo.getUserByEmail('pw-sign@example.test');
+  assert.equal(after1?.passwordHash, null);
+  assert.equal(after1?.emailVerified, true);
+  assert.equal(await repo.userIdForSession('pw-s'), undefined);
+  await repo.createSession('pw-s2', pw.id, new Date(Date.now() + 60_000));
+  await repo.markEmailVerified(pw.id);
+  assert.equal(await repo.userIdForSession('pw-s2'), pw.id);
+
+  await repo.addPasskey({ id: 'cred-1', userId: keyOnly.id, publicKey: new Uint8Array([1, 2, 3]), counter: 0, transports: ['internal'] });
+  const pk = await repo.getPasskey('cred-1');
+  assert.deepEqual([...pk!.publicKey], [1, 2, 3]);
+  assert.deepEqual(pk!.transports, ['internal']);
+  assert.equal(pk!.lastUsedAt, null);
+  await repo.usePasskey('cred-1', 7);
+  assert.equal((await repo.getPasskey('cred-1'))!.counter, 7);
+  assert.ok((await repo.getPasskey('cred-1'))!.lastUsedAt);
+  assert.equal((await repo.listPasskeys(keyOnly.id)).length, 1);
+  assert.equal(await repo.deletePasskey(coded.id, 'cred-1'), false, "not that user's");
+  assert.equal(await repo.deletePasskey(keyOnly.id, 'cred-1'), true);
+
+  await repo.saveEmailCode('code@example.test', 'right', new Date(Date.now() + 60_000));
+  assert.equal(await repo.useEmailCode('CODE@example.test', 'wrong', 3), false);
+  assert.equal(await repo.useEmailCode('code@example.test', 'right', 3), true);
+  assert.equal(await repo.useEmailCode('code@example.test', 'right', 3), false, 'used up');
+  await repo.saveEmailCode('code@example.test', 'right', new Date(Date.now() + 60_000));
+  for (let i = 0; i < 3; i++) await repo.useEmailCode('code@example.test', 'wrong', 3);
+  assert.equal(await repo.useEmailCode('code@example.test', 'right', 3), false, 'gone after 3 misses');
+  await repo.saveEmailCode('code@example.test', 'right', new Date(Date.now() - 1000));
+  assert.equal(await repo.useEmailCode('code@example.test', 'right', 3), false, 'expired');
+
+  await repo.saveChallenge('ch-1', 'abc', keyOnly.id, new Date(Date.now() + 60_000));
+  await repo.saveChallenge('ch-2', 'def', null, new Date(Date.now() - 1000));
+  assert.deepEqual(await repo.takeChallenge('ch-1'), { challenge: 'abc', userId: keyOnly.id });
+  assert.equal(await repo.takeChallenge('ch-1'), undefined, 'once');
+  assert.equal(await repo.takeChallenge('ch-2'), undefined, 'expired');
+
+  await repo.recordAuthEvent(coded.id, 'signup', 'email_code');
+  await repo.recordAuthEvent(coded.id, 'signin', 'email_code');
+  await repo.recordAuthEvent(coded.id, 'signin', 'email_code');
+  await repo.recordAuthEvent(null, 'guest', 'guest');
+  const stats = await repo.authStats(new Date(Date.now() - 86_400_000), 'Asia/Kolkata');
+  const count = (kind: string, method: string) => stats.totals.find((t) => t.kind === kind && t.method === method)?.count;
+  assert.equal(count('signin', 'email_code'), 2);
+  assert.equal(count('guest', 'guest'), 1);
+  assert.equal(stats.days.reduce((n, d) => n + d.count, 0), 4);
+  await repo.deleteUser(coded.id);
+  assert.equal((await repo.authStats(new Date(0), 'UTC')).totals.reduce((n, t) => n + t.count, 0), 4, 'counts outlive the account');
+});

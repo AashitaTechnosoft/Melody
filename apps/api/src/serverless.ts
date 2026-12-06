@@ -13,6 +13,7 @@ import { MockMusicProvider, mockAudioUrls } from './music/mock.ts';
 import { PgRepo } from './db/pg-repo.ts';
 import { PgStorage } from './storage/pg.ts';
 import { MEDIA_ROUTE_PREFIX } from './storage/storage.ts';
+import { loadSignInConfig } from './signin.ts';
 import { mockSongs } from './shared.ts';
 
 /** Vercel refuses request bodies over 4.5 MB. */
@@ -36,6 +37,7 @@ export function createServerlessApp(opts: {
   return createApp({
     repo,
     ai,
+    signIn: loadSignInConfig(process.env, { publicBaseUrl: opts.publicBaseUrl, publicServer: true }),
     jobs: new JobRunner(repo, provider, opts.background, STALE_JOB_MS),
     config: { aiMode: ai.mode, musicProvider: 'mock' },
     musicProviderName: provider.name,

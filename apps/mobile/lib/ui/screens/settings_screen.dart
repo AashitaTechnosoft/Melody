@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../state/app_store.dart';
+import '../../state/sing_sync.dart';
 import '../tabs.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/song_rows.dart';
+import '../widgets/sync_panel.dart';
 import '../widgets/theme_toggle.dart';
 import 'auth_screen.dart';
 
@@ -45,6 +47,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   /// The account has shown once: a reload (sign out, clearing) keeps the page up.
   bool _shown = false;
+
+  /// How late this phone's headphones play (see [SingSync]).
+  final _sync = SingSync();
+  int _headphonesMs = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _sync.headphonesDelayMs().then((v) {
+      if (mounted) setState(() => _headphonesMs = v);
+    });
+  }
+
+  void _setHeadphones(int v) {
+    HapticFeedback.selectionClick();
+    setState(() => _headphonesMs = v.clamp(0, SingSync.maxHeadphonesMs));
+    unawaited(_sync.setHeadphonesDelayMs(_headphonesMs));
+  }
+
+  Future<void> _openHeadphones(BuildContext context) => showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: context.colors.bg,
+    showDragHandle: true,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setSheet) => SyncPanel(
+        headphonesMs: _headphonesMs,
+        onHeadphones: (v) {
+          _setHeadphones(v);
+          setSheet(() {});
+        },
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -123,6 +158,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       title: 'Headphones reminder',
                       value: _headphonesReminder,
                       onChanged: (v) => setState(() => _headphonesReminder = v),
+                    ),
+                    GroupRow(
+                      icon: Icons.bluetooth_audio_rounded,
+                      title: 'Headphones delay',
+                      subtitle: _headphonesMs == 0 ? 'None' : '$_headphonesMs ms',
+                      onTap: () => _openHeadphones(context),
                     ),
                     _SwitchRow(
                       icon: Icons.notifications_none_rounded,

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { SESSION_DAYS } from './auth.ts';
-import type { ArchivedFilter, Exercise, Generation, GenerationKind, Idea, Shayari, Song, Take, ToolRun, VoiceProfile } from './shared.ts';
+import type { ArchivedFilter, Exercise, Generation, GenerationKind, Idea, LyricLine, Shayari, Song, Take, ToolRun, VoiceProfile } from './shared.ts';
 import type { Job } from './jobs.ts';
 import { effectiveCredits, OutOfCreditsError, songCost } from './billing.ts';
 
@@ -30,6 +30,44 @@ export type DraftSongResult =
 
 export interface UserWithSecret extends User {
   passwordHash: string | null;
+  /** Proven by Google or an emailed code. */
+  emailVerified?: boolean;
+}
+
+/** A new account (createUser) or a guest becoming one (upgradeGuest). Google and passkey accounts have no password; passkey ones may have no email. */
+export interface NewAccount {
+  email: string | null;
+  passwordHash: string | null;
+  displayName: string;
+  /** Set when the email was proven (Google, emailed code). */
+  emailVerified?: boolean;
+  /** The Google account's id, for Google sign-ups. */
+  googleSub?: string;
+}
+
+/** How someone got in: counted in auth_events for the admin page. */
+export type AuthMethod = 'password' | 'google' | 'email_code' | 'passkey' | 'guest';
+/** A new account, a sign-in to one, or a new device guest. */
+export type AuthEventKind = 'signup' | 'signin' | 'guest';
+
+/** A passkey: a WebAuthn credential and the account it signs in to. */
+export interface StoredPasskey {
+  /** Credential id, base64url. */
+  id: string;
+  userId: string;
+  publicKey: Uint8Array;
+  counter: number;
+  transports: string[];
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+/** Sign-ups and sign-ins counted (Repo.authStats). */
+export interface AuthStats {
+  /** All time, by kind and method. */
+  totals: { kind: AuthEventKind; method: AuthMethod; count: number }[];
+  /** Since the asked-for time, by day (YYYY-MM-DD in the asked-for time zone), kind and method. */
+  days: { day: string; kind: AuthEventKind; method: AuthMethod; count: number }[];
 }
 
 /** A take plus the transpose it was sung at (not part of the shared Take type, but stored). */
@@ -125,14 +163,42 @@ export interface Repo {
   getUser(id: string): Promise<User | undefined>;
   getUserByEmail(email: string): Promise<UserWithSecret | undefined>;
   /** Throws EmailTakenError when the email is already registered (case-insensitive). */
-  createUser(input: { email: string; passwordHash: string; displayName: string }): Promise<User>;
+  createUser(input: NewAccount): Promise<User>;
   /** A new guest of its own (one per device; GUEST_USER_ID is the old shared one). */
   createGuest(): Promise<User>;
   /**
    * Turns a device's guest into a full account, keeping its id and everything it made, and ends its
    * guest sessions. Undefined when `userId` is not such a guest. Throws EmailTakenError like createUser.
    */
-  upgradeGuest(userId: string, input: { email: string; passwordHash: string; displayName: string }): Promise<User | undefined>;
+  upgradeGuest(userId: string, input: NewAccount): Promise<User | undefined>;
+  getUserByGoogleSub(sub: string): Promise<User | undefined>;
+  /** Links a Google account to the user (who signed in with Google using the account's email). */
+  linkGoogle(userId: string, sub: string): Promise<void>;
+  /**
+   * The user's email was just proven (Google, emailed code). The first time, its password (set by
+   * whoever signed up with the email, maybe not its owner) is dropped and its sessions end.
+   */
+  markEmailVerified(userId: string): Promise<void>;
+  addPasskey(passkey: Omit<StoredPasskey, 'createdAt' | 'lastUsedAt'>): Promise<void>;
+  getPasskey(id: string): Promise<StoredPasskey | undefined>;
+  /** After a sign-in with the passkey: its new signature counter. */
+  usePasskey(id: string, counter: number): Promise<void>;
+  listPasskeys(userId: string): Promise<StoredPasskey[]>;
+  deletePasskey(userId: string, id: string): Promise<boolean>;
+  /** The email's sign-in code (hashed), replacing any earlier one. */
+  saveEmailCode(email: string, codeHash: string, expiresAt: Date): Promise<void>;
+  /**
+   * Whether `codeHash` is the email's live code. A match uses it up; a miss counts against it, and
+   * after `maxAttempts` misses the code is gone.
+   */
+  useEmailCode(email: string, codeHash: string, maxAttempts: number): Promise<boolean>;
+  /** A passkey challenge to be answered once (userId: adding a passkey to that account). */
+  saveChallenge(id: string, challenge: string, userId: string | null, expiresAt: Date): Promise<void>;
+  /** The challenge, removed; undefined when unknown or expired. */
+  takeChallenge(id: string): Promise<{ challenge: string; userId: string | null } | undefined>;
+  recordAuthEvent(userId: string | null, kind: AuthEventKind, method: AuthMethod): Promise<void>;
+  /** Totals, and by day since `since` (days in `timeZone`, an IANA name). */
+  authStats(since: Date, timeZone: string): Promise<AuthStats>;
   /** Notes that the user made a request now (guests unseen for long get deleted). */
   touchUser(userId: string): Promise<void>;
   /** Device guests (never GUEST_USER_ID) last seen before `before`, oldest first. */
@@ -164,6 +230,11 @@ export interface Repo {
   getSongById(id: string): Promise<Song | undefined>;
   /** Creates or replaces the song. `archived` and `picture` are only set when it is created: use setSongArchived / setSongPicture. */
   saveSong(userId: string, song: Song): Promise<Song>;
+  /**
+   * New times, words and notes for some of the song's lines, matched by id; everything else stays. Undefined
+   * when the song doesn't exist for this user. The caller checks the times (line-times.ts).
+   */
+  setLineTimes(userId: string, songId: string, lines: Pick<LyricLine, 'id' | 'startMs' | 'endMs' | 'notes' | 'words'>[]): Promise<Song | undefined>;
   /** Undefined when the song doesn't exist for this user. */
   setSongArchived(userId: string, id: string, archived: boolean): Promise<Song | undefined>;
   /** Undefined when the song doesn't exist for this user. */
@@ -299,10 +370,11 @@ export class MemoryRepo implements Repo {
   async getUserByEmail(email: string) {
     const e = email.toLowerCase();
     const u = [...this.users.values()].find((u) => u.email?.toLowerCase() === e);
-    return u && this.withStreak(u);
+    return u && { ...this.withStreak(u), emailVerified: this.verified.has(u.id) };
   }
-  async createUser(input: { email: string; passwordHash: string; displayName: string }) {
-    if (await this.getUserByEmail(input.email)) throw new EmailTakenError();
+  async createUser(input: NewAccount) {
+    if (input.email && (await this.getUserByEmail(input.email))) throw new EmailTakenError();
+    const { emailVerified, googleSub, ...rest } = input;
     const u: UserWithSecret = {
       id: randomUUID(),
       plan: 'free',
@@ -310,9 +382,11 @@ export class MemoryRepo implements Repo {
       creditsDay: this.now().toISOString().slice(0, 10),
       streakDays: 0,
       isGuest: false,
-      ...input,
+      ...rest,
     };
     this.users.set(u.id, u);
+    if (emailVerified) this.verified.add(u.id);
+    if (googleSub) this.google.set(googleSub, u.id);
     return this.publicUser(u);
   }
   async createGuest() {
@@ -331,13 +405,100 @@ export class MemoryRepo implements Repo {
     this.seen.set(u.id, this.now());
     return this.publicUser(u);
   }
-  async upgradeGuest(userId: string, input: { email: string; passwordHash: string; displayName: string }) {
+  async upgradeGuest(userId: string, input: NewAccount) {
     const u = this.users.get(userId);
     if (!u?.isGuest || userId === GUEST_USER_ID) return undefined;
-    if (await this.getUserByEmail(input.email)) throw new EmailTakenError();
-    Object.assign(u, input, { isGuest: false });
+    if (input.email && (await this.getUserByEmail(input.email))) throw new EmailTakenError();
+    const { emailVerified, googleSub, ...rest } = input;
+    Object.assign(u, rest, { isGuest: false });
+    if (emailVerified) this.verified.add(u.id);
+    if (googleSub) this.google.set(googleSub, u.id);
     for (const [k, s] of this.sessions) if (s.userId === userId) this.sessions.delete(k);
     return this.publicUser(u);
+  }
+  private google = new Map<string, string>();
+  private verified = new Set<string>();
+  private passkeys = new Map<string, StoredPasskey>();
+  private emailCodes = new Map<string, { codeHash: string; expiresAt: Date; attempts: number }>();
+  private challenges = new Map<string, { challenge: string; userId: string | null; expiresAt: Date }>();
+  private authEvents: { userId: string | null; kind: AuthEventKind; method: AuthMethod; at: Date }[] = [];
+  async getUserByGoogleSub(sub: string) {
+    const id = this.google.get(sub);
+    return id ? this.getUser(id) : undefined;
+  }
+  async linkGoogle(userId: string, sub: string) {
+    if (this.users.has(userId)) this.google.set(sub, userId);
+  }
+  async markEmailVerified(userId: string) {
+    const u = this.users.get(userId);
+    if (!u || this.verified.has(userId)) return;
+    this.verified.add(userId);
+    if (u.passwordHash) {
+      u.passwordHash = null;
+      for (const [k, s] of this.sessions) if (s.userId === userId) this.sessions.delete(k);
+    }
+  }
+  async addPasskey(p: Omit<StoredPasskey, 'createdAt' | 'lastUsedAt'>) {
+    this.passkeys.set(p.id, { ...p, createdAt: this.now().toISOString(), lastUsedAt: null });
+  }
+  async getPasskey(id: string) {
+    const p = this.passkeys.get(id);
+    return p && { ...p };
+  }
+  async usePasskey(id: string, counter: number) {
+    const p = this.passkeys.get(id);
+    if (p) Object.assign(p, { counter, lastUsedAt: this.now().toISOString() });
+  }
+  async listPasskeys(userId: string) {
+    return [...this.passkeys.values()].filter((p) => p.userId === userId).map((p) => ({ ...p }));
+  }
+  async deletePasskey(userId: string, id: string) {
+    if (this.passkeys.get(id)?.userId !== userId) return false;
+    return this.passkeys.delete(id);
+  }
+  async saveEmailCode(email: string, codeHash: string, expiresAt: Date) {
+    this.emailCodes.set(email.toLowerCase(), { codeHash, expiresAt, attempts: 0 });
+  }
+  async useEmailCode(email: string, codeHash: string, maxAttempts: number) {
+    const key = email.toLowerCase();
+    const c = this.emailCodes.get(key);
+    if (!c || c.expiresAt <= this.now()) {
+      this.emailCodes.delete(key);
+      return false;
+    }
+    if (c.codeHash === codeHash) {
+      this.emailCodes.delete(key);
+      return true;
+    }
+    if (++c.attempts >= maxAttempts) this.emailCodes.delete(key);
+    return false;
+  }
+  async saveChallenge(id: string, challenge: string, userId: string | null, expiresAt: Date) {
+    this.challenges.set(id, { challenge, userId, expiresAt });
+  }
+  async takeChallenge(id: string) {
+    const c = this.challenges.get(id);
+    this.challenges.delete(id);
+    return c && c.expiresAt > this.now() ? { challenge: c.challenge, userId: c.userId } : undefined;
+  }
+  async recordAuthEvent(userId: string | null, kind: AuthEventKind, method: AuthMethod) {
+    this.authEvents.push({ userId, kind, method, at: this.now() });
+  }
+  async authStats(since: Date, timeZone: string) {
+    const dayOf = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+    const totals = new Map<string, AuthStats['totals'][number]>();
+    const days = new Map<string, AuthStats['days'][number]>();
+    for (const e of this.authEvents) {
+      const t = totals.get(`${e.kind}|${e.method}`) ?? { kind: e.kind, method: e.method, count: 0 };
+      t.count++;
+      totals.set(`${e.kind}|${e.method}`, t);
+      if (e.at < since) continue;
+      const day = dayOf.format(e.at);
+      const d = days.get(`${day}|${e.kind}|${e.method}`) ?? { day, kind: e.kind, method: e.method, count: 0 };
+      d.count++;
+      days.set(`${day}|${e.kind}|${e.method}`, d);
+    }
+    return { totals: [...totals.values()], days: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)) };
   }
   async touchUser(userId: string) {
     if (this.users.has(userId)) this.seen.set(userId, this.now());
@@ -352,6 +513,11 @@ export class MemoryRepo implements Repo {
   async deleteUser(userId: string) {
     this.users.delete(userId);
     this.seen.delete(userId);
+    this.verified.delete(userId);
+    for (const [k, id] of this.google) if (id === userId) this.google.delete(k);
+    for (const [k, p] of this.passkeys) if (p.userId === userId) this.passkeys.delete(k);
+    for (const [k, c] of this.challenges) if (c.userId === userId) this.challenges.delete(k);
+    for (const e of this.authEvents) if (e.userId === userId) e.userId = null;
     this.voice.delete(userId);
     this.ideas.delete(userId);
     this.shayari.delete(userId);
@@ -442,6 +608,18 @@ export class MemoryRepo implements Repo {
     const saved: Song = { ...song, archived: kept ? kept.archived : (song.archived ?? false), picture: kept ? kept.picture : (song.picture ?? null) };
     this.songs.set(song.id, { userId, song: clone(saved) });
     return clone(saved);
+  }
+  async setLineTimes(userId: string, songId: string, lines: Pick<LyricLine, 'id' | 'startMs' | 'endMs' | 'notes' | 'words'>[]) {
+    const r = this.songs.get(songId);
+    if (!r || r.userId !== userId) return undefined;
+    const by = new Map(lines.map((l) => [l.id, l]));
+    r.song.lines = r.song.lines.map((l) => {
+      const f = by.get(l.id);
+      if (!f) return l;
+      const { words: _old, ...rest } = l;
+      return { ...rest, startMs: f.startMs, endMs: f.endMs, notes: clone(f.notes), ...(f.words ? { words: clone(f.words) } : {}) };
+    });
+    return clone(r.song);
   }
   async setSongArchived(userId: string, id: string, archived: boolean) {
     const r = this.songs.get(id);

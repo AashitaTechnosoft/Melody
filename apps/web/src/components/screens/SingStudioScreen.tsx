@@ -4,9 +4,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, Headphones, Loader2, Mic, MicOff, Turtle, X } from "lucide-react";
-import { isUserLine, midiToName, transposeKey, wordTimings, type Exercise, type LyricLine, type PitchSample, type SingChoice, type Song } from "@songmate/shared";
-import { api, errorMessage } from "@/lib/api";
-import { afterTake, keys, useMe } from "@/lib/data";
+import { applyLineTimes, fitWords, isUserLine, lineTimesOf, midiToName, moveLineStart, transposeKey, wordTimings, type Exercise, type LineTimeFix, type LyricLine, type PitchSample, type SingChoice, type Song } from "@songmate/shared";
+import { api, errorMessage, isApiError } from "@/lib/api";
+import { afterTake, cacheSong, keys, useMe } from "@/lib/data";
 import { invalidate, peekQuery, setQueryData } from "@/lib/query";
 import { localPrefs, useLocalPrefs } from "@/lib/store";
 import { recordings } from "@/lib/recordings";
@@ -21,6 +21,9 @@ import { choicesFor, isTimed, parseChoice, parseShift, songLength } from "@/comp
 import { drawLane, laneSpan, pitchStatus, type LaneWord, type TracePoint, type TraceStatus } from "@/components/sing/pitchLane";
 import { StudioControls, StudioTransport } from "@/components/sing/StudioControls";
 import { StudioLyrics } from "@/components/sing/StudioLyrics";
+import { hear, newHeard, type Heard } from "@/components/sing/TypedLine";
+import { LineFixBar } from "@/components/sing/LineFixBar";
+import type { Clock } from "@/components/sing/clock";
 import { c as tc } from "@/lib/theme";
 
 const LEAD_IN_MS = 700;
@@ -28,10 +31,21 @@ const LEAD_IN_MS = 700;
 const SLOW_TEMPO = 0.75;
 /** Mic readings arrive about this long after the sound (window + smoothing), as on mobile. */
 const MIC_LATENCY_MS = 70;
+/** Time between two mic frames (wall clock). */
+const MIC_STEP_MS = 40;
 const STATUS_TEXT = { ok: tc.success, near: tc.warning, off: tc.danger } as const;
 /** The message over the stage. On short phones it is tighter, and a very long one scrolls inside itself. */
 const MESSAGE = "mb-3 shrink-0 max-lg:[@media(max-height:719px)]:mb-2 max-lg:[@media(max-height:719px)]:max-h-32 max-lg:[@media(max-height:719px)]:overflow-y-auto max-lg:[@media(max-height:719px)]:py-2";
 const CHOICE_SHORT: Record<SingChoice, string> = { male: "Male", female: "Female", both: "Both", solo: "Solo" };
+/** "Hear it again" in Fix timing starts this long before the line. */
+const REPLAY_LEAD_MS = 3000;
+
+/** Why a timing fix wasn't saved, and whether trying again is any use. */
+function lineFixError(err: unknown): { text: string; final: boolean } {
+  if (isApiError(err, "sign_in_required")) return { text: "Sign in to fix the timing of the lyrics. Nothing was changed.", final: true };
+  if (isApiError(err, "not_found")) return { text: "Only the account that added this song can fix its timing. Nothing was changed.", final: true };
+  return { text: `${errorMessage(err)} The line is back where it was.`, final: false };
+}
 
 export function SingStudioScreen({ id, part, line, tempo, transpose }: { id: string; part?: string; line?: string; tempo?: string; transpose?: string }) {
   const me = useMe();
@@ -79,7 +93,9 @@ function Studio({
 }) {
   const router = useRouter();
   const profile = useMe().data?.voiceProfile ?? null;
-  const { transposeBySong } = useLocalPrefs();
+  const { transposeBySong, lyricsOffsetBySong, headphonesDelayMs } = useLocalPrefs();
+  /** Lyrics later (+) or earlier (−) than their times, to match this song's recording. */
+  const lyricsOffset = lyricsOffsetBySong[song.id] ?? 0;
   const [choice, setChoice] = useState<SingChoice>(initialChoice);
   // Key: the link's, else the one remembered for this song, else one that suits the voice.
   const [transpose, setTranspose] = useState(() => initialTranspose ?? transposeBySong[song.id] ?? suggestedTranspose(song, choice, profile));
@@ -105,11 +121,20 @@ function Studio({
   const hasAudio = Boolean(song.audio?.instrumental);
   const duration = songLength(song);
   const timed = song.lines.some(isTimed);
+  const [stemsStatus, setStemsStatus] = useState<StemsStatus>("none");
+  const bandStatus = hasAudio && useStems ? stemsStatus : "none";
+  /**
+   * The offset is for the recording: the synth plays the lines' own times. Player time = lyric time + lyricShift;
+   * the lyrics, the word fill, the pitch lane and the samples sent for scoring all run on lyric time.
+   */
+  const lyricShift = bandStatus === "ready" ? lyricsOffset : 0;
 
   const playerRef = useRef<SongPlayer | null>(null);
   const posRef = useRef(pos);
   const samplesRef = useRef<PitchSample[]>([]);
   const traceRef = useRef<TracePoint[]>([]);
+  /** Voiced mic frames since the last seek or restart, for the marks on the lyrics. */
+  const heardRef = useRef<Heard>(newHeard(MIC_STEP_MS * tempo));
   const maxPosRef = useRef(0);
   const hereRef = useRef(true);
   const playRef = useRef<HTMLButtonElement | null>(null);
@@ -119,7 +144,8 @@ function Studio({
   const finishRef = useRef<(auto: boolean) => void>(() => {});
 
   const loopLine = useMemo(() => song.lines.find((l) => l.id === loopLineId) ?? null, [song.lines, loopLineId]);
-  const loopRange = useMemo<[number, number] | null>(() => (loopLine ? [Math.max(0, loopLine.startMs - LEAD_IN_MS), loopLine.endMs + 150] : null), [loopLine]);
+  /** On the player's time. */
+  const loopRange = useMemo<[number, number] | null>(() => (loopLine ? [Math.max(0, loopLine.startMs + lyricShift - LEAD_IN_MS), loopLine.endMs + lyricShift + 150] : null), [loopLine, lyricShift]);
 
   /** The user's target notes (untransposed) in time order. */
   const userNotes = useMemo(
@@ -138,10 +164,30 @@ function Studio({
 
   const transposeRef = useRef(transpose);
   const tempoRef = useRef(tempo);
+  const syncRef = useRef({ lyricShift, headphonesDelayMs });
   useEffect(() => {
     transposeRef.current = transpose;
     tempoRef.current = tempo;
-  }, [transpose, tempo]);
+    syncRef.current = { lyricShift, headphonesDelayMs };
+  }, [transpose, tempo, lyricShift, headphonesDelayMs]);
+  // A mic frame covers less of the song when it plays slower, and the lyric clock jumps when the shift
+  // changes (band ready <-> synth): what was heard so far no longer lines up, so start it again.
+  useEffect(() => {
+    heardRef.current = newHeard(MIC_STEP_MS * tempo);
+  }, [tempo, lyricShift]);
+
+  /**
+   * Lyric time of what the singer hears now. It follows the audio clock the music is scheduled on (so it
+   * can't drift, and restarts with every seek, pause and speed change), less the time the sound takes to
+   * reach the ears: what the browser reports plus the headphones delay set for this device.
+   */
+  const lyricTime = useCallback<Clock>(() => {
+    const p = playerRef.current;
+    const at = p?.playing ? p.positionMs : posRef.current;
+    const sync = syncRef.current;
+    return at - ((p?.outputLatencyMs ?? 0) + sync.headphonesDelayMs) * tempoRef.current - sync.lyricShift;
+  }, []);
+  const [lyricPos, setLyricPos] = useState(pos);
 
   const targetAt = useCallback(
     (t: number) => {
@@ -156,9 +202,10 @@ function Studio({
     (f: PitchFrame) => {
       const p = playerRef.current;
       if (!p?.playing) return;
-      const t = p.positionMs - MIC_LATENCY_MS * tempoRef.current;
+      const t = lyricTime() - MIC_LATENCY_MS * tempoRef.current;
       if (t < 0) return;
       samplesRef.current.push({ tMs: Math.round(t), hz: f.hz });
+      hear(heardRef.current, t, f.midi != null, f.rms);
       if (f.midi == null) return;
       const target = targetAt(t);
       const ref = target ?? (span.lo + span.hi) / 2 + transposeRef.current;
@@ -168,11 +215,10 @@ function Studio({
       tr.push({ t, midi: folded, status });
       if (tr.length > 600) tr.splice(0, tr.length - 600);
     },
-    [targetAt, span],
+    [targetAt, span, lyricTime],
   );
-  const mic = useMicPitch(onFrame);
+  const mic = useMicPitch(onFrame, MIC_STEP_MS);
 
-  const [stemsStatus, setStemsStatus] = useState<StemsStatus>("none");
   /** The band failed to load and has not come back yet (a new try may be under way). */
   const [bandTrouble, setBandTrouble] = useState(false);
   const [bandNoteClosed, setBandNoteClosed] = useState(false);
@@ -190,7 +236,7 @@ function Studio({
   const newPlayer = (preferStems: boolean) => {
     const p: SongPlayer = new SongPlayer(
       song,
-      { choice, transpose, tempo, guideOwn, click, preferStems },
+      { choice, transpose, tempo, guideOwn, click, preferStems, lyricsOffsetMs: lyricsOffset },
       async (tr, te) => (await api.audioVariant(song.id, tr, te)).audio,
       () => syncBand(p),
     );
@@ -210,13 +256,20 @@ function Studio({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // A new lyrics offset moves where the recording's vocal is turned down: tell the player once the taps stop.
+  useEffect(() => {
+    const id = setTimeout(() => void playerRef.current?.update({ lyricsOffsetMs: lyricsOffset }), 300);
+    return () => clearTimeout(id);
+  }, [lyricsOffset]);
+
   // ---- canvas ----
   const draw = useCallback(
     (t: number) => {
       const canvas = canvasRef.current;
-      if (canvas) drawLane(canvas, { t, transpose: transposeRef.current, span, userNotes, partnerNotes, words, loop: loopRange, trace: traceRef.current });
+      const loop: [number, number] | null = loopRange && [loopRange[0] - lyricShift, loopRange[1] - lyricShift];
+      if (canvas) drawLane(canvas, { t, transpose: transposeRef.current, span, userNotes, partnerNotes, words, loop, trace: traceRef.current });
     },
-    [span, userNotes, partnerNotes, words, loopRange],
+    [span, userNotes, partnerNotes, words, loopRange, lyricShift],
   );
 
   // ---- animation loop: clock, loop wrap, auto-finish, redraw ----
@@ -232,22 +285,24 @@ function Studio({
         if (t >= p.endMs) {
           if (loopRange) {
             traceRef.current = [];
+            heardRef.current = newHeard(MIC_STEP_MS * tempoRef.current);
             void p.play(loopRange[0], loopRange[1]);
           } else {
             finishRef.current(true);
           }
         }
       }
-      draw(posRef.current);
+      draw(lyricTime());
       if (now - lastUi > 80) {
         lastUi = now;
         setPos(posRef.current);
+        setLyricPos(lyricTime());
       }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [draw, loopRange]);
+  }, [draw, loopRange, lyricTime]);
 
   // ---- active line + karaoke scroll ----
   // Moves on as soon as a line is over, so there is time to read the next one before it starts.
@@ -258,10 +313,10 @@ function Studio({
       last = i;
       const next = song.lines.slice(i + 1).find(isTimed);
       if (!next) break;
-      if (pos < Math.min(l.endMs + 150, next.startMs - 250)) return i;
+      if (lyricPos < Math.min(l.endMs + 150, next.startMs - 250)) return i;
     }
     return last;
-  }, [pos, song.lines]);
+  }, [lyricPos, song.lines]);
 
   // ---- recording ----
   const startRecorder = () => {
@@ -337,12 +392,14 @@ function Studio({
     posRef.current = ms;
     setPos(ms);
     traceRef.current = [];
+    heardRef.current = newHeard(MIC_STEP_MS * tempoRef.current);
     const p = playerRef.current;
     if (p) void p.seek(ms, loopRange ? loopRange[1] : duration);
   };
   const restart = () => {
     samplesRef.current = [];
     traceRef.current = [];
+    heardRef.current = newHeard(MIC_STEP_MS * tempoRef.current);
     maxPosRef.current = 0;
     discardRecorder();
     const start = loopRange ? loopRange[0] : 0;
@@ -394,18 +451,19 @@ function Studio({
       if (p?.playing) void p.play(p.positionMs, duration);
       return;
     }
-    const t = posRef.current;
+    const t = posRef.current - lyricShift;
     const current =
       song.lines.find((l) => isTimed(l) && t >= l.startMs - LEAD_IN_MS && t < l.endMs && isUserLine(l.part, choice)) ??
       song.lines.find((l) => isTimed(l) && l.startMs >= t && isUserLine(l.part, choice)) ??
       song.lines[Math.max(0, activeIdx)];
     if (!current || !isTimed(current)) return;
     setLoopLineId(current.id);
-    const a = Math.max(0, current.startMs - LEAD_IN_MS);
-    const b = current.endMs + 150;
+    const a = Math.max(0, current.startMs + lyricShift - LEAD_IN_MS);
+    const b = current.endMs + lyricShift + 150;
     traceRef.current = [];
+    heardRef.current = newHeard(MIC_STEP_MS * tempoRef.current);
     const p = playerRef.current;
-    if (p?.playing) void p.play(t >= a && t < b ? t : a, b);
+    if (p?.playing) void p.play(posRef.current >= a && posRef.current < b ? posRef.current : a, b);
     else seek(a);
   };
 
@@ -427,11 +485,117 @@ function Studio({
     setChoice(c);
     samplesRef.current = [];
     traceRef.current = [];
+    heardRef.current = newHeard(MIC_STEP_MS * tempoRef.current);
     // A key from the link or picked by hand stays; a suggested one follows the part.
     const shift = initialTranspose !== undefined || keyTouched ? transpose : suggestedTranspose(song, c, profile);
     setTranspose(shift);
     updatePlayer({ choice: c, transpose: shift });
   };
+
+  // ---- Fix timing: when a line starts (LineFixBar) ----
+  const [fixLineId, setFixLineId] = useState<string | null>(null);
+  const [fixHint, setFixHint] = useState<string | null>(null);
+  /** What puts the lines back after each fix, newest last. A ref, as taps can come faster than renders. */
+  const undoRef = useRef<LineTimeFix[][]>([]);
+  const [undoCount, setUndoCount] = useState(0);
+  /** The lines as last changed here, for the same reason. */
+  const linesRef = useRef(song.lines);
+  useEffect(() => {
+    linesRef.current = song.lines;
+  }, [song.lines]);
+  /** One save at a time, so they reach the server in the order they were made. */
+  const saveChainRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingSavesRef = useRef(0);
+  const saveFailedRef = useRef(false);
+  /** Set once the server said this user can't fix this song (guest, someone else's song): no more tries. */
+  const fixLockedRef = useRef<string | null>(null);
+  const fixLine = song.lines.find((l) => l.id === fixLineId && isTimed(l)) ?? null;
+
+  const pushUndo = (entry: LineTimeFix[]) => {
+    undoRef.current = [...undoRef.current, entry];
+    setUndoCount(undoRef.current.length);
+  };
+  const dropUndo = (entry: LineTimeFix[]) => {
+    undoRef.current = undoRef.current.filter((e) => e !== entry);
+    setUndoCount(undoRef.current.length);
+  };
+  /** Shows the lines right away: the lyrics, the pitch lane and where the player turns the vocal down. */
+  const showLines = (lines: LyricLine[]) => {
+    linesRef.current = lines;
+    setQueryData<Song>(keys.song(song.id), (prev) => prev && { ...prev, lines });
+    playerRef.current?.setLines(lines);
+  };
+  /** Saves `fixes` (already shown). If that fails, `restore` puts the lines back and `onFail` runs. */
+  const saveLineTimes = (fixes: LineTimeFix[], restore: LineTimeFix[], onFail: () => void) => {
+    pendingSavesRef.current++;
+    saveChainRef.current = saveChainRef.current.then(async () => {
+      try {
+        const saved = await api.setLineTimes(song.id, fixes);
+        // The server also moves notes between the lines: take its copy once nothing newer is on the way.
+        if (pendingSavesRef.current === 1 && !saveFailedRef.current) cacheSong(saved);
+      } catch (err) {
+        saveFailedRef.current = true;
+        showLines(applyLineTimes(linesRef.current, restore).lines);
+        onFail();
+        const { text, final } = lineFixError(err);
+        if (final) fixLockedRef.current = text;
+        setFixHint(text);
+      } finally {
+        pendingSavesRef.current--;
+        // After a failed save, what the server has is the truth.
+        if (!pendingSavesRef.current && saveFailedRef.current) {
+          saveFailedRef.current = false;
+          invalidate(keys.song(song.id));
+        }
+      }
+    });
+  };
+  /** Line `id` starts at `startMs` (lyric time); the lines around it make room. */
+  const moveLine = (id: string, startMs: number) => {
+    if (fixLockedRef.current) return setFixHint(fixLockedRef.current);
+    const before = linesRef.current;
+    const songMs = Math.max(song.durationMs, ...before.map((l) => l.endMs));
+    const moved = moveLineStart(before, id, startMs, songMs);
+    if (!moved.length) {
+      if (Math.round(startMs) !== before.find((l) => l.id === id)?.startMs) setFixHint("It can't go further that way: the lines next to it are in the way.");
+      return;
+    }
+    const { lines, fixes } = applyLineTimes(before, moved);
+    const entry = lineTimesOf(before, fixes);
+    showLines(lines);
+    pushUndo(entry);
+    setFixHint(null);
+    saveLineTimes(fixes, entry, () => dropUndo(entry));
+  };
+  const undoLineFix = () => {
+    if (fixLockedRef.current) return setFixHint(fixLockedRef.current);
+    const entry = undoRef.current[undoRef.current.length - 1];
+    if (!entry) return;
+    const before = linesRef.current;
+    // Words from before a fix may reach a little past their line, which the server no longer accepts.
+    const back = entry.map((f) => ({ ...f, ...(f.words ? { words: fitWords(f.words, 0, f.startMs, f.endMs) } : {}) }));
+    const { lines, fixes } = applyLineTimes(before, back);
+    const restore = lineTimesOf(before, fixes);
+    showLines(lines);
+    dropUndo(entry);
+    setFixHint("Undone.");
+    saveLineTimes(fixes, restore, () => pushUndo(entry));
+  };
+  /** A tap is timed against the real band; the synth plays the lines' own times, so there is nothing to tap to. */
+  const canTapNow = playing && bandStatus === "ready";
+  const openFix = (l: LyricLine) => {
+    setFixLineId(fixLineId === l.id ? null : l.id);
+    setFixHint(fixLockedRef.current);
+  };
+  const replayLine = (l: LyricLine) => {
+    seek(Math.max(0, l.startMs + lyricShift - REPLAY_LEAD_MS));
+    if (!playerRef.current?.playing) void play();
+  };
+  const defaultFixHint = canTapNow
+    ? "Tap “It starts now” on the line's first word, or move it a quarter second at a time."
+    : playing
+      ? "The real band isn't playing, so move the line a quarter second at a time."
+      : "Play the song and tap “It starts now” on the line's first word, or move it a quarter second at a time.";
 
   const finish = async (auto: boolean) => {
     if (finishing) return;
@@ -518,7 +682,7 @@ function Studio({
   }, []);
 
   // ---- derived UI ----
-  const heardAt = pos - MIC_LATENCY_MS * tempo;
+  const heardAt = lyricPos - MIC_LATENCY_MS * tempo;
   const liveMidi = mic.frame.midi;
   const liveNote = userNotes.find((x) => heardAt >= x.startMs && heardAt < x.startMs + x.durMs);
   const liveTarget = liveNote ? liveNote.midi + transpose : null;
@@ -526,11 +690,10 @@ function Studio({
   const liveCents = playing && liveFolded != null && liveTarget != null ? Math.round((liveFolded - liveTarget) * 100) : null;
   const live = liveCents == null ? null : pitchStatus(liveCents);
   const liveColor = live ? STATUS_TEXT[live] : tc.text;
-  const waitMs = activeIdx >= 0 ? song.lines[activeIdx].startMs - pos : 0;
+  const waitMs = activeIdx >= 0 ? song.lines[activeIdx].startMs - lyricPos : 0;
   const countdown = waitMs > 0 ? Math.ceil(waitMs / 1000 / tempo) : null;
   const choices = choicesFor(song);
   const shifted = transpose !== 0 || tempo !== 1;
-  const bandStatus = hasAudio && useStems ? stemsStatus : "none";
   const keyName = transposeKey(song.key, transpose);
   const synthKey = transpose !== 0 ? ` in ${keyName || "the new key"}` : "";
   const bandNote =
@@ -624,13 +787,34 @@ function Studio({
           <StudioLyrics
             song={song}
             choice={choice}
-            pos={pos}
+            pos={lyricPos}
+            clock={lyricTime}
             activeIdx={activeIdx}
             countdown={countdown}
             loopLineId={loopLineId}
-            onSeek={(l: LyricLine) => seek(Math.max(0, l.startMs - LEAD_IN_MS))}
+            onSeek={(l: LyricLine) => seek(Math.max(0, l.startMs + lyricShift - LEAD_IN_MS))}
+            fixLineId={fixLine?.id ?? null}
+            heard={mic.listening ? heardRef : undefined}
+            // Only a recording can show the lines are off: the synth plays their own times.
+            onFix={hasAudio && !finishing ? openFix : undefined}
             className="h-[clamp(11.5rem,calc(100dvh-40.5rem),30rem)] min-h-33 lg:h-[clamp(12rem,calc(100dvh-36.5rem),34rem)]"
           />
+          {fixLine && hasAudio && (
+            <LineFixBar
+              line={fixLine}
+              canTapNow={canTapNow}
+              hint={fixHint ?? defaultFixHint}
+              canUndo={undoCount > 0}
+              onNow={() => {
+                if (playerRef.current?.playing) moveLine(fixLine.id, lyricTime());
+              }}
+              // From the lines as last changed, not as last drawn: two quick taps move it twice.
+              onNudge={(ms) => moveLine(fixLine.id, (linesRef.current.find((l) => l.id === fixLine.id)?.startMs ?? fixLine.startMs) + ms)}
+              onReplay={() => replayLine(fixLine)}
+              onUndo={undoLineFix}
+              onClose={() => setFixLineId(null)}
+            />
+          )}
           {finishing && (
             <div role="status" className="absolute inset-0 z-30 grid place-items-center bg-bg/85 text-center">
               <div>
@@ -667,6 +851,11 @@ function Studio({
           realBand={useStems && bandStatus !== "failed"}
           onRealBand={hasAudio ? changeRealBand : undefined}
           bandNote={bandNote && (bandStatus === "failed" ? `${bandNote} Turn on Real band to try again.` : bandNote)}
+          lyricsOffset={lyricsOffset}
+          // Only a recording can be out of step with the lyrics; the synth plays their own times.
+          onLyricsOffset={hasAudio ? (ms) => localPrefs.setLyricsOffset(song.id, ms) : undefined}
+          phonesDelay={headphonesDelayMs}
+          onPhonesDelay={localPrefs.setHeadphonesDelay}
         />
         <StudioTransport
           pos={pos}

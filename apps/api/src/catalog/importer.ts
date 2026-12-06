@@ -3,7 +3,8 @@
  *   LRCLIB lyrics (fail fast when there are none; words without times are timed against the vocal by
  *   align.ts) → yt-dlp bestaudio → ffmpeg FLAC 44.1 kHz
  *   stereo → stem-split /split-audio?f0=1 (full, instrumental, vocals + vocal pitch) → lines,
- *   parts and notes from the pitch (analysis.ts), checked against who the song's details say sings
+ *   parts and notes from the pitch (analysis.ts), each line and word timed from the singing by
+ *   Whisper (sync.ts), checked against who the song's details say sings
  *   (`voices`, the AI) → MP3s into AudioStorage under songs/<id>/, named like the ACE-Step provider's so key / tempo
  *   variants and song delete work the same.
  *
@@ -19,7 +20,10 @@ import type { GeneratedAudio, GenerationProgress } from '../music/provider.ts';
 import type { SplitAudioResult, SplitTrack, StemSplitClient } from '../music/split.ts';
 import { songAudioPrefix } from '../music/acestep.ts';
 import type { ImportOutcome } from '../jobs.ts';
-import { analyseCatalogSong, checkVoices, withGuessedParts } from './analysis.ts';
+import { ACESTEP_LANGUAGE } from '../music/acestep.ts';
+import type { Hear } from '../music/timing.ts';
+import { PitchTrack, analyseCatalogSong, checkVoices, withGuessedParts } from './analysis.ts';
+import { syncCatalogLines, wrongLyrics } from './sync.ts';
 import { MIN_ALIGN_SCORE, entriesFromAlignment } from './align.ts';
 import type { LyricsAligner } from './align.ts';
 import { parseLrc } from './lrclib.ts';
@@ -53,6 +57,11 @@ export interface CatalogImporterDeps {
   duetLines?: (input: DuetLinesInput) => Promise<Part[] | null>;
   /** How long to wait for `duetLines` (default DUET_LINES_WAIT_MS). */
   duetLinesWaitMs?: number;
+  /**
+   * Whisper on the separated vocal (music/timing.ts): times every line and word from the singing
+   * (sync.ts). Without it the lines keep the LRC's times.
+   */
+  hear?: Hear;
 }
 
 type Progress = (p: GenerationProgress) => Promise<void>;
@@ -120,7 +129,21 @@ export class CatalogImporter {
     if (!entries.length) entries = [await this.timePlainLyrics(song.title, plain, split, durationMs, onProgress)];
     await onProgress({ step: 'splitting_parts', progress: 82 });
     const named = singersIn(`${info.originalTitle} ${artist}`);
-    const analysis = analyseCatalogSong({ songId: song.id, candidates: entries, f0: split.f0, durationMs, hint: { genders: named.genders }, aligned: !parsed.length });
+    const input = { songId: song.id, candidates: entries, f0: split.f0, durationMs, hint: { genders: named.genders }, aligned: !parsed.length };
+    let analysis = analyseCatalogSong(input);
+    // Each line and word from the singing: the LRC is only roughly right, often for another release.
+    const fetched: Partial<Record<SplitTrack, Uint8Array>> = {};
+    if (this.deps.hear && split.tracks.vocals) {
+      const vocals = (fetched.vocals = await this.deps.splitter.download(split.tracks.vocals));
+      const sync = { prior: analysis.lines, track: new PitchTrack(split.f0), durationMs, vocals, language: ACESTEP_LANGUAGE[analysis.language], label: `${song.id} "${song.title}"` };
+      const synced = await this.withTicker(onProgress, 82, 85, 20_000 + durationMs / 2, () => syncCatalogLines(sync, this.deps.hear));
+      // Lyrics found under the wrong name (an actor's, another song's) would be timed onto singing that isn't them.
+      if (wrongLyrics(synced)) {
+        throw new Error(`The lyrics found for "${song.title}"${byArtist} don't match what is sung in this video. Try another version of the song.`);
+      }
+      if (synced.lines.length >= 4) analysis = analyseCatalogSong(input, synced.lines);
+    }
+    await onProgress({ step: 'splitting_parts', progress: 85 });
     const voices = await atMost(guess, this.deps.voicesWaitMs ?? VOICES_WAIT_MS);
     let checked = checkVoices(analysis, voices, named.names);
     // The details say duet but the pitch heard one voice: the AI guesses whose each line is, for the user to check.
@@ -133,7 +156,7 @@ export class CatalogImporter {
     // 5. Store the MP3s. Duets keep the whole vocal too, not one track per singer: the parts are a guess
     // from the pitch that the user can correct (PUT /api/songs/:id/parts), so players turn the vocal
     // down line by line for the user's part rather than relying on tracks cut at import.
-    const audio = await this.store(song.id, split, checked.singer, onProgress);
+    const audio = await this.store(song.id, split, checked.singer, onProgress, fetched);
     const keys = Object.values(audio).map((u) => (u ? this.deps.storage.keyForUrl(u) : undefined));
     return {
       patch: {
@@ -214,6 +237,7 @@ export class CatalogImporter {
     split: SplitAudioResult,
     singer: 'male' | 'female',
     onProgress: Progress,
+    fetched: Partial<Record<SplitTrack, Uint8Array>> = {},
   ): Promise<GeneratedAudio> {
     const wanted: [keyof GeneratedAudio, SplitTrack, string | undefined][] = [
       ['full', 'full', split.tracks.full],
@@ -228,7 +252,7 @@ export class CatalogImporter {
       for (const [i, [field, track, url]] of wanted.entries()) {
         if (!url) throw new Error(`The stem splitter returned no ${track} track.`);
         const key = `${prefix}${stamp}-${track}.mp3`;
-        const bytes = await this.deps.splitter.download(url);
+        const bytes = fetched[track] ?? (await this.deps.splitter.download(url));
         audio[field] = await this.deps.storage.put(key, bytes, 'audio/mpeg');
         stored.push(key);
         await onProgress({ step: 'splitting_parts', progress: 86 + (13 * (i + 1)) / wanted.length });
