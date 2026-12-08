@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { detectPitch } from './pitch.ts';
 import { classifyVoice, hzToMidi, midiToHz, midiToName, bestTranspose, transposeKey } from './music.ts';
 import { scoreTake, ownVocalSpans } from './scoring.ts';
-import { mockSongs, newSong, buildLines } from './mock.ts';
+import { mockSongs, newSong, buildLines, sungLineBars } from './mock.ts';
 import type { LyricLine, Part, PitchSample } from './types.ts';
 
 function sine(hz: number, sr = 44100, n = 2048): Float32Array {
@@ -58,6 +58,23 @@ test('a new song has no ready-made lyrics; the lines it is given get melody', ()
   assert.equal(s.thoughts, 'Summer nights with friends');
   const lines = buildLines(s.id, [{ section: 'verse', part: 'male', text: 'Warm streets and open skies' }], s.bpm);
   assert.ok(lines.every((l) => l.notes.length >= 3));
+});
+
+test('planned lines: a 4-bar intro, two bars a line or what its syllables need, a break between sections', () => {
+  const bar = (60000 / 118) * 4;
+  assert.equal(sungLineBars('Warm streets and open skies', 118), 2);
+  assert.equal(sungLineBars('Warm streets and open skies', 171), 4, 'double-time: a phrase is four bars');
+  // About 20 syllables at 300 ms need more than two bars at 118 bpm.
+  const long = 'Teri yaadon ki baarish mein bheegta raha main saari raat akela';
+  assert.equal(sungLineBars(long, 118), 3);
+  assert.equal(sungLineBars(long, 60), 2, 'slow bars hold more');
+  const lines = buildLines('s', [
+    { section: 'verse', part: 'both', text: 'Warm streets and open skies' },
+    { section: 'verse', part: 'both', text: long },
+    { section: 'chorus', part: 'both', text: 'Sing it louder' },
+  ], 118);
+  const at = (ms: number) => Math.round(ms / bar);
+  assert.deepEqual(lines.map((l) => [at(l.startMs), at(l.endMs)]), [[4, 6], [6, 9], [11, 13]]);
 });
 
 test('ownVocalSpans: the user\'s lines with room either side, never into a partner line', () => {
