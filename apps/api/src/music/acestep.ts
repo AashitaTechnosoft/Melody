@@ -12,7 +12,7 @@
  *  - Optional auth: `Authorization: Bearer <ACESTEP_API_KEY>`.
  */
 import { randomInt } from 'node:crypto';
-import { relayoutSong } from '../shared.ts';
+import { relayoutSong, syllableCount } from '../shared.ts';
 import type { Genre, Instrument, Language, Rhythm, Song } from '../shared.ts';
 import type { AudioStorage } from '../storage/storage.ts';
 import type { GenerateOptions, GeneratedAudio, GeneratedSong, GenerationProgress, MusicProvider } from './provider.ts';
@@ -354,9 +354,37 @@ function taggedLyrics(song: Song, withSingers: boolean): string {
       out.push(`[${SECTION_TAG[l.section]}${n}${who}]`);
       prevKey = key;
     }
-    out.push(l.text);
+    out.push(...singableLines(l.text));
   }
   return out.join('\n');
+}
+
+/**
+ * The most syllables ACE-Step is given on one line. Its guide asks for 6–10 a line; a longer line is
+ * sung in a rush and words get dropped. Pasted lyrics can have lines of 20 or more.
+ */
+export const ACESTEP_LINE_SYLLABLES = 14;
+
+/**
+ * A lyric line as ACE-Step is given it: one line, or a long one in halves, split at the comma nearest
+ * the middle when there is one near it, else between the words at the middle. Every word stays, in
+ * order; only the song's text sent to ACE-Step changes, its lines (and their times) do not.
+ */
+export function singableLines(text: string): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const counts = words.map(syllableCount);
+  const total = counts.reduce((a, b) => a + b, 0);
+  if (words.length < 2 || total <= ACESTEP_LINE_SYLLABLES) return [text];
+  // Syllables before each break (after word i), and how far that is from the middle.
+  let before = 0;
+  const breaks = words.slice(0, -1).map((w, i) => {
+    before += counts[i];
+    return { at: i + 1, off: Math.abs(before - total / 2), comma: /[,;:\u0964|]$/.test(w) };
+  });
+  const middle = breaks.reduce((a, b) => (b.off < a.off ? b : a));
+  const comma = breaks.filter((b) => b.comma && b.off <= total / 4).sort((a, b) => a.off - b.off)[0];
+  const at = (comma ?? middle).at;
+  return [...singableLines(words.slice(0, at).join(' ')), ...singableLines(words.slice(at).join(' '))];
 }
 
 /** Shared text2music parameters for a song. */
@@ -392,8 +420,34 @@ interface TakeBand {
   timing: [number, number];
 }
 const FIRST_TAKE: TakeBand = { render: [5, 60], split: 65, timing: [68, 88] };
-/** A second take comes after the first was timed, so it gets the little room left before storing. */
-const SECOND_TAKE: TakeBand = { render: [88, 91], split: 91, timing: [91, 94] };
+/** Takes after the first come after it was timed, so they get the little room left before storing. */
+const MORE_TAKES: TakeBand[] = [
+  { render: [88, 90], split: 90, timing: [90, 92] },
+  { render: [92, 93.5], split: 93.5, timing: [93.5, 95] },
+];
+/** Never more takes than this: each one more costs the user about a minute. */
+export const MAX_TAKES = 1 + MORE_TAKES.length;
+
+/**
+ * Share of the words a take must be heard to sing (wordsHeardShare) to be kept without another. Measured
+ * on 12 takes of 3 songs (two seeds, two lengths): English takes sung through were heard to 100%, takes
+ * that left out a chorus 69–77%. Whisper hears Hindi, Hinglish and Punjabi less well: the takes sung
+ * through came to 75–81%, those that left out lines 54–73%.
+ */
+export const WORDS_SUNG_SHARE: Partial<Record<Language, number>> = { english: 0.9 };
+const WORDS_SUNG_DEFAULT = 0.75;
+
+/** How well a take was sung, 0..1: by its words when Whisper wrote them down, else by its lines. */
+const takeScore = (t: Take) => t.words ?? t.heard;
+
+/** Whether a take was sung well enough to keep without another; a take nobody could judge is. */
+export function wellSung(t: Pick<Take, 'heard' | 'words'>, language: Language): boolean {
+  if (t.words !== undefined) return t.words >= (WORDS_SUNG_SHARE[language] ?? WORDS_SUNG_DEFAULT);
+  return t.heard === undefined || t.heard >= WELL_SUNG_SHARE;
+}
+
+const describeTake = (t: Take) =>
+  t.words !== undefined ? `${Math.round(t.words * 100)}% of the words heard` : t.heard !== undefined ? `${Math.round(t.heard * 100)}% of the lines heard` : 'could not be heard';
 
 interface Take {
   split: SplitResult;
@@ -404,6 +458,8 @@ interface Take {
   timed?: Song['lines'];
   /** Share of the lines heard sung, when the timer can tell. */
   heard?: number;
+  /** Share of the words heard sung, when the timer wrote them down. */
+  words?: number;
 }
 
 /**
@@ -414,9 +470,10 @@ interface Take {
  * finished vocal (timing.ts) before anything depends on them; without one, or when the singing can't
  * be matched, the planned times stay.
  *
- * ACE-Step sometimes leaves out or changes much of the lyrics. When the timer hears fewer than half
- * the lines in a take (WELL_SUNG_SHARE), the song is rendered once more with another seed and the
- * take with more lines heard is kept. Never more than two takes; without a timer, only one.
+ * ACE-Step sometimes leaves out lines or words, more with some seeds than others. When the timer hears
+ * too few of a take's words (WORDS_SUNG_SHARE; by its lines, WELL_SUNG_SHARE, when Whisper wrote no
+ * words down), the song is rendered again with another seed, and the best heard take is kept. Never
+ * more than MAX_TAKES; without a timer, only one.
  *
  * Duets: maleVocal/femaleVocal are the vocal stem gated by those line times.
  * Solo songs: the whole vocal is in maleVocal and femaleVocal is left unset.
@@ -457,18 +514,22 @@ export class AceStepMusicProvider implements MusicProvider {
     const planned = song.audio ? relayoutSong(song).lines : song.lines;
 
     let take = await this.take(song, planned, params, FIRST_TAKE, report);
-    let retaken = false;
-    if (take.heard !== undefined && take.heard < WELL_SUNG_SHARE) {
-      // Poorly sung: one more take with another seed, and the better heard of the two is kept.
-      console.warn(`[acestep] only ${Math.round(take.heard * 100)}% of the lines were heard; singing it once more.`);
-      retaken = true;
+    let lastBand = FIRST_TAKE;
+    for (const band of MORE_TAKES) {
+      if (wellSung(take, song.language)) break;
+      // Poorly sung: another take with another seed, and the best heard is kept.
+      console.warn(`[acestep] only ${describeTake(take)}; singing it once more.`);
+      lastBand = band;
       try {
-        const again = await this.take(song, planned, { ...params, use_random_seed: false, seed: randomInt(1, 2 ** 31) }, SECOND_TAKE, report);
-        console.warn(`[acestep] second take: ${again.heard === undefined ? 'could not be heard' : `${Math.round(again.heard * 100)}% of the lines heard`}.`);
-        // Nothing of the take left out is stored here; the GPU box drops its files after an hour.
-        if (again.heard !== undefined && again.heard > take.heard) take = again;
+        const again = await this.take(song, planned, { ...params, use_random_seed: false, seed: randomInt(1, 2 ** 31) }, band, report);
+        console.warn(`[acestep] take ${MORE_TAKES.indexOf(band) + 2}: ${describeTake(again)}.`);
+        // Nothing of a take left out is stored here; the GPU box drops its files after an hour.
+        const a = takeScore(again);
+        const b = takeScore(take);
+        if (a !== undefined && (b === undefined || a > b)) take = again;
       } catch (err) {
-        console.warn('[acestep] keeping the first take; the second failed:', err instanceof Error ? err.message : err);
+        console.warn('[acestep] keeping the best take so far; another failed:', err instanceof Error ? err.message : err);
+        break;
       }
     }
     const { split, timed, audioMs } = take;
@@ -507,7 +568,7 @@ export class AceStepMusicProvider implements MusicProvider {
       newKeys.add(key);
       return url;
     };
-    const storeFrom = (retaken ? SECOND_TAKE : FIRST_TAKE).timing[1];
+    const storeFrom = lastBand.timing[1];
     const splitSpan = Math.max(0, (reference ? 92 : 99) - storeFrom);
     try {
       for (const [i, [field, track]] of wanted.entries()) {
@@ -568,8 +629,8 @@ export class AceStepMusicProvider implements MusicProvider {
     const audioMs = Number.isFinite(metaSeconds) && metaSeconds > 0 ? metaSeconds * 1000 : seconds * 1000;
     const gates = song.isDuet ? computePartGates(planned, audioMs, { timelineDurationMs: song.durationMs }) : undefined;
     const split = await this.splitter.split(aceStepAudioPath(result.file), gates);
-    const { lines: timed, heard } = await this.timeLines({ ...song, lines: planned }, split, band.timing, report);
-    return { split, audioMs, gates, timed, heard };
+    const { lines: timed, heard, words } = await this.timeLines({ ...song, lines: planned }, split, band.timing, report);
+    return { split, audioMs, gates, timed, heard, words };
   }
 
   /**

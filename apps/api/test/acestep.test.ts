@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ACESTEP_LYRICS_MAX, AceStepClient, AceStepMusicProvider, caption, keyScale, lyricsText, parseJsonLenient, songAudioPrefix, text2musicParams } from '../src/music/acestep.ts';
+import { ACESTEP_LINE_SYLLABLES, ACESTEP_LYRICS_MAX, AceStepClient, AceStepMusicProvider, caption, keyScale, lyricsText, MAX_TAKES, parseJsonLenient, singableLines, songAudioPrefix, text2musicParams, wellSung } from '../src/music/acestep.ts';
 import { lyricsUserPrompt, sectionUserPrompt } from '../src/ai/prompts.ts';
 import { CreateSongInputSchema } from '../src/schemas.ts';
 import { StemSplitClient } from '../src/music/split.ts';
@@ -8,7 +8,7 @@ import type { LineTimer } from '../src/music/timing.ts';
 import { MemoryStorage } from '../src/storage/storage.ts';
 import { loadConfig } from '../src/config.ts';
 import { draftSong } from './mock-ai.ts';
-import { mockSongs, relayoutSong } from '../src/shared.ts';
+import { mockSongs, relayoutSong, syllableCount } from '../src/shared.ts';
 import type { Song } from '../src/shared.ts';
 
 const BASE = 'http://gpu.test:8001';
@@ -134,6 +134,25 @@ test('mapping: the longest song a person can paste fits ACE-Step, voices in its 
   assert.equal(long.split('\n').filter((l) => l === text).length, 80);
   // A short duet keeps who sings in its tags.
   assert.match(lyricsText({ ...duet, lines: lines.slice(0, 8) }), /\[Verse 1 - male\]/);
+});
+
+test('mapping: a long line reaches ACE-Step in halves, every word kept in order; the song keeps its lines', () => {
+  const short = 'Tu hai to main hoon';
+  assert.deepEqual(singableLines(short), [short]);
+  // At the comma near the middle.
+  const comma = 'Teri yaadon ki baarish mein, bheegta raha main saari raat';
+  assert.deepEqual(singableLines(comma), ['Teri yaadon ki baarish mein,', 'bheegta raha main saari raat']);
+  // No comma: between the words at the middle; very long lines more than once.
+  const long = 'Dil ki galiyon mein ab bhi goonjti hai teri awaaz wahan aur main sunta rehta hoon har ek raat akela';
+  const parts = singableLines(long);
+  assert.ok(parts.length >= 3, `${parts.length}`);
+  assert.equal(parts.join(' '), long);
+  for (const p of parts) assert.ok(p.split(' ').reduce((n, w) => n + syllableCount(w), 0) <= ACESTEP_LINE_SYLLABLES, p);
+
+  const solo = mockSongs.find((s) => !s.isDuet)!;
+  const song = { ...solo, lines: [{ ...solo.lines[0], text: comma }] };
+  assert.match(lyricsText(song), /Teri yaadon ki baarish mein,\nbheegta raha main saari raat/);
+  assert.equal(song.lines.length, 1);
 });
 
 test('style: ghazal styles, rhythm and the light feel reach the caption and time signature', () => {
@@ -361,8 +380,11 @@ function fakeTakes(failTake?: string) {
   return { f, releases, gated };
 }
 
-/** A timer that hears `heard[take]` of the lines of each take's vocal and moves them by 700 ms per take. */
-function judgingTimer(heard: Record<string, number | undefined>) {
+/**
+ * A timer that hears `heard[take]` of the lines of each take's vocal (and `words[take]` of its words)
+ * and moves them by 700 ms per take.
+ */
+function judgingTimer(heard: Record<string, number | undefined>, words: Record<string, number> = {}) {
   const timed: string[] = [];
   const timer: LineTimer = {
     time: async () => assert.fail('timeTake is used when there is one'),
@@ -370,7 +392,8 @@ function judgingTimer(heard: Record<string, number | undefined>) {
       const take = new TextDecoder().decode(vocals).split('/')[0];
       timed.push(take);
       const k = Number(take.slice(1));
-      return { lines: song.lines.map((l) => ({ ...l, startMs: l.startMs + 700 * k, endMs: l.endMs + 700 * k, notes: [] })), heard: heard[take] };
+      const said = words[take] === undefined ? {} : { words: words[take] };
+      return { lines: song.lines.map((l) => ({ ...l, startMs: l.startMs + 700 * k, endMs: l.endMs + 700 * k, notes: [] })), heard: heard[take], ...said };
     },
   };
   return { timer, timed };
@@ -399,16 +422,16 @@ test('provider: a poorly sung take is sung once more with another seed; the bett
 
   for (let i = 1; i < steps.length; i++) assert.ok(steps[i].progress >= steps[i - 1].progress, 'progress never goes back');
   assert.ok(steps.at(-1)!.progress <= 99);
-  assert.ok(steps.some((s) => s.step === 'splitting_parts' && s.progress === 91), 'the second split moves the bar on');
+  assert.ok(steps.some((s) => s.step === 'splitting_parts' && s.progress === 90), 'the second split moves the bar on');
 });
 
-test('provider: the first take stays when the second is heard no better, fails, or can not be judged', async () => {
+test('provider: the first take stays when the others are heard no better or can not be judged; a failed take ends the tries', async () => {
   const solo = { ...mockSongs.find((s) => !s.isDuet)!, audio: undefined };
   for (const second of [0.25, 0.1, undefined]) {
     const gpu = fakeTakes();
-    const { provider, storage } = makeProvider(gpu.f, undefined, judgingTimer({ g1: 0.25, g2: second }).timer);
+    const { provider, storage } = makeProvider(gpu.f, undefined, judgingTimer({ g1: 0.25, g2: second, g3: 0.2 }).timer);
     const { audio, lines } = await provider.generate(solo, () => {});
-    assert.equal(gpu.releases.length, 2);
+    assert.equal(gpu.releases.length, MAX_TAKES, 'still poorly sung: sung again up to MAX_TAKES');
     assert.equal(await text(storage, audio.full), 'g1/full', `second heard ${second}`);
     assert.deepEqual(lines!.map((l) => l.startMs), solo.lines.map((l) => l.startMs + 700));
   }
@@ -418,6 +441,44 @@ test('provider: the first take stays when the second is heard no better, fails, 
   const { audio } = await provider.generate(solo, () => {});
   assert.equal(failing.releases.length, 2);
   assert.equal(await text(storage, audio.maleVocal), 'g1/vocals', 'a failed second take does not fail the song');
+});
+
+test('provider: takes are judged by their words, against the bar for the language; the best of three is kept', async () => {
+  const english = { ...mockSongs.find((s) => !s.isDuet)!, language: 'english' as const, audio: undefined };
+  // English needs 90% of its words: 80% is sung again, and again; the best of the three is kept.
+  const gpu = fakeTakes();
+  const { timer, timed } = judgingTimer({ g1: 1, g2: 1, g3: 1 }, { g1: 0.8, g2: 0.86, g3: 0.7 });
+  const { provider, storage } = makeProvider(gpu.f, undefined, timer);
+  const steps: { step: string; progress: number }[] = [];
+  const { audio, lines } = await provider.generate(english, (p) => void steps.push(p));
+  assert.equal(MAX_TAKES, 3);
+  assert.deepEqual(timed, ['g1', 'g2', 'g3'], 'every line heard does not make it well sung when words were left out');
+  assert.equal(await text(storage, audio.full), 'g2/full');
+  assert.deepEqual(lines!.map((l) => l.startMs), english.lines.map((l) => l.startMs + 1400));
+  for (let i = 1; i < steps.length; i++) assert.ok(steps[i].progress >= steps[i - 1].progress, 'progress never goes back');
+  assert.ok(steps.at(-1)!.progress <= 99);
+
+  // A take that reaches the bar ends the tries.
+  const enough = fakeTakes();
+  const second = makeProvider(enough.f, undefined, judgingTimer({ g1: 1, g2: 1 }, { g1: 0.5, g2: 0.95 }).timer);
+  assert.equal(await text(second.storage, (await second.provider.generate(english, () => {})).audio.full), 'g2/full');
+  assert.equal(enough.releases.length, 2);
+
+  // Hindi is heard less well by Whisper: 80% of its words is sung well.
+  const hindi = fakeTakes();
+  const third = makeProvider(hindi.f, undefined, judgingTimer({ g1: 1 }, { g1: 0.8 }).timer);
+  await third.provider.generate({ ...english, language: 'hindi' }, () => {});
+  assert.equal(hindi.releases.length, 1);
+});
+
+test('takes: well sung by the words when they were written down, else by the lines', () => {
+  assert.equal(wellSung({ words: 0.9 }, 'english'), true);
+  assert.equal(wellSung({ words: 0.89, heard: 1 }, 'english'), false);
+  assert.equal(wellSung({ words: 0.75 }, 'punjabi'), true);
+  assert.equal(wellSung({ words: 0.74 }, 'hinglish'), false);
+  assert.equal(wellSung({ heard: 0.5 }, 'english'), true, 'no words: the lines decide, as before');
+  assert.equal(wellSung({ heard: 0.4 }, 'english'), false);
+  assert.equal(wellSung({}, 'english'), true, 'a take nobody could judge is kept');
 });
 
 test('provider: one take when it was sung well, could not be judged, or there is no timer', async () => {

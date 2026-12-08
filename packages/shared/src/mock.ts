@@ -15,6 +15,7 @@ import type {
   Take,
   VoiceProfile,
 } from './types.ts';
+import { syllableCount } from './words.ts';
 
 // ---------- melody builder ----------
 
@@ -63,11 +64,30 @@ interface RawLine {
 /** Root note per part: male guide sits an octave-ish below the female guide. */
 const ROOT: Record<Part, number> = { male: 55, female: 64, both: 60 };
 
+/** Time a sung syllable takes, with its share of the breath: a line gets the whole bars its syllables need. */
+const LINE_SYLLABLE_MS = 300;
+/** Bars ACE-Step plays before the singing starts, and between two sections (a fill or a short break). */
+const INTRO_BARS = 4;
+const SECTION_BREAK_BARS = 2;
+
+/** Bars a line is sung over: two, or more when its syllables need them. */
+export function lineBars(text: string, bpm: number): number {
+  const barMs = (60000 / bpm) * 4;
+  const syllables = text.split(/\s+/).filter(Boolean).reduce((n, w) => n + syllableCount(w), 0);
+  return Math.max(2, Math.ceil((syllables * LINE_SYLLABLE_MS) / barMs));
+}
+
+/**
+ * Planned line times: an intro, each line over the bars its syllables need (lineBars) and a short
+ * break between sections. The song's length (and so ACE-Step's audio_duration) follows from them, so
+ * long lines and a song's instrumental parts don't squeeze the singing.
+ */
 export function buildLines(songId: string, raw: RawLine[], bpm: number): LyricLine[] {
   const barMs = (60000 / bpm) * 4;
-  let t = barMs * 2; // 2-bar intro
+  let t = barMs * INTRO_BARS;
   return raw.map((r, i) => {
-    const len = barMs * 2;
+    if (i && r.section !== raw[i - 1].section) t += barMs * SECTION_BREAK_BARS;
+    const len = barMs * lineBars(r.text, bpm);
     const line: LyricLine = {
       id: `${songId}-l${i}`,
       section: r.section,

@@ -140,6 +140,31 @@ export function heardShare(heard: HeardLine[]): number {
   return heard.length ? heard.filter((h) => h.score >= FOUND_SCORE && !h.unsung).length / heard.length : 0;
 }
 
+/**
+ * Share (0..1) of the lyric words heard sung: per word, whether Whisper wrote down its sounds (matchWords).
+ * A word missed on its own is not counted against the take: Whisper mishears single words, mostly in
+ * Hindi and Punjabi. A run of two or more is what a singer who leaves words or lines out sounds like.
+ * Words with no consonants to look for are left out. Undefined when nothing was written down.
+ */
+export function wordsHeardShare(texts: string[], words: HeardWord[]): number | undefined {
+  if (!words.length) return undefined;
+  const matches = matchWords(texts, words);
+  const heard: boolean[] = [];
+  texts.forEach((text, i) =>
+    text
+      .split(/\s+/)
+      .filter(Boolean)
+      .forEach((_, j) => {
+        const at = matches[i]?.words[j];
+        if (matches[i] && at === undefined) return;
+        heard.push(!!at);
+      }),
+  );
+  if (!heard.length) return undefined;
+  const left = heard.filter((h, k) => !h && (heard[k - 1] === false || heard[k + 1] === false)).length;
+  return 1 - left / heard.length;
+}
+
 /** The lines with what Whisper wrote down taken into account. */
 export function withWords(texts: string[], aligned: HeardLine[], words: HeardWord[]): HeardLine[] {
   const matches = matchWords(texts, words);
@@ -522,6 +547,8 @@ export interface TimedTake {
   lines?: LyricLine[];
   /** Share (0..1) of the lines heard sung (heardShare); undefined when nobody could listen. */
   heard?: number;
+  /** Share (0..1) of the words heard sung (wordsHeardShare); undefined when Whisper wrote nothing down. */
+  words?: number;
 }
 
 /** Times the lines of a song's vocal. Answers undefined, never throws, when it can't. */
@@ -531,8 +558,11 @@ export interface LineTimer {
   timeTake?(song: Pick<Song, 'lines' | 'durationMs'>, vocals: Uint8Array, language: string): Promise<TimedTake>;
 }
 
+/** The lines as heard, with the share of the words heard sung when the words were written down. */
+export type Heard = HeardLine[] & { wordsHeard?: number };
+
 /** Places lines on an audio file; `language` is a Whisper code ("hi"). */
-export type Listener = (audioPath: string, texts: string[], language: string, timeoutMs: number) => Promise<HeardLine[]>;
+export type Listener = (audioPath: string, texts: string[], language: string, timeoutMs: number) => Promise<Heard>;
 
 /** Where log lines go; the server's log by default. */
 export type TimingLog = (message: string) => void;
@@ -628,7 +658,10 @@ export function whisperHear(python: string, script: string, whisper: WhisperOpti
 export function listenerFrom(hear: Hear): Listener {
   return async (audioPath, texts, language, timeoutMs) => {
     const { lines, words } = await hear(audioPath, texts, language, timeoutMs);
-    return words.length ? withWords(texts, lines, words) : lines;
+    const heard: Heard = words.length ? [...withWords(texts, lines, words)] : [...lines];
+    const share = wordsHeardShare(texts, words);
+    if (share !== undefined) heard.wordsHeard = share;
+    return heard;
   };
 }
 
@@ -680,6 +713,7 @@ export class SongTimer implements LineTimer {
   async timeTake(song: Pick<Song, 'lines' | 'durationMs'>, vocals: Uint8Array, language: string): Promise<TimedTake> {
     let dir: string | undefined;
     let heardOf: number | undefined;
+    let wordsOf: number | undefined;
     try {
       dir = await mkdtemp(join(tmpdir(), 'songmate-timing-'));
       const mp3 = join(dir, 'vocals.mp3');
@@ -690,20 +724,24 @@ export class SongTimer implements LineTimer {
       if (heard.status === 'rejected') throw heard.reason;
       if (track.status === 'rejected') throw track.reason;
       heardOf = heardShare(heard.value);
+      wordsOf = heard.value.wordsHeard;
+      const said = wordsOf === undefined ? '' : `, ${Math.round(wordsOf * 100)}% words heard`;
+      const about = `[timing] ${song.lines[0]?.id ?? 'song'}, ${texts.length} lines, ${sec(song.durationMs)} s, ${language}: ${Math.round(heardOf * 100)}% heard${said}`;
+      const judged = { heard: heardOf, ...(wordsOf === undefined ? {} : { words: wordsOf }) };
       const times = placeLines(texts, heard.value, track.value);
-      const about = `[timing] ${song.lines[0]?.id ?? 'song'}, ${texts.length} lines, ${sec(song.durationMs)} s, ${language}: ${Math.round(heardOf * 100)}% heard`;
       if (!times) {
         this.log(`${about}; not placed:\n${describeLines(texts, heard.value)}`);
         console.warn('[timing] too little singing for these words; keeping the planned times.');
-        return { heard: heardOf };
+        return judged;
       }
       const finished = finishLines(texts, heard.value, times, track.value, song.durationMs);
       const lines = song.lines.map(({ words: _old, ...l }, i) => ({ ...l, ...finished[i] }));
       this.log(`${about}; lines with the words heard, then placed:\n${describeLines(texts, heard.value, lines)}`);
-      return { lines, heard: heardOf };
+      return { lines, ...judged };
     } catch (err) {
       console.warn('[timing] keeping the planned times:', err instanceof Error ? err.message : err);
-      return heardOf === undefined ? {} : { heard: heardOf };
+      if (heardOf === undefined) return {};
+      return { heard: heardOf, ...(wordsOf === undefined ? {} : { words: wordsOf }) };
     } finally {
       if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
     }

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PitchTrack } from '../src/catalog/analysis.ts';
-import { describeLines, describeWords, heardShare, placeLines, placeWords, SongTimer, sungPhrases, syllablePace, withWords, WELL_SUNG_SHARE, type AlignedWord, type HeardLine, type Listener } from '../src/music/timing.ts';
+import { describeLines, describeWords, heardShare, placeLines, placeWords, SongTimer, sungPhrases, syllablePace, withWords, wordsHeardShare, WELL_SUNG_SHARE, type AlignedWord, type HeardLine, type Listener } from '../src/music/timing.ts';
 import { consonants, matchWords, type HeardWord } from '../src/music/heard-words.ts';
 import type { LyricLine } from '../src/shared.ts';
 
@@ -367,4 +367,16 @@ test('timer: words of each line where Whisper heard them, and old word times dro
   const out = (await timer.time({ lines: withOld, durationMs: 41_000 }, new Uint8Array([1]), 'pa'))!;
   assert.deepEqual(out[2].words?.map((w) => w.startMs), [10150, 10550, 10950, 11350, 11750, 12150, 12550]);
   assert.equal(out[1].words, undefined);
+});
+
+test('words heard: a run of left-out words counts against a take, a single misheard word does not', () => {
+  const texts = ['Take me back to where it started', 'Every road was ours to roam'];
+  // Whisper's words, a word each 400 ms.
+  const sung = (ws: string[]): HeardWord[] => ws.map((text, i) => ({ text, startMs: i * 400, endMs: i * 400 + 350 }));
+  assert.equal(wordsHeardShare(texts, sung(texts.join(' ').split(' '))), 1);
+  // One word misheard: still all sung.
+  assert.equal(wordsHeardShare(texts, sung('Take me back to where it started Every boat was ours to roam'.split(' '))), 1);
+  // The second line left out: its 6 words of 13 are missing.
+  assert.equal(wordsHeardShare(texts, sung(texts[0].split(' '))), 7 / 13);
+  assert.equal(wordsHeardShare(texts, []), undefined, 'nothing written down: no judgement');
 });
