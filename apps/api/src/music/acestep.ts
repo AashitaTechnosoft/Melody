@@ -327,20 +327,29 @@ export function timeSignature(song: Song): string | undefined {
   return rhythm ? RHYTHM_STYLE[rhythm].timeSignature : '4';
 }
 
+/** The most lyrics ACE-Step takes, tags included. */
+export const ACESTEP_LYRICS_MAX = 4096;
+
 /**
  * Lyrics in ACE-Step's structure-tag format: one `[Section]` tag per run of lines, with the
- * singer in the tag for duets (e.g. `[Verse 1 - male]`).
+ * singer in the tag for duets (e.g. `[Verse 1 - male]`). A long duet whose voices change every
+ * line or two would pass ACE-Step's 4,096 characters, so it gets section tags only.
  */
 export function lyricsText(song: Song): string {
+  const full = taggedLyrics(song, song.isDuet);
+  return full.length <= ACESTEP_LYRICS_MAX || !song.isDuet ? full : taggedLyrics(song, false);
+}
+
+function taggedLyrics(song: Song, withSingers: boolean): string {
   const out: string[] = [];
   const counts: Record<string, number> = {};
   let prevKey = '';
-  for (const l of song.lines) {
-    const key = `${l.section}|${song.isDuet ? l.part : ''}`;
+  for (const [i, l] of song.lines.entries()) {
+    const key = `${l.section}|${withSingers ? l.part : ''}`;
     if (key !== prevKey) {
-      if (l.section !== song.lines[song.lines.indexOf(l) - 1]?.section) counts[l.section] = (counts[l.section] ?? 0) + 1;
+      if (l.section !== song.lines[i - 1]?.section) counts[l.section] = (counts[l.section] ?? 0) + 1;
       const n = l.section === 'verse' ? ` ${counts[l.section]}` : '';
-      const who = song.isDuet ? ` - ${l.part === 'both' ? 'male and female' : l.part}` : '';
+      const who = withSingers ? ` - ${l.part === 'both' ? 'male and female' : l.part}` : '';
       if (out.length) out.push('');
       out.push(`[${SECTION_TAG[l.section]}${n}${who}]`);
       prevKey = key;

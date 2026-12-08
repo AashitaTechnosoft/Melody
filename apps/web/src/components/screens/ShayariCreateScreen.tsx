@@ -23,6 +23,7 @@ import {
 } from "@songmate/shared";
 import { api, isApiError } from "@/lib/api";
 import { newId } from "@/lib/ideas";
+import { shayariHandoff } from "@/lib/shayariHandoff";
 import { fontFor, SHAYARI_FONTS } from "@/lib/shayariFonts";
 import { useHydrated } from "@/lib/store";
 import { ErrorState, InlineError } from "@/components/ApiState";
@@ -64,6 +65,8 @@ interface Draft {
   text: ShayariText | null;
   design: Record<string, unknown>;
   songId: string | null;
+  /** The hand-off from Create this draft started from, or the last one seen (shayariHandoff). */
+  from?: string;
 }
 
 const fresh = (keep?: Partial<Draft>): Draft => ({
@@ -176,6 +179,15 @@ export function ShayariCreateScreen() {
 
   useEffect(() => () => ask.current?.abort(), []);
 
+  // Lyrics handed over from Create start a new shayari, once each (also when this page was kept, hidden, since an earlier visit).
+  const handed = shayariHandoff();
+  if (handed && draft.from !== handed.id) {
+    setDraft(fresh({ thoughts: handed.thoughts, language: handed.language, style: draft.style, penName: draft.penName, from: handed.id }));
+    setAsking(false);
+    setAskError(null);
+    setStudioStart(null);
+  }
+
   const lastStep = useRef(draft.step);
   useEffect(() => {
     if (lastStep.current === draft.step) return;
@@ -249,7 +261,7 @@ export function ShayariCreateScreen() {
   const startNew = () => {
     setSaved(false);
     setStudioStart(null);
-    setDraft((d) => fresh({ language: d.language, style: d.style, penName: d.penName }));
+    setDraft((d) => fresh({ language: d.language, style: d.style, penName: d.penName, from: d.from }));
   };
 
   // ---- studio

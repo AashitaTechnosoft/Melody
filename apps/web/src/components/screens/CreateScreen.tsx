@@ -3,11 +3,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Loader2, Music } from "lucide-react";
+import { Feather, Loader2, Music } from "lucide-react";
+import { lyricsPlainText, tidyLyrics, type TidyLyricsResult } from "@songmate/shared";
 import { api, errorMessage, isApiError, isOutOfCredits } from "@/lib/api";
 import { createDraft, creditsResetLabel, keys, useAccount, useHasVoiceRecording } from "@/lib/data";
 import { newId } from "@/lib/ideas";
-import { lyricsProblem } from "@/lib/lyrics";
+import { count, LIMITS, lyricsProblem } from "@/lib/lyrics";
+import { handToShayari, shayariLanguageFor, shayariThought } from "@/lib/shayariHandoff";
 import { invalidate } from "@/lib/query";
 import { ErrorState, InlineError } from "@/components/ApiState";
 import { EarlierLyrics } from "@/components/create/EarlierLyrics";
@@ -17,6 +19,7 @@ import { LyricLinesEditor } from "@/components/create/LyricLinesEditor";
 import { ActionBar, CreateKindSwitch, StepHeader } from "@/components/create/parts";
 import { StyleStep } from "@/components/create/StyleStep";
 import { SuggestionPicker } from "@/components/create/SuggestionPicker";
+import { TidyNote } from "@/components/create/TidyNote";
 import { WritingArt } from "@/components/create/WritingArt";
 import {
   canSuggest,
@@ -24,6 +27,8 @@ import {
   lyricsOf,
   markSong,
   newIdea,
+  pastedKey,
+  readsAs,
   settled,
   suggestInput,
   suggestKey,
@@ -79,6 +84,12 @@ export function CreateScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const ask = useRef<AbortController | null>(null);
+  /** The box's lyrics being tidied by the server. */
+  const [tidying, setTidying] = useState(false);
+  const [tidyError, setTidyError] = useState<unknown>(null);
+  /** What tidying did, shown above the editor (only for this visit). */
+  const [tidied, setTidied] = useState<TidyLyricsResult | null>(null);
+  const tidyCtl = useRef<AbortController | null>(null);
   const done = useRef(false);
   const here = useRef(false);
   const title = useRef<HTMLHeadingElement>(null);
@@ -103,6 +114,9 @@ export function CreateScreen() {
       ask.current?.abort();
       ask.current = null;
       setAsking(false);
+      tidyCtl.current?.abort();
+      tidyCtl.current = null;
+      setTidying(false);
       if (done.current) {
         done.current = false;
         setBusy(false);
@@ -160,6 +174,52 @@ export function CreateScreen() {
     else void suggest();
   }
 
+  /**
+   * The box's lyrics as the song's own lyrics, tidied: by the rules here, or by the server (with the AI)
+   * when the rules can't find the song's shape. Lyrics already tidied from this same text keep their edits.
+   */
+  async function songFromLyrics() {
+    stopAsking();
+    setTidyError(null);
+    const from = pastedKey(form);
+    if (form.own && form.ownFrom === from) return patch({ step: "edit", editing: "own" });
+    const rules = tidyLyrics(form.thoughts, form.isDuet);
+    let result: TidyLyricsResult = { lyrics: rules.lyrics, report: rules.report, by: "rules" };
+    if (rules.messy) {
+      tidyCtl.current?.abort();
+      const ctrl = new AbortController();
+      tidyCtl.current = ctrl;
+      setTidying(true);
+      try {
+        result = await api.tidyLyrics({ text: form.thoughts.trim(), isDuet: form.isDuet }, ctrl.signal);
+      } catch (err) {
+        if (ctrl.signal.aborted) return;
+        // Offline or the server failed: the rules' lines are still the person's words.
+        console.warn("[tidy]", err);
+      } finally {
+        if (tidyCtl.current === ctrl) {
+          tidyCtl.current = null;
+          setTidying(false);
+        }
+      }
+      if (ctrl.signal.aborted) return;
+    }
+    if (!result.lyrics.lines.length) {
+      setTidyError(new Error("We couldn't find any lyric lines in that. Check the text, or switch to Idea."));
+      return;
+    }
+    setTidied(result);
+    setForm((f) => ({ ...f, own: result.lyrics, ownFrom: from, step: "edit", editing: "own" }));
+  }
+
+  /** A shayari from the box's lyrics, on the shayari screen. */
+  function shayariFromLyrics() {
+    const { lyrics } = tidyLyrics(form.thoughts, false);
+    const text = lyricsPlainText(lyrics) || form.thoughts.trim();
+    handToShayari(shayariThought(text), shayariLanguageFor(text, form.language));
+    router.push("/app/create/shayari");
+  }
+
   function edit(source: LyricsSource) {
     stopAsking();
     patch({ step: "edit", editing: source });
@@ -171,6 +231,8 @@ export function CreateScreen() {
     setForm((f) => {
       if (f.step === "style" && f.picked === "own") return { ...f, step: "edit", editing: "own" };
       if (f.step === "style") return { ...f, step: "pick" };
+      // Lyrics from the box go back to the box.
+      if (f.step === "edit" && f.editing === "own" && f.ownFrom !== null && readsAs(f) === "lyrics") return { ...f, step: "idea" };
       if (f.step === "edit" && f.suggestions?.length) return { ...f, step: "pick" };
       return { ...f, step: "idea" };
     });
@@ -325,6 +387,7 @@ export function CreateScreen() {
           onBack={back}
         />
         <SaveNote id={ideaId} className="mb-4" />
+        {source === "own" && tidied && form.ownFrom === pastedKey(form) && <TidyNote result={tidied} isDuet={form.isDuet} />}
         <LyricLinesEditor value={editing} isDuet={form.isDuet} onChange={(l) => setForm((f) => withLyrics(f, source, l))} />
         <ActionBar>
           {problem && (
@@ -368,7 +431,10 @@ export function CreateScreen() {
     );
   }
 
-  const thin = form.thoughts.trim().length > 0 && !canSuggest(form);
+  const kind = readsAs(form);
+  const thin = form.thoughts.trim().length > 0 && form.thoughts.trim().length < 3;
+  const tooLong = kind === "thought" && form.thoughts.trim().length > LIMITS.thoughtsMax;
+  const hasLyrics = kind === "lyrics" && form.thoughts.trim().length > 0;
   return (
     <Page>
       <CreateKindSwitch value="music" />
@@ -376,7 +442,7 @@ export function CreateScreen() {
         titleRef={title}
         step={1}
         title="What's on your mind?"
-        sub="A feeling, a memory, a story."
+        sub="A feeling, a memory, a story. Or your own lyrics."
         badge={
           billingEnabled && billing && !outOfCredits ? (
             <p className="text-[13px] text-muted">
@@ -388,15 +454,36 @@ export function CreateScreen() {
       {creditsNotice && <div className="mb-6">{creditsNotice}</div>}
       <IdeaBar id={ideaId} canStartNew={!dictating} onNew={startNew} />
       <IdeaStep form={form} onChange={patch} onDictating={setDictating} />
-      <ActionBar>
-        {thin && <p className="text-center text-[13px] text-muted">A little more, please (3+ characters).</p>}
-        <Button size="lg" className="w-full" disabled={!canSuggest(form) || dictating} onClick={writeForMe}>
-          Write lyrics for me
-        </Button>
-        <Button variant="ghost" className="w-full" disabled={dictating} onClick={() => edit("own")}>
-          I&apos;ll write my own lyrics
-        </Button>
-      </ActionBar>
+      {kind === "lyrics" ? (
+        <ActionBar>
+          {tidyError != null && <InlineError error={tidyError} />}
+          <Button size="lg" className="w-full" disabled={!hasLyrics || dictating || tidying} onClick={() => void songFromLyrics()}>
+            {tidying ? (
+              <>
+                <Loader2 className="size-5 animate-spin" /> Putting your lines in order…
+              </>
+            ) : (
+              <>
+                <Music className="size-5" /> Make a song from my lyrics
+              </>
+            )}
+          </Button>
+          <Button variant="ghost" className="w-full" disabled={!hasLyrics || dictating || tidying} onClick={shayariFromLyrics}>
+            <Feather className="size-4" /> Make a shayari from them
+          </Button>
+        </ActionBar>
+      ) : (
+        <ActionBar>
+          {thin && <p className="text-center text-[13px] text-muted">A little more, please (3+ characters).</p>}
+          {tooLong && <p className="text-center text-[13px] text-muted">Shorten your idea to {count(LIMITS.thoughtsMax)} characters, or switch to Lyrics.</p>}
+          <Button size="lg" className="w-full" disabled={!canSuggest(form) || dictating} onClick={writeForMe}>
+            Write lyrics for me
+          </Button>
+          <Button variant="ghost" className="w-full" disabled={dictating} onClick={() => edit("own")}>
+            I&apos;ll write my own lyrics
+          </Button>
+        </ActionBar>
+      )}
     </Page>
   );
 }

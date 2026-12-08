@@ -1,8 +1,24 @@
 /** Lyrics the user picks, edits or types in the Create flow (port of apps/mobile/lib/state/create_song_form.dart). */
-import type { LyricDraftLine, SongLyrics } from "@songmate/shared";
+import { lyricsChars, PASTE_LIMITS, type LyricDraftLine, type SongLyrics } from "@songmate/shared";
 
-/** Limits from the API's SongLyricsSchema / CreateSongInputSchema. */
-export const LIMITS = { titleMax: 120, lineMax: 200, linesMax: 80, thoughtsMin: 3, thoughtsMax: 2000, instrumentsMax: 8 } as const;
+/**
+ * Limits from the API's SongLyricsSchema / CreateSongInputSchema. The idea box takes `boxMax` so pasted
+ * lyrics fit; a thought is at most `thoughtsMax`, and a song at most `linesMax` lines and `charsMax`
+ * characters (a 5–8 minute song, within what ACE-Step sings).
+ */
+export const LIMITS = {
+  titleMax: PASTE_LIMITS.titleMax,
+  lineMax: PASTE_LIMITS.lineMax,
+  linesMax: PASTE_LIMITS.linesMax,
+  charsMax: PASTE_LIMITS.charsMax,
+  boxMax: PASTE_LIMITS.boxMax,
+  thoughtsMin: 3,
+  thoughtsMax: PASTE_LIMITS.thoughtMax,
+  instrumentsMax: 8,
+} as const;
+
+/** 3600 → "3,600". */
+export const count = (n: number) => n.toLocaleString("en-US");
 
 /** Ready to send: trimmed, empty lines dropped, within limits. Solo lines are all `both`, as the AI writes them. */
 export function cleanLyrics(lyrics: SongLyrics, isDuet: boolean): SongLyrics {
@@ -28,5 +44,7 @@ export function lyricsProblem(lyrics: SongLyrics | null): string | null {
   if (!lyrics) return "Pick or write your lyrics first";
   if (!lyrics.title.trim()) return "Give your song a title";
   if (!lyrics.lines.some((l) => l.text.trim())) return "Write at least one line";
+  const chars = lyricsChars(lyrics);
+  if (chars > LIMITS.charsMax) return `Too long for one song: ${count(chars)} of ${count(LIMITS.charsMax)} characters. Remove a few lines.`;
   return null;
 }

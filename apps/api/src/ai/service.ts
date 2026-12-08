@@ -67,6 +67,13 @@ export interface AiService {
   whoSings(input: WhoSingsInput): Promise<SongVoicesGuess | null>;
   /** Whose each line of a duet is (one part per line), from its words and what the AI knows of the song; null when unsure. */
   duetLines(input: DuetLinesInput): Promise<Part[] | null>;
+  /** The person's own lyrics in lines and sections, their words kept (POST /api/lyrics/tidy checks that). */
+  tidyLyrics(input: TidyLyricsInput): Promise<SongLyrics>;
+}
+
+export interface TidyLyricsInput {
+  text: string;
+  isDuet: boolean;
 }
 
 // ---------------- off (no AI key) ----------------
@@ -110,6 +117,10 @@ export class OffAi implements AiService {
 
   async duetLines(): Promise<Part[] | null> {
     return null;
+  }
+
+  async tidyLyrics(): Promise<SongLyrics> {
+    throw aiNotConfigured();
   }
 }
 
@@ -178,6 +189,11 @@ const WhoSingsSchema = z.object({
 
 const DuetLinesSchema = z.object({
   lines: z.array(z.object({ n: z.number().int().describe("The line's number."), part: z.enum(['male', 'female', 'both', 'unknown']) })).describe('One entry per numbered line, in order.'),
+});
+
+const TidySchema = z.object({
+  title: z.string().describe('A few words from the lyrics, usually the hook.'),
+  lines: z.array(z.object({ section: SectionKindSchema, part: PartSchema, text: z.string().describe("One sung line, in the person's own words.") })),
 });
 
 const KEY_RE = /^([A-G](?:#|b)?) (major|minor)$/;
@@ -336,6 +352,14 @@ export class LiveAi implements AiService {
       console.warn('[ai] duet-lines:', err instanceof Error ? err.message : err);
       return null;
     }
+  }
+
+  async tidyLyrics(input: TidyLyricsInput): Promise<SongLyrics> {
+    const out = await this.call({ label: 'tidy', system: P.TIDY_SYSTEM, user: P.tidyUserPrompt(input), schema: TidySchema, effort: 'low', maxTokens: 12000 });
+    const lines = out.lines
+      .map((l) => ({ section: l.section, part: input.isDuet ? l.part : ('both' as const), text: cleanText(l.text) }))
+      .filter((l) => l.text.length > 0);
+    return { title: cleanText(out.title).slice(0, 80), lines };
   }
 }
 
