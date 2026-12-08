@@ -1,6 +1,6 @@
 /** Zod request schemas. Shapes mirror the @songmate/shared types so clients can send them as-is. */
 import { z } from 'zod';
-import { GENRES, INSTRUMENTS, LANGUAGES, MOODS, RHYTHMS, SHAYARI_LANGUAGES, SHAYARI_LIMITS, SHAYARI_STYLES, SHAYARI_THEMES } from './shared.ts';
+import { GENRES, INSTRUMENTS, LANGUAGES, MOODS, PASTE_LIMITS, RHYTHMS, SHAYARI_LANGUAGES, SHAYARI_LIMITS, SHAYARI_STYLES, SHAYARI_THEMES } from './shared.ts';
 import type { ArchivedFilter, CreateSongInput, PitchSample, SaveShayariInput, SongLyrics, SuggestLyricsInput, SuggestShayariInput, VoiceProfile } from './shared.ts';
 import { isPushEndpoint } from './notify.ts';
 
@@ -20,9 +20,22 @@ export const LyricDraftLineSchema = z.object({
 });
 
 export const SongLyricsSchema = z.object({
-  title: z.string().trim().min(1).max(120),
-  lines: z.array(LyricDraftLineSchema).min(1).max(80),
+  title: z.string().trim().min(1).max(PASTE_LIMITS.titleMax),
+  lines: z
+    .array(LyricDraftLineSchema)
+    .min(1)
+    .max(PASTE_LIMITS.linesMax)
+    // ACE-Step takes 4,096 characters of lyrics with their [Section] tags.
+    .refine((lines) => lines.reduce((n, l) => n + l.text.length, 0) <= PASTE_LIMITS.charsMax, {
+      message: `Too long for one song: at most ${PASTE_LIMITS.charsMax.toLocaleString('en-US')} characters of lyrics.`,
+    }),
 }) satisfies z.ZodType<SongLyrics>;
+
+/** POST /api/lyrics/tidy: the person's own lyrics as they pasted them. */
+export const TidyLyricsBodySchema = z.object({
+  text: z.string().trim().min(1, 'Paste or type your lyrics first.').max(PASTE_LIMITS.boxMax),
+  isDuet: z.boolean(),
+});
 
 export const CreateSongInputSchema = z.object({
   thoughts: z.string().trim().min(3, 'Tell us a little more (at least 3 characters).').max(2000),

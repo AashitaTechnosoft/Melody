@@ -78,6 +78,16 @@ export class MockAi implements AiService {
   /** What duetLines answers (tests set it); null by default. */
   duetParts: Part[] | null = null;
 
+  /** What tidyLyrics answers (tests set it); by default it fails, as without an AI. */
+  tidied: SongLyrics | null = null;
+  tidyCalls = 0;
+
+  async tidyLyrics(): Promise<SongLyrics> {
+    this.tidyCalls++;
+    if (!this.tidied) throw new Error('no AI in tests');
+    return this.tidied;
+  }
+
   async duetLines(): Promise<Part[] | null> {
     return this.duetParts;
   }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AceStepClient, AceStepMusicProvider, caption, keyScale, lyricsText, parseJsonLenient, songAudioPrefix, text2musicParams } from '../src/music/acestep.ts';
+import { ACESTEP_LYRICS_MAX, AceStepClient, AceStepMusicProvider, caption, keyScale, lyricsText, parseJsonLenient, songAudioPrefix, text2musicParams } from '../src/music/acestep.ts';
 import { lyricsUserPrompt, sectionUserPrompt } from '../src/ai/prompts.ts';
 import { CreateSongInputSchema } from '../src/schemas.ts';
 import { StemSplitClient } from '../src/music/split.ts';
@@ -121,6 +121,19 @@ test('mapping: language, key, duration and lyric tags', () => {
 
   const solo = mockSongs.find((s) => !s.isDuet)!;
   assert.doesNotMatch(lyricsText(solo), / - (male|female)/);
+});
+
+test('mapping: the longest song a person can paste fits ACE-Step, voices in its tags while they fit', () => {
+  const duet = mockSongs.find((s) => s.isDuet)!;
+  // 80 lines, 3,600 characters (PASTE_LIMITS), the voice changing every line.
+  const text = 'tera mera saath rahe har pal yahan, sun le zara'.slice(0, 45);
+  const lines = Array.from({ length: 80 }, (_, i) => ({ ...duet.lines[0], id: `l${i}`, section: (i % 16 < 8 ? 'verse' : 'chorus') as 'verse' | 'chorus', part: (i % 2 ? 'female' : 'male') as 'male' | 'female', text }));
+  const long = lyricsText({ ...duet, lines });
+  assert.ok(long.length <= ACESTEP_LYRICS_MAX, `${long.length}`);
+  assert.doesNotMatch(long, / - (male|female)\]/);
+  assert.equal(long.split('\n').filter((l) => l === text).length, 80);
+  // A short duet keeps who sings in its tags.
+  assert.match(lyricsText({ ...duet, lines: lines.slice(0, 8) }), /\[Verse 1 - male\]/);
 });
 
 test('style: ghazal styles, rhythm and the light feel reach the caption and time signature', () => {

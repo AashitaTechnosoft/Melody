@@ -28,6 +28,7 @@ import type {
   Song,
   SuggestLyricsInput,
   SuggestLyricsResult,
+  TidyLyricsResult,
   SuggestShayariInput,
   SuggestShayariResult,
   Take,
@@ -541,6 +542,9 @@ export const api = {
   /** 2–5 lyric suggestions for a thought (free: only creating the song costs a credit). */
   suggestLyrics: (input: SuggestLyricsInput, signal?: AbortSignal): Promise<SuggestLyricsResult> =>
     request<SuggestLyricsResult>("POST", "/api/songs/suggest", input, { signal }),
+  /** The person's own lyrics in lines and sections, their words kept (the AI helps only with messy ones). Nothing is stored. */
+  tidyLyrics: (input: { text: string; isDuet: boolean }, signal?: AbortSignal): Promise<TidyLyricsResult> =>
+    request<TidyLyricsResult>("POST", "/api/lyrics/tidy", input, { signal }),
   /** Speech (raw audio body) to text, in the language that was spoken. `script`: how Hindi / Urdu is written (default Devanagari). Nothing is stored. */
   transcribe: (audio: Blob, signal?: AbortSignal, script?: "devanagari" | "urdu" | "auto"): Promise<string> =>
     request<{ text: string }>("POST", `/api/transcribe${script ? `?script=${script}` : ""}`, audio, { signal }).then((r) => r.text),

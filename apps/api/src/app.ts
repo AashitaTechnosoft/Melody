@@ -4,7 +4,7 @@ import type { Context } from 'hono';
 import { cors } from 'hono/cors';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
-import { bestTranspose, buildLines, HISTORY_PAGE_SIZE, newSong, relayoutSong, scoreTake, SHAYARI_LIMITS, songBpm, transposeKey } from './shared.ts';
+import { bestTranspose, buildLines, fitLyrics, HISTORY_PAGE_SIZE, keptWords, lyricsPlainText, newSong, relayoutSong, scoreTake, SHAYARI_LIMITS, songBpm, tidyLyrics, transposeKey } from './shared.ts';
 import type { CreateSongInput, Exercise, Generation, GenerationKind, ProgressPoint, Song, VoiceKind, VoiceProfile } from './shared.ts';
 import type { Config } from './config.ts';
 import { EmailTakenError, GUEST_USER_ID, sessionExpiry } from './repo.ts';
@@ -67,6 +67,7 @@ import {
   SongPartsBodySchema,
   SongPictureBodySchema,
   SuggestLyricsBodySchema,
+  TidyLyricsBodySchema,
   UpdateSongBodySchema,
   VoiceAnalyzeBodySchema,
 } from './schemas.ts';
@@ -853,6 +854,27 @@ export function createApp(deps: AppDeps) {
     const output = { suggestions: await ai.suggestLyrics(ask) };
     const generationId = await recordGeneration(c, 'lyrics', input, output, songId ?? null);
     return c.json({ ...output, generationId });
+  });
+
+  // The person's own lyrics in lines and sections, their words kept. The rules do it; the AI only when the
+  // rules can't find the song's shape (one paragraph, run-on lines), and its answer is used only if it kept
+  // the person's words. Free, and not kept in the history: nothing new was written.
+  app.post('/api/lyrics/tidy', async (c) => {
+    const { text, isDuet } = await body(c, TidyLyricsBodySchema);
+    const rules = tidyLyrics(text, isDuet);
+    if (!rules.lyrics.lines.length) throw new HttpError(422, 'no_lyrics', 'We found no lyric lines in that text.');
+    const byRules = { lyrics: rules.lyrics, report: rules.report, by: 'rules' as const };
+    if (!rules.messy || ai.mode === 'off') return c.json(byRules);
+    try {
+      const out = await ai.tidyLyrics({ text, isDuet });
+      const { lines, cut } = fitLyrics(out.lines.map((l) => ({ ...l, part: isDuet ? l.part : ('both' as const) })));
+      const lyrics = { title: out.title.trim() || rules.lyrics.title, lines };
+      if (lines.length && keptWords(text, lyrics, lyricsPlainText(rules.lyrics))) return c.json({ lyrics, report: { ...rules.report, split: 0, cut }, by: 'ai' as const });
+      console.warn('[tidy] the AI changed the words; the rules tidied them instead');
+    } catch (err) {
+      console.warn('[tidy] AI:', err instanceof Error ? err.message : err);
+    }
+    return c.json(byRules);
   });
 
   // Speaking an idea instead of typing it. The recording is not stored.

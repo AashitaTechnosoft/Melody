@@ -7,6 +7,7 @@ import {
   INSTRUMENTS,
   isHindi,
   LANGUAGES,
+  looksLikeLyrics,
   MOODS,
   newTrack,
   RHYTHMS,
@@ -19,6 +20,7 @@ import {
   type Language,
   type LyricDraftLine,
   type Mood,
+  type PasteKind,
   type Rhythm,
   type SongLyrics,
 } from "@songmate/shared";
@@ -44,7 +46,10 @@ export interface Suggestion {
 /** Everything the Create flow collects (port of apps/mobile/lib/state/create_song_form.dart). */
 export interface CreateForm {
   step: CreateStep;
+  /** The idea box: a thought, or the person's own lyrics (`readAs`). */
   thoughts: string;
+  /** How the box is read: "auto" goes by what the text looks like; the user can say which. */
+  readAs: "auto" | PasteKind;
   mood: Mood;
   genre: Genre;
   language: Language;
@@ -64,8 +69,10 @@ export interface CreateForm {
   askedFor: string | null;
   /** The suggestion in view on the pick step. */
   shown: string | null;
-  /** Lyrics typed from scratch; null until the user starts. */
+  /** Lyrics typed from scratch, or tidied from the box; null until the user starts. */
   own: SongLyrics | null;
+  /** The box text `own` was tidied from (pastedKey), so going back and on again keeps the user's edits. */
+  ownFrom: string | null;
   editing: LyricsSource | null;
   /** The lyrics the song will use. */
   picked: LyricsSource | null;
@@ -74,6 +81,7 @@ export interface CreateForm {
 export const EMPTY_FORM: CreateForm = {
   step: "idea",
   thoughts: "",
+  readAs: "auto",
   mood: "romantic",
   genre: "pop",
   language: "hindi",
@@ -89,21 +97,43 @@ export const EMPTY_FORM: CreateForm = {
   askedFor: null,
   shown: null,
   own: null,
+  ownFrom: null,
   editing: null,
   picked: null,
 };
 
 const NO_LYRICS: SongLyrics = { title: "", lines: [] };
 
-export const canSuggest = (f: CreateForm) => f.thoughts.trim().length >= LIMITS.thoughtsMin;
+/** Whether the box holds a thought or the person's own lyrics. */
+export const readsAs = (f: Pick<CreateForm, "thoughts" | "readAs">): PasteKind => (f.readAs !== "auto" ? f.readAs : looksLikeLyrics(f.thoughts) ? "lyrics" : "thought");
 
-/** A new idea text. The song is in Hindi, unless the user chose the language. */
-export const withThoughts = (f: CreateForm, thoughts: string): Partial<CreateForm> =>
-  f.languagePicked ? { thoughts } : { thoughts, language: isHindi(thoughts) ? "hindi" : EMPTY_FORM.language };
+/** A thought the AI can write lyrics from: long enough, and not longer than the API takes. */
+export const canSuggest = (f: CreateForm) => {
+  const n = f.thoughts.trim().length;
+  return n >= LIMITS.thoughtsMin && n <= LIMITS.thoughtsMax;
+};
+
+/** The box's text was replaced, not typed into: emptied, or a big change that starts differently (a paste over it). */
+function replaced(before: string, after: string): boolean {
+  const a = before.trim();
+  const b = after.trim();
+  if (!b) return true;
+  return Math.abs(b.length - a.length) > 30 && a.slice(0, 12) !== b.slice(0, 12);
+}
+
+/** A new idea text. The song is in Hindi, unless the user chose the language. Replaced text is read afresh (idea or lyrics). */
+export const withThoughts = (f: CreateForm, thoughts: string): Partial<CreateForm> => ({
+  thoughts,
+  ...(replaced(f.thoughts, thoughts) ? { readAs: "auto" as const } : {}),
+  ...(f.languagePicked ? {} : { language: isHindi(thoughts) ? "hindi" : EMPTY_FORM.language }),
+});
 
 /** The inputs the suggestions depend on. */
 export const suggestInput = (f: CreateForm) => ({ thoughts: f.thoughts.trim(), mood: f.mood, genre: f.genre, language: f.language, isDuet: f.isDuet });
 export const suggestKey = (f: CreateForm) => JSON.stringify(suggestInput(f));
+
+/** What tidied lyrics depend on: the box's text, and duet or solo (who sings each line). */
+export const pastedKey = (f: CreateForm) => JSON.stringify([f.thoughts.trim(), f.isDuet]);
 
 export function lyricsOf(f: CreateForm, source: LyricsSource | null): SongLyrics | null {
   if (source === null) return null;
@@ -188,7 +218,8 @@ export function parseForm(raw: Record<string, unknown>): CreateForm {
   const picked = typeof raw.picked === "string" ? raw.picked : null;
   return {
     ...EMPTY_FORM,
-    thoughts: text(raw.thoughts, LIMITS.thoughtsMax),
+    thoughts: text(raw.thoughts, LIMITS.boxMax),
+    readAs: oneOf(["auto", "thought", "lyrics"], raw.readAs, "auto"),
     mood: oneOf(MOODS, raw.mood, EMPTY_FORM.mood),
     genre: oneOf(GENRES, raw.genre, EMPTY_FORM.genre),
     language: oneOf(LANGUAGES, raw.language, EMPTY_FORM.language),
@@ -204,6 +235,7 @@ export function parseForm(raw: Record<string, unknown>): CreateForm {
     older: parseSuggestions(raw.older),
     askedFor: typeof raw.askedFor === "string" ? raw.askedFor : null,
     own,
+    ownFrom: own && typeof raw.ownFrom === "string" ? raw.ownFrom : null,
     picked: picked === "own" ? (own ? picked : null) : suggestions.some((s) => s.id === picked) ? picked : null,
   };
 }

@@ -18,6 +18,9 @@ export function IdeaInput({
   max = LIMITS.thoughtsMax,
   placeholder = "A rainy evening in Mumbai, the day we met…",
   script,
+  id,
+  label = "Your idea",
+  rows = 6,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -27,6 +30,9 @@ export function IdeaInput({
   placeholder?: string;
   /** How spoken Hindi / Urdu is written. Default: Hindi in Devanagari; "urdu" for Urdu script. */
   script?: SpeechScript;
+  id?: string;
+  label?: string;
+  rows?: number;
 }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const latest = useRef(value);
@@ -68,8 +74,9 @@ export function IdeaInput({
             setFull(false);
             onChange(e.target.value.slice(0, max));
           }}
-          rows={6}
-          aria-label="Your idea"
+          id={id}
+          rows={rows}
+          aria-label={label}
           placeholder={placeholder}
           className="block w-full resize-y rounded-[24px] bg-transparent p-5 pb-2 text-lg leading-relaxed placeholder:text-faint sm:p-6 sm:pb-2 sm:text-xl"
         />
