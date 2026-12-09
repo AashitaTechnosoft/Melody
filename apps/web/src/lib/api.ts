@@ -386,14 +386,24 @@ export interface MeResponse {
 export interface AuthResponse {
   token: string;
   user: ApiUser;
-  /** Google and passkey sign-ups: this browser's guest became the account (it keeps its songs). */
+  /** Google, passkey and email-code sign-ups: this browser's guest became the account (it keeps its songs). */
   guestKept?: boolean;
+  /** Email code: true when this sign-in made a new account. */
+  created?: boolean;
 }
 
 /** What the sign-in page can offer (GET /api/auth-options). */
 export interface AuthOptions {
   google: { clientId: string } | null;
   passkeys: boolean;
+  /** Sign in with a 6-digit code sent by email. Missing on older servers: treat as false. */
+  emailCode?: boolean;
+}
+
+/** POST /api/auth/email/start: where the code went and how long it works. */
+export interface EmailCodeSent {
+  sentTo: string;
+  expiresInMinutes: number;
 }
 
 /** A WebAuthn ceremony started by the server: its options go to the browser, the id comes back with the answer. */
@@ -520,6 +530,11 @@ export const api = {
   authOptions: () => request<AuthOptions>("GET", "/api/auth-options", undefined, { auth: false }),
   /** Google's ID token. Sent with this browser's guest, if any, so a new account keeps what the guest made. */
   google: (credential: string) => request<AuthResponse>("POST", "/api/auth/google", { credential }, { auth: "ifAny" }),
+  /** Emails a 6-digit code. Works for new and existing people alike. */
+  emailStart: (email: string) => request<EmailCodeSent>("POST", "/api/auth/email/start", { email }, { auth: false }),
+  /** Signs in (or makes the account) with the emailed code. Sent with this browser's guest, if any, so a new account keeps its songs. */
+  emailVerify: (input: { email: string; code: string; displayName?: string }) =>
+    request<AuthResponse>("POST", "/api/auth/email/verify", input, { auth: "ifAny" }),
   /** Signed out: a new account (email optional). Signed in: a passkey for this account. */
   passkeyRegisterOptions: <O>(input: { email?: string; displayName?: string }) =>
     request<PasskeyChallenge<O>>("POST", "/api/auth/passkey/register/options", input, { auth: "ifAny" }),
