@@ -45,7 +45,10 @@ export function SettingsScreen() {
           </Group>
         ) : (
           <Group title="Account">
-            <Row title={user.displayName || user.email || "Signed in"} sub={user.displayName ? user.email : undefined} />
+            <Row
+              title={user.displayName.trim() || user.email || "Signed in with a passkey"}
+              sub={user.displayName.trim() ? (user.email ?? "Signed in with a passkey") : undefined}
+            />
             <ButtonRow
               icon={LogOut}
               title="Sign out"

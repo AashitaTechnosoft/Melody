@@ -520,7 +520,7 @@ export const api = {
   authOptions: () => request<AuthOptions>("GET", "/api/auth-options", undefined, { auth: false }),
   /** Google's ID token. Sent with this browser's guest, if any, so a new account keeps what the guest made. */
   google: (credential: string) => request<AuthResponse>("POST", "/api/auth/google", { credential }, { auth: "ifAny" }),
-  /** With an email: a new account. Signed in: a passkey for this account. */
+  /** Signed out: a new account (email optional). Signed in: a passkey for this account. */
   passkeyRegisterOptions: <O>(input: { email?: string; displayName?: string }) =>
     request<PasskeyChallenge<O>>("POST", "/api/auth/passkey/register/options", input, { auth: "ifAny" }),
   /** A new account's session, or `{ added: true }` when the passkey went to the signed-in account. */

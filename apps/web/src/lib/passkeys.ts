@@ -14,7 +14,7 @@ export async function signInWithPasskey(): Promise<AuthResponse> {
   return api.passkeyLoginVerify(challengeId, response);
 }
 
-/** With an email: makes an account that signs in with a passkey. Signed in: adds a passkey to the account. */
+/** Signed out: makes an account that signs in with a passkey (the email is optional). Signed in: adds a passkey to the account. */
 export async function createPasskey(input: { email?: string; displayName?: string } = {}) {
   const { challengeId, options } = await api.passkeyRegisterOptions<PublicKeyCredentialCreationOptionsJSON>(input);
   const response = await startRegistration({ optionsJSON: options });
