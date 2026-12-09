@@ -3,7 +3,8 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, LogIn, Mic, PlusCircle, Settings, SlidersHorizontal, User } from "lucide-react";
+import { ChevronRight, Home, LogIn, Mic, PlusCircle, Settings, SlidersHorizontal, User } from "lucide-react";
+import type { ApiUser } from "@/lib/api";
 import { useAccount } from "@/lib/data";
 import { Logo } from "./brand";
 import { ThemeToggle } from "./ThemeToggle";
@@ -14,8 +15,10 @@ const NAV = [
   { href: "/app/search", label: "Sing", icon: Mic },
   { href: "/app/create", label: "Create", icon: PlusCircle },
   { href: "/app/tools", label: "Tools", icon: SlidersHorizontal },
-  { href: "/app/profile", label: "Profile", icon: User },
 ] as const;
+
+/** The profile is reached from the account card (sidebar) or the avatar (phone top bar), not the nav. */
+const PROFILE = "/app/profile";
 
 function isActive(path: string | null, href: string) {
   if (!path) return false;
@@ -23,8 +26,31 @@ function isActive(path: string | null, href: string) {
   // Songs and takes are opened from Sing; shayari is made on Create, and its history lives there.
   if (href === "/app/search" && ["/app/catalog", "/app/songs", "/app/takes"].some((p) => path.startsWith(p))) return true;
   if (href === "/app/create" && path.startsWith("/app/shayari")) return true;
-  if (href === "/app/profile" && path.startsWith("/app/coach")) return true;
+  if (href === PROFILE && path.startsWith("/app/coach")) return true;
   return path === href || path.startsWith(`${href}/`);
+}
+
+/** The name a user is shown by: their display name, else the start of their email. */
+function shownName(user: ApiUser): string {
+  if (user.isGuest) return "Guest singer";
+  return user.displayName.trim() || user.email?.split("@")[0] || "You";
+}
+
+/** A round badge with the first letter of the user's name (accounts have no photo yet); a person icon for guests. */
+function Avatar({ user, className }: { user: ApiUser; className?: string }) {
+  if (user.isGuest) {
+    return (
+      <span aria-hidden className={cx("grid shrink-0 place-items-center rounded-full bg-fg/[0.08] text-muted", className)}>
+        <User className="size-[55%]" strokeWidth={1.75} />
+      </span>
+    );
+  }
+  const initial = Array.from(shownName(user))[0]?.toLocaleUpperCase() ?? "?";
+  return (
+    <span aria-hidden className={cx("grid shrink-0 place-items-center rounded-full bg-accent2 font-bold text-bg select-none", className)}>
+      {initial}
+    </span>
+  );
 }
 
 const sideLink = (active: boolean) =>
@@ -37,6 +63,7 @@ function SidebarInner({ path }: { path: string | null }) {
   // Plan and credits come from GET /api/me and are shown only while billing is on.
   const { user, plan, billing, billingEnabled } = useAccount();
   const settingsActive = isActive(path, "/app/settings");
+  const profileActive = isActive(path, PROFILE);
   return (
     <div className="flex h-full flex-col">
       <div className="px-2.5 pt-1 pb-8">
@@ -62,7 +89,24 @@ function SidebarInner({ path }: { path: string | null }) {
             <p className="mt-0.5 text-xs text-muted">{plan === "pro" || billing.unlimited ? "Unlimited songs" : `${billing.dailyFreeCredits} new each day`}</p>
           </Link>
         )}
-        <div className="flex flex-col gap-0.5">
+        <div className="flex flex-col gap-0.5 border-t border-line pt-3">
+          {user && (
+            <Link
+              href={PROFILE}
+              aria-current={profileActive ? "page" : undefined}
+              className={cx(
+                "group mb-1 flex items-center gap-3 rounded-2xl px-2.5 py-2 transition-colors duration-150",
+                profileActive ? "bg-card-hover ring-1 ring-line-strong" : "bg-card hover:bg-card-hover",
+              )}
+            >
+              <Avatar user={user} className="size-10 text-[15px]" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[15px] font-semibold text-fg">{shownName(user)}</span>
+                <span className="block text-[13px] text-muted">View profile</span>
+              </span>
+              <ChevronRight className="size-4 text-faint transition-colors duration-150 group-hover:text-muted" strokeWidth={2} />
+            </Link>
+          )}
           {user?.isGuest && (
             <Link href="/signin" className={sideLink(false)}>
               <LogIn className="size-[18px] text-faint group-hover:text-muted" strokeWidth={1.75} />
@@ -86,7 +130,7 @@ function BottomInner({ path }: { path: string | null }) {
   if (path?.endsWith("/sing")) return null;
   return (
     <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-bg pb-[env(safe-area-inset-bottom)] lg:hidden">
-      <div className="mx-auto grid max-w-lg grid-cols-5">
+      <div className="mx-auto grid max-w-lg grid-cols-4">
         {NAV.map(({ href, label, icon: Icon }) => {
           const active = isActive(path, href);
           return (
@@ -121,18 +165,24 @@ export function BottomNavFallback() {
 function TopBarInner({ path }: { path: string | null }) {
   // On short phones the sing studio needs the whole screen; its back button leads out.
   const singing = path?.endsWith("/sing");
+  const { user } = useAccount();
   return (
     <header className={cx("sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line bg-bg px-4 lg:hidden [&>a]:min-h-11", singing && "max-lg:[@media(max-height:719px)]:hidden")}>
       <Logo href="/app" />
       <div className="flex items-center gap-2">
         <ThemeToggle />
-        <Link
-          href="/app/settings"
-          aria-label="Settings"
-          className="-m-1 grid size-11 place-items-center rounded-md text-muted transition-colors duration-150 hover:bg-fg/[0.05] hover:text-fg"
-        >
-          <Settings className="size-[18px]" strokeWidth={1.75} />
-        </Link>
+        {user?.isGuest && (
+          <Link href="/signin" className="flex h-11 items-center rounded-md px-2 text-[15px] font-medium text-muted transition-colors duration-150 hover:text-fg">
+            Sign in
+          </Link>
+        )}
+        {user ? (
+          <Link href={PROFILE} aria-label="Your profile" className="-m-1 grid size-11 place-items-center rounded-full">
+            <Avatar user={user} className={cx("size-[34px] text-sm", isActive(path, PROFILE) && "ring-2 ring-accent ring-offset-2 ring-offset-bg")} />
+          </Link>
+        ) : (
+          <span aria-hidden className="size-[34px]" />
+        )}
       </div>
     </header>
   );

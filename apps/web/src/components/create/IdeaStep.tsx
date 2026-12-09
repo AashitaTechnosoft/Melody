@@ -159,8 +159,8 @@ export function IdeaStep({
           value={form.isDuet}
           onChange={(isDuet) => onChange({ isDuet })}
           options={[
-            { value: true, label: "Duet" },
             { value: false, label: "Solo" },
+            { value: true, label: "Duet" },
           ]}
         />
       </Field>

@@ -86,7 +86,7 @@ export const EMPTY_FORM: CreateForm = {
   genre: "pop",
   language: "hindi",
   languagePicked: false,
-  isDuet: true,
+  isDuet: false,
   tempo: "medium",
   rhythm: "auto",
   light: false,
@@ -225,7 +225,7 @@ export function parseForm(raw: Record<string, unknown>): CreateForm {
     language: oneOf(LANGUAGES, raw.language, EMPTY_FORM.language),
     // It was seen with this language, so the text doesn't change it any more.
     languagePicked: true,
-    isDuet: raw.isDuet !== false,
+    isDuet: raw.isDuet === true,
     tempo: oneOf(["slow", "medium", "fast"], raw.tempo, EMPTY_FORM.tempo),
     rhythm: oneOf(RHYTHMS, raw.rhythm, EMPTY_FORM.rhythm),
     light: raw.light === true,
