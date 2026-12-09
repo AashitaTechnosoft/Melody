@@ -181,7 +181,7 @@ test('passkey: a taken email, a reused challenge, another site and an unknown pa
   const { call } = makeApp({ privateGuests });
   await call('POST', '/api/auth/signup', { email: 'dev@example.com', password: 'longenough' });
   assert.equal((await call('POST', '/api/auth/passkey/register/options', { email: 'dev@example.com' }, site)).status, 409);
-  assert.equal((await call('POST', '/api/auth/passkey/register/options', {}, site)).status, 400, 'a new account needs an email');
+  assert.equal((await call('POST', '/api/auth/passkey/register/options', { email: 'not-an-email' }, site)).status, 400, 'an email, if given, must be one');
   assert.equal((await call('POST', '/api/auth/passkey/login/options', {})).status, 400, 'no Origin: not from the website');
   assert.equal((await call('POST', '/api/auth/passkey/login/options', {}, { Origin: 'https://evil.example' })).status, 403);
 
@@ -251,4 +251,80 @@ test('passkey: a device guest becomes the account, keeping its songs', async () 
   assert.equal(made.json.user.id, guest.id);
   assert.equal(made.json.guestKept, true);
   assert.equal((await call('GET', '/api/songs', undefined, bearer(made.json.token))).json.length, songs);
+});
+
+test('passkey: an account with no email, only a fingerprint', async () => {
+  const { call, repo } = makeApp({ privateGuests });
+  const device = new Authenticator();
+  const o = await call('POST', '/api/auth/passkey/register/options', {}, site);
+  assert.equal(o.status, 200, JSON.stringify(o.json));
+  assert.equal(o.json.options.user.name, 'Melody singer');
+  assert.ok(o.json.options.user.id, 'a random user handle');
+  const made = await call('POST', '/api/auth/passkey/register/verify', { challengeId: o.json.challengeId, response: device.register(o.json.options) }, site);
+  assert.equal(made.status, 201, JSON.stringify(made.json));
+  assert.equal(made.json.user.email, null);
+  assert.equal(made.json.user.displayName, 'Singer');
+  assert.equal(made.json.user.isGuest, false);
+  assert.equal(made.json.guestKept, false);
+  const stored = await repo.getUser(made.json.user.id);
+  assert.equal(stored?.email, null);
+  assert.equal(stored?.isGuest, false);
+
+  // Later, the passkey signs in to the same account.
+  const signedIn = await passkeySignIn(call, device);
+  assert.equal(signedIn.status, 200, JSON.stringify(signedIn.json));
+  assert.equal(signedIn.json.user.id, made.json.user.id);
+  const me = await call('GET', '/api/me', undefined, bearer(signedIn.json.token));
+  assert.equal(me.status, 200);
+  assert.equal(me.json.user.email, null);
+
+  // A blank email counts as none, and a name is kept; two such accounts don't clash.
+  const named = await call('POST', '/api/auth/passkey/register/options', { email: '  ', displayName: 'Noor' }, site);
+  assert.equal(named.status, 200, JSON.stringify(named.json));
+  assert.equal(named.json.options.user.name, 'Noor');
+  const second = await call('POST', '/api/auth/passkey/register/verify', { challengeId: named.json.challengeId, response: new Authenticator().register(named.json.options) }, site);
+  assert.equal(second.status, 201, JSON.stringify(second.json));
+  assert.equal(second.json.user.email, null);
+  assert.equal(second.json.user.displayName, 'Noor');
+  assert.notEqual(second.json.user.id, made.json.user.id);
+
+  // The last passkey of an account with no email is its only way in: it can't be removed.
+  const auth = { ...site, ...bearer(signedIn.json.token) };
+  const keys = (await call('GET', '/api/profile/passkeys', undefined, auth)).json;
+  assert.equal(keys.length, 1);
+  const removed = await call('DELETE', `/api/profile/passkeys/${keys[0].id}`, undefined, auth);
+  assert.equal(removed.status, 409);
+  assert.equal(removed.json.error.code, 'last_passkey');
+  // With a second passkey added, one of them can go.
+  const o2 = await call('POST', '/api/auth/passkey/register/options', {}, auth);
+  assert.equal(o2.json.options.user.name, 'Singer');
+  const spare = new Authenticator();
+  assert.equal((await call('POST', '/api/auth/passkey/register/verify', { challengeId: o2.json.challengeId, response: spare.register(o2.json.options) }, auth)).status, 201);
+  assert.equal((await call('DELETE', `/api/profile/passkeys/${keys[0].id}`, undefined, auth)).status, 204);
+  assert.equal((await passkeySignIn(call, device)).status, 401);
+  assert.equal((await passkeySignIn(call, spare)).json.user.id, made.json.user.id);
+});
+
+test('passkey: a device guest becomes an account with no email, keeping its songs', async () => {
+  const { call, repo } = makeApp({ privateGuests });
+  const guest = await deviceGuest({ call });
+  const songs = (await guest.call('GET', '/api/songs')).json.length;
+  assert.ok(songs > 0);
+  const device = new Authenticator();
+  const o = await guest.call('POST', '/api/auth/passkey/register/options', { displayName: 'Kid' }, site);
+  assert.equal(o.status, 200, JSON.stringify(o.json));
+  const made = await guest.call('POST', '/api/auth/passkey/register/verify', { challengeId: o.json.challengeId, response: device.register(o.json.options) }, site);
+  assert.equal(made.status, 201, JSON.stringify(made.json));
+  assert.equal(made.json.user.id, guest.id);
+  assert.equal(made.json.guestKept, true);
+  assert.equal(made.json.user.email, null);
+  assert.equal(made.json.user.displayName, 'Kid');
+  assert.equal(made.json.user.isGuest, false);
+  assert.equal((await repo.getUser(guest.id))?.isGuest, false);
+  assert.equal((await call('GET', '/api/songs', undefined, bearer(made.json.token))).json.length, songs);
+  // The guest's own token ended with it; the passkey signs in to the account that kept the songs.
+  assert.equal((await guest.call('GET', '/api/me')).status, 401);
+  const signedIn = await passkeySignIn(call, device);
+  assert.equal(signedIn.json.user.id, guest.id);
+  assert.equal((await call('GET', '/api/songs', undefined, bearer(signedIn.json.token))).json.length, songs);
 });

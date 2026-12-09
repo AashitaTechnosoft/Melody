@@ -85,7 +85,8 @@ export const MAX_PUSH_SUBSCRIPTIONS = 10;
 
 /** A new account: a password, a Google id, a passkey (saved after), or more than one. */
 export interface NewAccount {
-  email: string;
+  /** None (null or left out) for an account that signs in with a passkey only. */
+  email?: string | null;
   passwordHash: string | null;
   displayName: string;
   googleSub?: string;
@@ -381,7 +382,7 @@ export class MemoryRepo implements Repo {
     return u && this.withStreak(u);
   }
   async createUser({ googleSub, ...input }: NewAccount) {
-    if (await this.getUserByEmail(input.email)) throw new EmailTakenError();
+    if (input.email && (await this.getUserByEmail(input.email))) throw new EmailTakenError();
     const u: UserWithSecret = {
       id: randomUUID(),
       plan: 'free',
@@ -390,6 +391,7 @@ export class MemoryRepo implements Repo {
       streakDays: 0,
       isGuest: false,
       ...input,
+      email: input.email ?? null,
     };
     this.users.set(u.id, u);
     if (googleSub) this.googleSubs.set(googleSub, u.id);
@@ -414,8 +416,8 @@ export class MemoryRepo implements Repo {
   async upgradeGuest(userId: string, { googleSub, ...input }: NewAccount) {
     const u = this.users.get(userId);
     if (!u?.isGuest || userId === GUEST_USER_ID) return undefined;
-    if (await this.getUserByEmail(input.email)) throw new EmailTakenError();
-    Object.assign(u, input, { isGuest: false });
+    if (input.email && (await this.getUserByEmail(input.email))) throw new EmailTakenError();
+    Object.assign(u, input, { email: input.email ?? null, isGuest: false });
     if (googleSub) this.googleSubs.set(googleSub, userId);
     for (const [k, s] of this.sessions) if (s.userId === userId) this.sessions.delete(k);
     return this.publicUser(u);

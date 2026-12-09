@@ -130,6 +130,10 @@ const OPEN_PATH = /^\/api\/(auth\/(signup|login|logout|guest|google|passkey\/(re
 const SIGNUP_PATH = /^\/api\/auth\/(signup|google|passkey\/(register|login)\/(options|verify))\/?$/;
 /** How long a passkey prompt may stay open. */
 const PASSKEY_CHALLENGE_MS = 5 * 60_000;
+/** The name a passkey is saved under on the device when its new account has no email and no name. */
+const PASSKEY_DEFAULT_LABEL = 'Melody singer';
+/** The display name of an account made with a passkey and no name (or email) to go by. */
+const PASSKEY_DEFAULT_NAME = 'Singer';
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
 /** The largest saved Create form: far more than one idea needs, with all its lyrics. */
 const MAX_IDEA_BYTES = 256 * 1024;
@@ -605,24 +609,27 @@ export function createApp(deps: AppDeps) {
     return user && !user.isGuest ? user : undefined;
   };
 
-  // Start adding a passkey: to the signed-in account, or (with an email) for a new account.
+  // Start adding a passkey: to the signed-in account, or for a new account (with an email or without
+  // one: then the passkey is the only way into the account).
   app.post('/api/auth/passkey/register/options', async (c) => {
     const b = await body(c, PasskeyRegisterOptionsBodySchema);
     await limitPerAddress(c, 'passkey', 120);
     const { rpID } = passkeySite(c);
     const account = await accountOf(c);
-    if (!account) {
-      if (!b.email) throw new HttpError(400, 'email_required', 'Enter your email to make an account with a passkey.');
+    if (!account && b.email) {
       const taken = await repo.getUserByEmail(b.email);
       if (taken && !taken.isGuest) throw new HttpError(409, 'email_taken', 'An account with this email already exists. Sign in instead.');
     }
     const existing = account ? await repo.listPasskeys(account.id) : [];
-    const userName = account?.email ?? b.email!;
+    // What the device shows the passkey as.
+    const userName = account ? (account.email ?? account.displayName) : (b.email ?? b.displayName ?? PASSKEY_DEFAULT_LABEL);
     const options = await generateRegistrationOptions({
       rpName: 'Melody',
       rpID,
       userName,
       userDisplayName: account?.displayName ?? b.displayName ?? userName,
+      // A new account's id isn't known yet: the library makes a random user handle. Sign-in finds the
+      // account by the credential id, not by this handle.
       ...(account ? { userID: new TextEncoder().encode(account.id) } : {}),
       attestationType: 'none',
       excludeCredentials: existing.map((p) => ({ id: p.id, transports: p.transports })),
@@ -633,7 +640,7 @@ export function createApp(deps: AppDeps) {
       id: challengeId,
       challenge: options.challenge,
       purpose: 'register',
-      ...(account ? { userId: account.id } : { email: b.email!, ...(b.displayName ? { displayName: b.displayName } : {}) }),
+      ...(account ? { userId: account.id } : { ...(b.email ? { email: b.email } : {}), ...(b.displayName ? { displayName: b.displayName } : {}) }),
       expiresAt: new Date(Date.now() + PASSKEY_CHALLENGE_MS),
     });
     return c.json({ challengeId, options });
@@ -673,7 +680,9 @@ export function createApp(deps: AppDeps) {
       await repo.savePasskey(passkey(ch.userId));
       return c.json({ added: true }, 201);
     }
-    const r = await signInOrCreate(c, undefined, { email: ch.email!, passwordHash: null, displayName: ch.displayName ?? ch.email!.split('@')[0] });
+    // No email: the account signs in with this passkey only (email and password both null).
+    const displayName = ch.displayName ?? ch.email?.split('@')[0] ?? PASSKEY_DEFAULT_NAME;
+    const r = await signInOrCreate(c, undefined, { email: ch.email ?? null, passwordHash: null, displayName });
     await repo.savePasskey(passkey(r.user.id));
     return c.json(r, 201);
   });
@@ -726,7 +735,15 @@ export function createApp(deps: AppDeps) {
 
   app.delete('/api/profile/passkeys/:id', async (c) => {
     const account = await accountOf(c);
-    if (!account || !(await repo.deletePasskey(account.id, c.req.param('id')))) throw notFound('Passkey', c.req.param('id'));
+    const id = c.req.param('id');
+    // An account with no email has no password or Google either: its last passkey is the only way in.
+    if (account && !account.email) {
+      const keys = await repo.listPasskeys(account.id);
+      if (keys.length === 1 && keys[0].id === id) {
+        throw new HttpError(409, 'last_passkey', 'This passkey is the only way into your account, because it has no email. Add another passkey before removing this one.');
+      }
+    }
+    if (!account || !(await repo.deletePasskey(account.id, id))) throw notFound('Passkey', id);
     return c.body(null, 204);
   });
 
