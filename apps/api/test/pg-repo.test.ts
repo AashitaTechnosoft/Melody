@@ -99,6 +99,37 @@ test('passkey-only accounts: no email and no password, new or from a device gues
   assert.equal(await repo.userIdForSession('t-pk-guest'), undefined, 'guest sessions end');
 });
 
+test('email codes: used once, replaced by a new one, gone after too many wrong tries or once expired', opts, async () => {
+  const soon = () => new Date(Date.now() + 60_000);
+  await repo.saveEmailCode('code@example.test', 'aa11', soon());
+  assert.equal(await repo.useEmailCode('code@example.test', 'bb22', 3), false, 'wrong code');
+  assert.equal(await repo.useEmailCode('other@example.test', 'aa11', 3), false, 'another email');
+  assert.equal(await repo.useEmailCode('CODE@example.test', 'aa11', 3), true, 'any case of the email');
+  assert.equal(await repo.useEmailCode('code@example.test', 'aa11', 3), false, 'used once');
+
+  // A new code replaces the old one, and its tries start over.
+  await repo.saveEmailCode('code@example.test', 'cc33', soon());
+  assert.equal(await repo.useEmailCode('code@example.test', 'ffff', 3), false);
+  assert.equal(await repo.useEmailCode('code@example.test', 'ffff', 3), false);
+  await repo.saveEmailCode('code@example.test', 'dd44', soon());
+  assert.equal(await repo.useEmailCode('code@example.test', 'cc33', 3), false, 'the old code no longer works');
+  assert.equal(await repo.useEmailCode('code@example.test', 'ffff', 3), false);
+  assert.equal(await repo.useEmailCode('code@example.test', 'dd44', 3), true, 'two wrong tries of three leave it');
+
+  await repo.saveEmailCode('code@example.test', 'ee55', soon());
+  for (let i = 0; i < 3; i++) assert.equal(await repo.useEmailCode('code@example.test', 'ffff', 3), false);
+  assert.equal(await repo.useEmailCode('code@example.test', 'ee55', 3), false, 'gone after 3 wrong tries');
+  assert.equal((await pool.query("select 1 from email_codes where email = 'code@example.test'")).rowCount, 0);
+
+  await repo.saveEmailCode('late@example.test', 'aa11', new Date(Date.now() - 1000));
+  assert.equal(await repo.useEmailCode('late@example.test', 'aa11', 3), false, 'expired');
+  assert.equal((await pool.query("select 1 from email_codes where email = 'late@example.test'")).rowCount, 0, 'and removed');
+  // Expired codes are cleared when a new one is saved.
+  await repo.saveEmailCode('late@example.test', 'aa11', new Date(Date.now() - 1000));
+  await repo.saveEmailCode('fresh@example.test', 'aa11', soon());
+  assert.equal((await pool.query("select 1 from email_codes where email = 'late@example.test'")).rowCount, 0);
+});
+
 test('device guests: created, upgraded once (email taken is refused), seen, swept and deleted with their rows', opts, async () => {
   const g = await repo.createGuest();
   assert.equal(g.isGuest, true);

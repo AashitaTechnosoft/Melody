@@ -17,7 +17,7 @@ import type { Ffmpeg } from '../src/tools/audio.ts';
 export const BASE = 'http://test.local';
 
 export function makeApp(
-  opts: { ai?: AiService; transcribe?: Transcriber; provider?: MusicProvider; songs?: Song[]; maxAudioBytes?: number; now?: () => Date; shifter?: AudioShifter; privateGuests?: Parameters<typeof createApp>[0]['privateGuests']; maxPerUser?: { songs: number; takes: number }; push?: Notifier; google?: Parameters<typeof createApp>[0]['google']; passkeyOrigins?: string[]; ffmpeg?: Ffmpeg } = {},
+  opts: { ai?: AiService; transcribe?: Transcriber; provider?: MusicProvider; songs?: Song[]; maxAudioBytes?: number; now?: () => Date; shifter?: AudioShifter; privateGuests?: Parameters<typeof createApp>[0]['privateGuests']; maxPerUser?: { songs: number; takes: number }; push?: Notifier; google?: Parameters<typeof createApp>[0]['google']; passkeyOrigins?: string[]; ffmpeg?: Ffmpeg; mailer?: Parameters<typeof createApp>[0]['mailer']; clientIp?: Parameters<typeof createApp>[0]['clientIp'] } = {},
 ) {
   const repo = new MemoryRepo({ songs: opts.songs ?? [] }, opts.now);
   const provider = opts.provider ?? new MockMusicProvider(BASE, 120);
@@ -27,7 +27,7 @@ export function makeApp(
   const stemVariants = opts.shifter ? new StemVariants(storage, opts.shifter) : undefined;
   // Photo videos only with an ffmpeg (a fake one in most tests); without one POST /api/photo-videos is a 503.
   const photoVideos = opts.ffmpeg ? new PhotoVideoMaker({ repo, storage, ffmpeg: opts.ffmpeg }) : undefined;
-  const app = createApp({ repo, ai, transcribe: opts.transcribe, jobs, config: { aiMode: ai.mode === 'live' ? 'live' : 'off', musicProvider: 'mock' }, storage, maxAudioBytes: opts.maxAudioBytes, now: opts.now, stemVariants, privateGuests: opts.privateGuests, maxPerUser: opts.maxPerUser, push: opts.push, google: opts.google, passkeyOrigins: opts.passkeyOrigins, photoVideos });
+  const app = createApp({ repo, ai, transcribe: opts.transcribe, jobs, config: { aiMode: ai.mode === 'live' ? 'live' : 'off', musicProvider: 'mock' }, storage, maxAudioBytes: opts.maxAudioBytes, now: opts.now, stemVariants, privateGuests: opts.privateGuests, maxPerUser: opts.maxPerUser, push: opts.push, google: opts.google, passkeyOrigins: opts.passkeyOrigins, photoVideos, mailer: opts.mailer, clientIp: opts.clientIp });
   const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
     const res = await app.request(path, {
       method,

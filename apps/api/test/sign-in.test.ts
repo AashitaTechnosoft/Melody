@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomBytes, sign, type JsonWebKey } from 'node:crypto';
 import { isoCBOR } from '@simplewebauthn/server/helpers';
 import { GoogleVerifier } from '../src/google.ts';
+import { codeEmail, loadMailer, logMailer, type CodeEmail, type Mailer } from '../src/email-code.ts';
 import { mockSongs } from '../src/shared.ts';
 import { mockAudioUrls } from '../src/music/mock.ts';
 import { BASE, deviceGuest, makeApp } from './helpers.ts';
@@ -32,9 +33,9 @@ function googleKeys() {
 }
 
 test('auth options: Google only when it is set up', async () => {
-  assert.deepEqual((await makeApp({ privateGuests }).call('GET', '/api/auth-options')).json, { google: null, passkeys: true });
+  assert.deepEqual((await makeApp({ privateGuests }).call('GET', '/api/auth-options')).json, { google: null, passkeys: true, emailCode: false });
   const { google } = googleKeys();
-  assert.deepEqual((await makeApp({ privateGuests, google }).call('GET', '/api/auth-options')).json, { google: { clientId: CLIENT_ID }, passkeys: true });
+  assert.deepEqual((await makeApp({ privateGuests, google }).call('GET', '/api/auth-options')).json, { google: { clientId: CLIENT_ID }, passkeys: true, emailCode: false });
   assert.equal((await makeApp({ privateGuests }).call('POST', '/api/auth/google', { credential: 'x'.repeat(40) })).status, 503);
 });
 
@@ -327,4 +328,247 @@ test('passkey: a device guest becomes an account with no email, keeping its song
   const signedIn = await passkeySignIn(call, device);
   assert.equal(signedIn.json.user.id, guest.id);
   assert.equal((await call('GET', '/api/songs', undefined, bearer(signedIn.json.token))).json.length, songs);
+});
+
+// ---------- a code sent by email ----------
+
+/** Catches the emails instead of sending them. */
+function fakeMailer(fail = false) {
+  const sent: CodeEmail[] = [];
+  const mailer: Mailer = {
+    name: 'test',
+    async send(msg) {
+      if (fail) throw new Error('mail server down');
+      sent.push(msg);
+    },
+  };
+  return { mailer, sent, code: () => sent.at(-1)!.code };
+}
+
+/** A code sent to `email`, then signed in (or up) with it. */
+async function emailSignIn(call: ReturnType<typeof makeApp>['call'], mail: ReturnType<typeof fakeMailer>, email: string, headers: Record<string, string> = {}, extra: Record<string, unknown> = {}) {
+  const start = await call('POST', '/api/auth/email/start', { email }, headers);
+  assert.equal(start.status, 200, JSON.stringify(start.json));
+  return call('POST', '/api/auth/email/verify', { email, code: mail.code(), ...extra }, headers);
+}
+
+test('email code: auth options say whether it is on', async () => {
+  const { mailer } = fakeMailer();
+  assert.deepEqual((await makeApp({ privateGuests, mailer }).call('GET', '/api/auth-options')).json, { google: null, passkeys: true, emailCode: true });
+  assert.equal((await makeApp({ privateGuests }).call('GET', '/api/auth-options')).json.emailCode, false);
+});
+
+test('email code: makes the account once, then signs in to it', async () => {
+  const mail = fakeMailer();
+  const { call } = makeApp({ privateGuests, mailer: mail.mailer });
+  const start = await call('POST', '/api/auth/email/start', { email: ' Asha.K@Example.com ' });
+  assert.equal(start.status, 200);
+  assert.deepEqual(start.json, { sentTo: 'asha.k@example.com', expiresInMinutes: 10 });
+  const msg = mail.sent[0]!;
+  assert.equal(msg.to, 'asha.k@example.com');
+  assert.match(msg.code, /^\d{6}$/);
+  assert.equal(msg.subject, `${msg.code} is your Melody code`);
+  assert.ok(msg.text.includes(msg.code) && msg.html.includes(msg.code));
+
+  const made = await call('POST', '/api/auth/email/verify', { email: 'asha.k@example.com', code: msg.code });
+  assert.equal(made.status, 201, JSON.stringify(made.json));
+  assert.deepEqual(Object.keys(made.json).sort(), ['created', 'guestKept', 'token', 'user']);
+  assert.equal(made.json.created, true);
+  assert.equal(made.json.guestKept, false);
+  assert.equal(made.json.user.email, 'asha.k@example.com');
+  assert.equal(made.json.user.displayName, 'asha.k');
+  assert.equal(made.json.user.isGuest, false);
+  assert.equal((await call('GET', '/api/me', undefined, bearer(made.json.token))).status, 200);
+
+  // A code works once.
+  const again = await call('POST', '/api/auth/email/verify', { email: 'asha.k@example.com', code: msg.code });
+  assert.equal(again.status, 401);
+  assert.equal(again.json.error.code, 'code_invalid');
+  assert.equal(again.json.error.message, 'That code is wrong or has expired. Check the email, or send a new code.');
+
+  // The same email later: the same account, and a given name doesn't rename it.
+  const back = await emailSignIn(call, mail, 'ASHA.K@example.com', {}, { displayName: 'Someone else' });
+  assert.equal(back.status, 200, JSON.stringify(back.json));
+  assert.equal(back.json.created, false);
+  assert.equal(back.json.user.id, made.json.user.id);
+  assert.equal(back.json.user.displayName, 'asha.k');
+
+  // A name given when making the account is used; a blank one counts as none.
+  assert.equal((await emailSignIn(call, mail, 'noor@example.com', {}, { displayName: 'Noor' })).json.user.displayName, 'Noor');
+  assert.equal((await emailSignIn(call, mail, 'zed@example.com', {}, { displayName: '  ' })).json.user.displayName, 'zed');
+});
+
+test('email code: an account made with a password (or Google) signs in to the same account', async () => {
+  const mail = fakeMailer();
+  const { google, token } = googleKeys();
+  const { call } = makeApp({ privateGuests, mailer: mail.mailer, google });
+  const pw = await call('POST', '/api/auth/signup', { email: 'ravi@example.com', password: 'longenough', displayName: 'Ravi' });
+  assert.equal(pw.status, 201);
+  const r = await emailSignIn(call, mail, 'ravi@example.com');
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.user.id, pw.json.user.id);
+  assert.equal(r.json.user.displayName, 'Ravi');
+  assert.equal(r.json.created, false);
+  assert.equal(r.json.guestKept, false);
+  // The password still works too.
+  assert.equal((await call('POST', '/api/auth/login', { email: 'ravi@example.com', password: 'longenough' })).json.user.id, pw.json.user.id);
+
+  const g = await call('POST', '/api/auth/google', { credential: token({ sub: 'g-9', email: 'gita@example.com', name: 'Gita' }) });
+  const byCode = await emailSignIn(call, mail, 'gita@example.com');
+  assert.equal(byCode.status, 200);
+  assert.equal(byCode.json.user.id, g.json.user.id);
+
+  // Signing in from a device guest leaves the guest as it is.
+  const guest = await deviceGuest({ call });
+  const fromGuest = await emailSignIn(call, mail, 'ravi@example.com', guest.headers);
+  assert.equal(fromGuest.status, 200);
+  assert.equal(fromGuest.json.user.id, pw.json.user.id);
+  assert.equal(fromGuest.json.guestKept, false);
+  assert.equal((await guest.call('GET', '/api/me')).status, 200);
+});
+
+test('email code: a device guest becomes the account, keeping its songs', async () => {
+  const mail = fakeMailer();
+  const { call, repo } = makeApp({ privateGuests, mailer: mail.mailer });
+  const guest = await deviceGuest({ call });
+  const songs = (await guest.call('GET', '/api/songs')).json.length;
+  assert.ok(songs > 0);
+  const up = await emailSignIn(call, mail, 'kid@example.com', guest.headers);
+  assert.equal(up.status, 201, JSON.stringify(up.json));
+  assert.equal(up.json.user.id, guest.id);
+  assert.equal(up.json.guestKept, true);
+  assert.equal(up.json.created, true);
+  assert.equal(up.json.user.isGuest, false);
+  assert.equal(up.json.user.email, 'kid@example.com');
+  assert.equal((await repo.getUser(guest.id))?.isGuest, false);
+  assert.equal((await call('GET', '/api/songs', undefined, bearer(up.json.token))).json.length, songs);
+});
+
+test('email code: open without a token, and a dead token does not get in the way', async () => {
+  const mail = fakeMailer();
+  const { call } = makeApp({ privateGuests, mailer: mail.mailer });
+  // Private-guest server, no token at all.
+  const made = await emailSignIn(call, mail, 'open@example.com');
+  assert.equal(made.status, 201, JSON.stringify(made.json));
+  // A session that ended (signed out) is ignored on both steps.
+  const dead = bearer(made.json.token);
+  assert.equal((await call('POST', '/api/auth/logout', undefined, dead)).status, 204);
+  assert.equal((await call('GET', '/api/me', undefined, dead)).status, 401);
+  const back = await emailSignIn(call, mail, 'open@example.com', dead);
+  assert.equal(back.status, 200, JSON.stringify(back.json));
+  assert.equal(back.json.user.id, made.json.user.id);
+  const fresh = await emailSignIn(call, mail, 'other@example.com', { Authorization: 'Bearer not-a-real-token' });
+  assert.equal(fresh.status, 201, JSON.stringify(fresh.json));
+});
+
+test('email code: 5 wrong codes and the code is gone; a new code replaces the old one', async () => {
+  const mail = fakeMailer();
+  const { call } = makeApp({ privateGuests, mailer: mail.mailer });
+  const email = 'tries@example.com';
+  await call('POST', '/api/auth/email/start', { email });
+  const right = mail.code();
+  const wrong = String((Number(right) + 1) % 1_000_000).padStart(6, '0');
+  for (let i = 0; i < 4; i++) assert.equal((await call('POST', '/api/auth/email/verify', { email, code: wrong })).status, 401);
+  // Not 6 digits: refused, but no try used up.
+  assert.equal((await call('POST', '/api/auth/email/verify', { email, code: '12345' })).status, 401);
+  assert.equal((await call('POST', '/api/auth/email/verify', { email, code: `${right.slice(0, 3)} ${right.slice(3)}` })).status, 201, 'spaces are ignored; 4 wrong tries still leave the code');
+
+  await call('POST', '/api/auth/email/start', { email });
+  const second = mail.code();
+  const wrong2 = String((Number(second) + 1) % 1_000_000).padStart(6, '0');
+  for (let i = 0; i < 5; i++) {
+    const r = await call('POST', '/api/auth/email/verify', { email, code: wrong2 });
+    assert.equal(r.status, 401);
+    assert.equal(r.json.error.code, 'code_invalid');
+  }
+  assert.equal((await call('POST', '/api/auth/email/verify', { email, code: second })).status, 401, 'gone after 5 wrong tries');
+
+  await call('POST', '/api/auth/email/start', { email });
+  const old = mail.code();
+  await call('POST', '/api/auth/email/start', { email });
+  const newer = mail.code();
+  if (old !== newer) assert.equal((await call('POST', '/api/auth/email/verify', { email, code: old })).status, 401, 'the old code no longer works');
+  assert.equal((await call('POST', '/api/auth/email/verify', { email, code: newer })).status, 200);
+});
+
+test('email code: works for 10 minutes', async () => {
+  const mail = fakeMailer();
+  let t = Date.parse('2026-12-09T10:00:00Z');
+  const { call } = makeApp({ privateGuests, mailer: mail.mailer, now: () => new Date(t) });
+  await call('POST', '/api/auth/email/start', { email: 'late@example.com' });
+  t += 9 * 60_000;
+  const inTime = mail.code();
+  await call('POST', '/api/auth/email/start', { email: 'late2@example.com' });
+  t += 10 * 60_000 + 1000;
+  assert.equal((await call('POST', '/api/auth/email/verify', { email: 'late2@example.com', code: mail.code() })).status, 401, 'expired');
+  // late@ was sent 19 minutes ago: expired too; a fresh one works.
+  assert.equal((await call('POST', '/api/auth/email/verify', { email: 'late@example.com', code: inTime })).status, 401);
+  const r = await emailSignIn(call, mail, 'late@example.com');
+  assert.equal(r.status, 201);
+
+  await call('POST', '/api/auth/email/start', { email: 'quick@example.com' });
+  t += 9 * 60_000 + 59_000;
+  assert.equal((await call('POST', '/api/auth/email/verify', { email: 'quick@example.com', code: mail.code() })).status, 201, 'still good just before 10 minutes');
+});
+
+test('email code: at most 5 codes per email an hour', async () => {
+  const mail = fakeMailer();
+  const { call } = makeApp({ privateGuests, mailer: mail.mailer });
+  for (let i = 0; i < 5; i++) assert.equal((await call('POST', '/api/auth/email/start', { email: 'spam@example.com' })).status, 200);
+  const r = await call('POST', '/api/auth/email/start', { email: 'SPAM@example.com' });
+  assert.equal(r.status, 429);
+  assert.equal(r.json.error.code, 'too_many_requests');
+  assert.equal(mail.sent.length, 5);
+  assert.equal((await call('POST', '/api/auth/email/start', { email: 'someone@example.com' })).status, 200, 'other emails are not held up');
+});
+
+test('email code: limited per network address on public servers', async () => {
+  const mail = fakeMailer();
+  const { call } = makeApp({ privateGuests, mailer: mail.mailer, clientIp: (h) => h.get('x-real-ip') ?? undefined });
+  const start = (n: number) => call('POST', '/api/auth/email/start', { email: `p${n}@example.com` }, { 'X-Real-IP': '203.0.113.7' });
+  for (let i = 0; i < 20; i++) assert.equal((await start(i)).status, 200);
+  assert.equal((await start(99)).status, 429);
+});
+
+test('email code: bad email, mail that fails, and off without a mailer', async () => {
+  const mail = fakeMailer();
+  const { call } = makeApp({ privateGuests, mailer: mail.mailer });
+  const bad = await call('POST', '/api/auth/email/start', { email: 'not-an-email' });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.json.error.details[0].message, 'Enter a valid email address.');
+
+  const down = makeApp({ privateGuests, mailer: fakeMailer(true).mailer });
+  const failed = await down.call('POST', '/api/auth/email/start', { email: 'a@example.com' });
+  assert.equal(failed.status, 502);
+  assert.equal(failed.json.error.code, 'email_not_sent');
+
+  // Production with no mail service: no mailer, so email codes are off.
+  assert.equal(loadMailer({}, { production: true }), undefined);
+  const off = makeApp({ privateGuests, mailer: loadMailer({}, { production: true }) });
+  assert.equal((await off.call('GET', '/api/auth-options')).json.emailCode, false);
+  for (const path of ['/api/auth/email/start', '/api/auth/email/verify']) {
+    const r = await off.call('POST', path, { email: 'a@example.com', code: '123456' });
+    assert.equal(r.status, 404, path);
+    assert.equal(r.json.error.code, 'email_code_off');
+  }
+});
+
+test('email code: mailers from the environment', async () => {
+  const gmail = 'smtps://name%40gmail.com:abcdabcdabcdabcd@smtp.gmail.com:465';
+  assert.equal(loadMailer({ SMTP_URL: gmail }, { production: true })?.name, 'SMTP (smtp.gmail.com:465)');
+  assert.ok(!loadMailer({ SMTP_URL: gmail }, { production: true })?.name.includes('abcd'), 'no password in the name');
+  assert.equal(loadMailer({ RESEND_API_KEY: 're_x' }, { production: true })?.name, 'Resend');
+  assert.equal(loadMailer({ SMTP_URL: gmail, RESEND_API_KEY: 're_x' }, { production: false })?.name, 'SMTP (smtp.gmail.com:465)');
+  assert.match(loadMailer({}, { production: false })?.name ?? '', /^log/);
+
+  // The log mailer prints the code, for local testing.
+  const lines: string[] = [];
+  const log = console.log;
+  console.log = (...a: unknown[]) => void lines.push(a.join(' '));
+  try {
+    await logMailer().send(codeEmail('x@y.com', '123456'));
+  } finally {
+    console.log = log;
+  }
+  assert.deepEqual(lines, ['[mail] code for x@y.com: 123456']);
 });
