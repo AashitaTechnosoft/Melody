@@ -622,8 +622,12 @@ export function createApp(deps: AppDeps) {
     const found = await repo.getUserByEmail(b.email);
     let existing: User | undefined;
     if (found && !found.isGuest) {
-      const { passwordHash: _, ...u } = found;
+      const { passwordHash, ...u } = found;
       existing = u;
+      // Nobody checked the email when the password was set: someone else may have made the account
+      // with it. The code proves the email is this person's, so the password and every session go
+      // (and with them anyone else's way in). Codes sign them in from now on.
+      if (passwordHash) await repo.dropPassword(u.id);
     }
     const r = await signInOrCreate(c, existing, { email: b.email, passwordHash: null, displayName: b.displayName ?? b.email.split('@')[0] });
     return c.json(r, r.created ? 201 : 200);

@@ -56,6 +56,10 @@ test('Google ids, passkeys and passkey challenges', opts, async () => {
   const e = await repo.createUser({ email: 'mail@example.test', passwordHash: 'h', displayName: 'M' });
   await repo.linkGoogle(e.id, 'sub-2');
   assert.equal((await repo.getUserByGoogleSub('sub-2'))?.id, e.id);
+  await repo.createSession('t-e', e.id, new Date(Date.now() + 60_000));
+  await repo.dropPassword(e.id);
+  assert.equal((await repo.getUserByEmail('mail@example.test'))?.passwordHash, null);
+  assert.equal(await repo.userIdForSession('t-e'), undefined);
   assert.equal(await repo.getUserByGoogleSub('nobody'), undefined);
   const guest = await repo.createGuest();
   assert.equal((await repo.upgradeGuest(guest.id, { email: 'gg@example.test', passwordHash: null, displayName: 'GG', googleSub: 'sub-3' }))?.isGuest, false);

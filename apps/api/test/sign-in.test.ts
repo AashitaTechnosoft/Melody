@@ -410,8 +410,15 @@ test('email code: an account made with a password (or Google) signs in to the sa
   assert.equal(r.json.user.displayName, 'Ravi');
   assert.equal(r.json.created, false);
   assert.equal(r.json.guestKept, false);
-  // The password still works too.
-  assert.equal((await call('POST', '/api/auth/login', { email: 'ravi@example.com', password: 'longenough' })).json.user.id, pw.json.user.id);
+  // Nobody checked the email when the password was set, so the code (which does) ends it: the
+  // password and the sessions it opened are gone; the code's own session works.
+  assert.equal((await call('POST', '/api/auth/login', { email: 'ravi@example.com', password: 'longenough' })).status, 401);
+  assert.equal((await call('GET', '/api/me', undefined, bearer(pw.json.token))).status, 401);
+  assert.equal((await call('GET', '/api/me', undefined, bearer(r.json.token))).json.user.id, pw.json.user.id);
+  // Later code sign-ins (no password left) leave other sessions alone.
+  const later = await emailSignIn(call, mail, 'ravi@example.com');
+  assert.equal(later.json.user.id, pw.json.user.id);
+  assert.equal((await call('GET', '/api/me', undefined, bearer(r.json.token))).status, 200);
 
   const g = await call('POST', '/api/auth/google', { credential: token({ sub: 'g-9', email: 'gita@example.com', name: 'Gita' }) });
   const byCode = await emailSignIn(call, mail, 'gita@example.com');

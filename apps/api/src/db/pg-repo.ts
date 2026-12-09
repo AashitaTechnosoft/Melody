@@ -276,6 +276,13 @@ export class PgRepo implements Repo {
     await this.pool.query('update users set google_sub = $2 where id = $1', [userId, sub]);
   }
 
+  async dropPassword(userId: string) {
+    await this.tx(async (c) => {
+      await c.query('update users set password_hash = null where id = $1', [userId]);
+      await c.query('delete from sessions where user_id = $1', [userId]);
+    });
+  }
+
   async savePasskey(p: Omit<Passkey, 'createdAt' | 'lastUsedAt'>) {
     await this.pool.query('insert into passkeys (id, user_id, public_key, counter, transports) values ($1, $2, $3, $4, $5)', [
       p.id,

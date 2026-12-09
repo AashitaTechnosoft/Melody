@@ -175,6 +175,8 @@ export interface Repo {
   getUserByGoogleSub(sub: string): Promise<User | undefined>;
   /** Lets the account sign in with Google from now on. */
   linkGoogle(userId: string, sub: string): Promise<void>;
+  /** Removes the account's password and ends all its sessions: whoever set that password can't get in any more. */
+  dropPassword(userId: string): Promise<void>;
   savePasskey(passkey: Omit<Passkey, 'createdAt' | 'lastUsedAt'>): Promise<void>;
   getPasskey(id: string): Promise<Passkey | undefined>;
   listPasskeys(userId: string): Promise<Passkey[]>;
@@ -437,6 +439,11 @@ export class MemoryRepo implements Repo {
   async linkGoogle(userId: string, sub: string) {
     for (const [k, v] of this.googleSubs) if (v === userId) this.googleSubs.delete(k);
     this.googleSubs.set(sub, userId);
+  }
+  async dropPassword(userId: string) {
+    const u = this.users.get(userId);
+    if (u) u.passwordHash = null;
+    for (const [k, s] of this.sessions) if (s.userId === userId) this.sessions.delete(k);
   }
   async savePasskey(p: Omit<Passkey, 'createdAt' | 'lastUsedAt'>) {
     this.passkeys.set(p.id, { ...p, publicKey: new Uint8Array(p.publicKey), transports: [...p.transports], createdAt: this.now().toISOString(), lastUsedAt: null });
