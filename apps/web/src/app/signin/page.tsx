@@ -5,13 +5,14 @@ import { PageSkeleton } from "@/components/ui";
 
 export const metadata: Metadata = { title: "Sign in" };
 
-type SP = { mode?: string | string[]; next?: string | string[] };
+// `?mode=signup` links land here too: one screen signs in and makes accounts.
+type SP = { next?: string | string[] };
 
 export default function Page({ searchParams }: { searchParams: Promise<SP> }) {
   return (
     <Suspense fallback={<PageSkeleton />}>
       {searchParams.then((sp) => (
-        <AuthScreen initialMode={sp.mode === "signup" ? "signup" : "login"} next={typeof sp.next === "string" ? sp.next : undefined} />
+        <AuthScreen next={typeof sp.next === "string" ? sp.next : undefined} />
       ))}
     </Suspense>
   );
