@@ -10,6 +10,7 @@ import { cacheSong, keys, useVoiceProfile } from "@/lib/data";
 import { invalidate } from "@/lib/query";
 import { cap, formatShift, groupSections, isCatalog, keyAfter, melodyRange, nextPart, SECTION_LABEL, songHref, styleLabel, suggestedTranspose, voiceTypeLabel } from "@/lib/songs";
 import { WithSong } from "@/components/WithSong";
+import { rememberJob } from "@/components/songs/generation";
 import { Button, Card, LinkButton, Notice, PageHeader, PartDot, PartTag, cx } from "@/components/ui";
 
 const ADDABLE: SectionKind[] = ["verse", "prechorus", "chorus", "bridge", "outro"];
@@ -166,6 +167,7 @@ function Editor({ song }: { song: Song }) {
     try {
       if (!(await flush())) return;
       const { jobId } = await api.generate(song.id);
+      rememberJob(song.id, jobId);
       invalidate(keys.songs, keys.song(song.id));
       router.push(`/app/songs/${song.id}/generating?job=${encodeURIComponent(jobId)}`);
     } catch (err) {

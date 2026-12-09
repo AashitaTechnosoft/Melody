@@ -13,33 +13,7 @@ import { SongCover } from "@/components/brand";
 import { MusicScene } from "@/components/site/MusicScene";
 import { Button, LinkButton, Notice, cx } from "@/components/ui";
 import { NotifyWhenReady } from "@/components/pwa/Notifications";
-
-interface Step {
-  id: string;
-  label: string;
-}
-
-/** Every job step in the order the server runs them. `converting_voice` is sent for own-voice songs. */
-const JOB_ORDER: readonly string[] = ["downloading", "composing", "recording_voices", "splitting_parts", "converting_voice", "done"];
-
-/** The steps this song goes through (port of generationSteps in apps/mobile/lib/ui/screens/generating_screen.dart). */
-function stepsFor(song: Song): Step[] {
-  if (isCatalog(song))
-    return [
-      { id: "downloading", label: "Downloading the song" },
-      { id: "splitting_parts", label: "Splitting parts" },
-    ];
-  const steps = [
-    { id: "composing", label: "Composing music" },
-    { id: "recording_voices", label: song.isDuet ? "Recording AI voices" : "Recording AI voice" },
-    { id: "splitting_parts", label: "Splitting parts" },
-  ];
-  if (song.ownVoice) steps.push({ id: "converting_voice", label: "Singing it in your voice" });
-  return steps;
-}
-
-/** How many of `steps` are behind the job: the index of the running one. */
-const stepIndexOf = (steps: Step[], jobStep: string) => Math.min(steps.length - 1, steps.filter((s) => JOB_ORDER.indexOf(s.id) < JOB_ORDER.indexOf(jobStep)).length);
+import { forgetSavedJob, rememberJob, stepIndexOf, stepsFor } from "@/components/songs/generation";
 
 const POLL_MS = 1000;
 
@@ -97,6 +71,7 @@ function Generating({ song, initialJobId }: { song: Song; initialJobId?: string 
   const pollId = phase.kind === "polling" ? phase.jobId : null;
   useEffect(() => {
     if (!pollId) return;
+    rememberJob(song.id, pollId); // so lists can show its progress
     const ctrl = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
@@ -106,12 +81,14 @@ function Generating({ song, initialJobId }: { song: Song; initialJobId?: string 
         setJob(j);
         setNetError(null);
         if (j.status === "done") {
+          forgetSavedJob(song.id);
           if (j.song) cacheSong(j.song);
           invalidate(keys.songs, keys.song(song.id), keys.me);
           timer = setTimeout(() => router.replace(home), 500);
           return;
         }
         if (j.status === "failed") {
+          forgetSavedJob(song.id);
           invalidate(keys.song(song.id), keys.songs);
           setPhase({ kind: "failed", message: j.error || "Music generation failed." });
           return;
@@ -120,6 +97,7 @@ function Generating({ song, initialJobId }: { song: Song; initialJobId?: string 
         if (ctrl.signal.aborted) return;
         if (err instanceof ApiError && err.status === 404) {
           // Unknown job (server restarted, or another account): ask the server for the song's job instead.
+          forgetSavedJob(song.id);
           setPhase({ kind: catalog ? "watching" : "starting" });
           return;
         }

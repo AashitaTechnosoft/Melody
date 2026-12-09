@@ -40,6 +40,7 @@ import {
   type Suggestion,
 } from "@/components/create/useCreateForm";
 import { PromptLayout, PromptPanel } from "@/components/history/PromptView";
+import { rememberJob } from "@/components/songs/generation";
 import { Button, EmptyState, Notice, cx } from "@/components/ui";
 
 const SUGGESTIONS = 2;
@@ -267,7 +268,10 @@ export function CreateScreen() {
       done.current = true;
       // The lyrics are already agreed on, so start the music. If that fails, the next page has a button for it.
       const jobId = await api.generate(song.id).then(
-        (r) => r.jobId,
+        (r) => {
+          rememberJob(song.id, r.jobId);
+          return r.jobId;
+        },
         () => null,
       );
       invalidate(keys.songs);

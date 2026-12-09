@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 import type { CatalogHit, CatalogImportResult } from "@songmate/shared";
 import { api, getToken, isApiError } from "@/lib/api";
 import { importCatalogSong } from "@/lib/data";
+import { forgetSavedJob, rememberJob } from "@/components/songs/generation";
 
 const MAX_SEARCHES = 20;
 const searches = new Map<string, CatalogHit[]>();
@@ -93,6 +94,7 @@ export function importOnce(videoId: string): Promise<CatalogImportResult> {
   const started = importCatalogSong(videoId)
     .then((r) => {
       jobs.set(r.song.id, r.jobId);
+      rememberJob(r.song.id, r.jobId);
       return r;
     })
     .catch(noteSearchOff)
@@ -106,4 +108,5 @@ export const jobFor = (songId: string): string | undefined => jobs.get(songId);
 
 export function forgetJob(songId: string) {
   jobs.delete(songId);
+  forgetSavedJob(songId);
 }

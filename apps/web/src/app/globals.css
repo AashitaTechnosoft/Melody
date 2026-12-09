@@ -125,6 +125,7 @@
   --animate-note-float: note-float 6s ease-out infinite;
   --animate-key-lit: key-lit 6.72s linear infinite;
   --animate-live-dot: live-dot 1.6s ease-in-out infinite;
+  --animate-bar-slide: bar-slide 1.6s ease-in-out infinite;
 }
 
 @keyframes eq {
@@ -161,6 +162,11 @@
   0% { opacity: 0; transform: translate(0, 0) rotate(-10deg); }
   15% { opacity: 1; }
   100% { opacity: 0; transform: translate(var(--dx, 0px), -220px) rotate(12deg); }
+}
+/* A progress bar with no known progress: a short piece slides across it, from out of sight on the left to out of sight on the right. */
+@keyframes bar-slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
 }
 /* Landing pitch tile: the score scrolls one period (400px) per loop. */
 @keyframes lane-scroll {

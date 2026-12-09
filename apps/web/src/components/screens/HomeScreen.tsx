@@ -1,19 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useSyncExternalStore } from "react";
-import { ArrowRight, ChevronRight, Dumbbell, Flame, Play } from "lucide-react";
-import { isApiError } from "@/lib/api";
-import { useAccount, usePlan, useSongs, useTakes } from "@/lib/data";
+import { useSyncExternalStore, type ReactNode } from "react";
+import { ArrowRight, AudioLines, ChevronRight, Flame, Mic, PlusCircle, Text } from "lucide-react";
+import type { Shayari, Song } from "@songmate/shared";
+import { useAccount, useShayaris, useSongs } from "@/lib/data";
 import { useHydrated } from "@/lib/store";
-import { CHOICE_LABEL, defaultChoice, songHref, songSubtitle, singHref } from "@/lib/songs";
-import { ErrorState, InlineError } from "@/components/ApiState";
+import { isCatalog, songSubtitle } from "@/lib/songs";
+import { ErrorState } from "@/components/ApiState";
 import { useSearchOff } from "@/components/catalog/session";
-import { SongArt } from "@/components/songs/SongArt";
-import { OwnVoiceBadge, StatusBadge } from "@/components/songs/SongRows";
-import { relativeDate, songTarget, statusLabel } from "@/components/songs/songTarget";
+import { useGenerationProgress } from "@/components/songs/generation";
+import { relativeDate, songTarget } from "@/components/songs/songTarget";
 import { CreateArt, PitchLaneArt } from "@/components/site/art";
-import { Card, SectionTitle, Skeleton } from "@/components/ui";
+import { Skeleton, cx } from "@/components/ui";
 
 const noop = () => () => {};
 function greeting() {
@@ -23,42 +22,46 @@ function greeting() {
 
 const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
-const SING = { href: "/app/search", title: "Sing a song", art: <PitchLaneArt /> };
-// "Create" rather than "Create a song": the create page makes a song or a shayari.
-const CREATE = { href: "/app/create", title: "Create", art: <CreateArt /> };
-
 export function HomeScreen() {
   const account = useAccount();
   const searchOff = useSearchOff();
   const songsQ = useSongs();
-  const takesQ = useTakes();
-  const hydrated = useHydrated();
-  const profile = account.data?.voiceProfile ?? null;
-  // The plan needs a voice profile (the API answers 409 no_voice_profile without one).
-  const planQ = usePlan(profile != null);
+  const shayarisQ = useShayaris();
   const hello = useSyncExternalStore(noop, greeting, () => "Hello");
-
-  const songs = useMemo(() => songsQ.data ?? [], [songsQ.data]);
-  // The newest take whose song can still be sung, else any song that is ready.
-  const ready = songs.filter((s) => s.status === "ready");
-  const lastTake = (takesQ.data ?? []).find((t) => ready.some((s) => s.id === t.songId));
-  const lastSong = lastTake ? ready.find((s) => s.id === lastTake.songId) : ready[0];
-  const recent = songs.slice(0, 6);
   const streak = account.user?.streakDays ?? 0;
 
-  const plan = planQ.data;
-  const noVoice = (account.data != null && !profile) || isApiError(planQ.error, "no_voice_profile");
-  const planLine = plan?.length
-    ? `${plan.filter((e) => e.done).length} of ${plan.length} done · ${plan.reduce((a, e) => a + e.minutes, 0)} min`
-    : noVoice
-      ? "Take the voice test to get a plan"
-      : planQ.loading || account.loading
-        ? "Loading your plan…"
-        : "Warm-ups and exercises for your voice";
+  // The two ways in: the landing-page animation on wider screens, an icon tile on phones.
+  const ways = [
+    {
+      href: "/app/search",
+      title: "Sing a song",
+      sub: searchOff ? "Sing along to the songs you make" : "Find any song and sing along",
+      art: <PitchLaneArt />,
+      icon: <Mic className="size-[26px] text-accent" aria-hidden />,
+      tile: "bg-accent/15",
+    },
+    {
+      // "Create" rather than "Create a song": the create page makes a song or a shayari.
+      href: "/app/create",
+      title: "Create",
+      sub: "A song or shayari from a thought or photo",
+      art: <CreateArt />,
+      icon: <PlusCircle className="size-[26px] text-accent2" aria-hidden />,
+      tile: "bg-accent2/15",
+    },
+  ];
+
+  // Songs being made, song drafts (catalog drafts are failed imports, not lyrics) and shayari drafts, newest first.
+  const songs = (songsQ.data ?? []).filter((s) => s.status === "generating" || (s.status === "draft" && !isCatalog(s)));
+  const shayaris = (shayarisQ.data ?? []).filter((s) => s.status === "draft");
+  const wip = [
+    ...songs.map((song) => ({ at: song.createdAt, row: song.status === "generating" ? <MakingRow key={song.id} song={song} /> : <DraftRow key={song.id} song={song} /> })),
+    ...shayaris.map((s) => ({ at: s.updatedAt, row: <ShayariRow key={s.id} shayari={s} /> })),
+  ].sort((a, b) => b.at.localeCompare(a.at));
 
   if (songsQ.error && account.error) {
     // Nothing loads: most likely the server is down. One clear message beats five.
-    return <ErrorState error={songsQ.error} onRetry={() => Promise.all([songsQ.reload(), account.reload(), takesQ.reload(), planQ.reload()])} />;
+    return <ErrorState error={songsQ.error} onRetry={() => Promise.all([songsQ.reload(), account.reload(), shayarisQ.reload()])} />;
   }
 
   return (
@@ -80,16 +83,29 @@ export function HomeScreen() {
         )}
       </header>
 
-      {/* The two ways in, each with its landing-page animation and one word of text. */}
       <div className="motion-always grid gap-3 sm:grid-cols-2 sm:gap-4">
-        {[SING, CREATE].map(({ href, title, art }) => (
-          <Link key={href} href={href} className={`group flex flex-col overflow-hidden rounded-[24px] bg-card p-5 transition-colors duration-150 hover:bg-card-hover sm:p-6 ${focusRing}`}>
-            <span className="flex min-h-24 items-center sm:min-h-32" aria-hidden>
+        {ways.map(({ href, title, sub, art, icon, tile }) => (
+          <Link
+            key={href}
+            href={href}
+            className={`group flex items-center gap-4 overflow-hidden rounded-[22px] bg-card p-5 transition-colors duration-150 hover:bg-card-hover sm:flex-col sm:items-stretch sm:gap-0 sm:rounded-[24px] sm:p-6 ${focusRing}`}
+          >
+            <span className={`grid size-14 shrink-0 place-items-center rounded-2xl sm:hidden ${tile}`} aria-hidden>
+              {icon}
+            </span>
+            <span className="hidden min-h-32 items-center sm:flex" aria-hidden>
               <span className="w-full">{art}</span>
             </span>
-            <span className="mt-4 flex items-center justify-between gap-3">
-              <span className="text-xl leading-tight font-bold tracking-[-0.02em] sm:text-2xl">{title}</span>
-              <span className="grid size-10 shrink-0 place-items-center rounded-full bg-accent text-accent-ink transition-transform duration-150 group-hover:translate-x-0.5" aria-hidden>
+            <span className="flex min-w-0 flex-1 items-center justify-between gap-3 sm:mt-4">
+              <span className="min-w-0">
+                <span className="block text-[21px] leading-tight font-bold tracking-[-0.02em] sm:text-2xl">{title}</span>
+                <span className="mt-0.5 block text-sm text-muted sm:mt-1 sm:text-[15px]">{sub}</span>
+              </span>
+              <ChevronRight className="size-5 shrink-0 text-faint sm:hidden" aria-hidden />
+              <span
+                className="hidden size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-ink transition-transform duration-150 group-hover:translate-x-0.5 sm:grid"
+                aria-hidden
+              >
                 <ArrowRight className="size-5" strokeWidth={2.25} />
               </span>
             </span>
@@ -97,87 +113,100 @@ export function HomeScreen() {
         ))}
       </div>
 
-      {songsQ.loading || (takesQ.loading && !takesQ.error) ? (
-        <Skeleton className="h-28 rounded-[24px]" />
-      ) : songsQ.error ? (
-        <InlineError error={songsQ.error} onRetry={songsQ.reload} />
-      ) : (
-        lastSong && (
-          <Card className="flex items-center gap-4 p-4 sm:gap-5 sm:p-5">
-            <Link href={songHref(lastSong)} className={`flex min-w-0 flex-1 items-center gap-4 rounded-[14px] sm:gap-5 ${focusRing}`}>
-              <SongArt song={lastSong} className="!size-[84px] !rounded-[14px]" />
-              <span className="min-w-0">
-                <span className="block text-sm text-muted">{lastTake ? "Continue singing" : "Ready to sing"}</span>
-                <span className="mt-0.5 line-clamp-2 text-lg leading-snug font-bold tracking-[-0.02em] break-words">{lastSong.title}</span>
-                <span className="mt-0.5 line-clamp-2 text-sm text-muted">
-                  {lastTake
-                    ? [lastTake.score && `Score ${lastTake.score.overall}`, CHOICE_LABEL[lastTake.choice], hydrated && relativeDate(lastTake.createdAt)].filter(Boolean).join(" · ")
-                    : songSubtitle(lastSong)}
-                </span>
-              </span>
-            </Link>
-            <Link
-              href={singHref(lastSong, lastTake?.choice ?? defaultChoice(lastSong, profile))}
-              aria-label={`Sing ${lastSong.title}`}
-              className={`grid size-12 shrink-0 place-items-center rounded-full bg-accent text-accent-ink transition-colors duration-150 hover:bg-accent/90 ${focusRing}`}
-            >
-              <Play className="size-5 translate-x-px fill-current" aria-hidden />
-            </Link>
-          </Card>
-        )
-      )}
-      {takesQ.error != null && !songsQ.error && <InlineError error={takesQ.error} onRetry={takesQ.reload} />}
-
-      {!songsQ.error && (
-        <section>
-          <SectionTitle
-            title="Your songs"
-            action={
-              songs.length > 0 && (
-                <Link href="/app/search" className={`-my-2 inline-flex min-h-11 items-center rounded-lg text-[15px] font-medium text-accent hover:underline ${focusRing}`}>
-                  See all
-                </Link>
-              )
-            }
-          />
-          {songsQ.loading ? (
-            <div className="grid grid-cols-3 gap-4 sm:grid-cols-6">
-              {[0, 1, 2].map((i) => (
-                <Skeleton key={i} className="aspect-square" />
-              ))}
-            </div>
-          ) : recent.length === 0 ? (
-            <p className="text-muted">{searchOff ? "Songs you make will show up here." : "Songs you make or find will show up here."}</p>
-          ) : (
-            <ul className="scrollbar-none -mx-4 flex snap-x scroll-px-4 gap-4 overflow-x-auto px-4 pb-2 sm:mx-0 sm:grid sm:grid-cols-3 sm:overflow-visible sm:px-0 md:grid-cols-6">
-              {recent.map((s) => (
-                <li key={s.id} className="w-32 shrink-0 snap-start sm:w-auto">
-                  <Link href={songTarget(s)} className={`group block rounded-[14px] ${focusRing}`}>
-                    <SongArt song={s} size="fill" className="!rounded-[14px]" />
-                    <span className="mt-2 block truncate text-[15px] font-semibold group-hover:text-accent">{s.title}</span>
-                    {statusLabel(s) || s.ownVoice ? (
-                      <span className="mt-1 flex flex-wrap gap-1">
-                        {statusLabel(s) ? <StatusBadge song={s} /> : <OwnVoiceBadge />}
-                      </span>
-                    ) : (
-                      <span className="block truncate text-sm text-muted">{songSubtitle(s)}</span>
-                    )}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
+      {wip.length > 0 && (
+        <section aria-labelledby="home-wip">
+          <h2 id="home-wip" className="mb-3 text-lg font-bold tracking-[-0.02em] sm:text-xl">
+            In progress
+          </h2>
+          <ul className="space-y-2">{wip.map((w) => w.row)}</ul>
+          <p className="mt-3 hidden text-sm text-faint sm:block">This list shows only while something is being made or waiting. Finished songs are under Sing.</p>
         </section>
       )}
-
-      <Link href="/app/coach" className={`flex min-h-16 items-center gap-4 rounded-[24px] bg-card px-4 py-3.5 transition-colors duration-150 hover:bg-card-hover ${focusRing}`}>
-        <Dumbbell className="size-5 shrink-0 text-muted" aria-hidden />
-        <span className="min-w-0 flex-1">
-          <span className="block font-semibold">Daily practice</span>
-          <span className="block truncate text-sm text-muted">{planLine}</span>
-        </span>
-        <ChevronRight className="size-5 shrink-0 text-faint" aria-hidden />
-      </Link>
     </div>
+  );
+}
+
+/** One "In progress" row: a coloured tile, the title, one muted line, and on wider screens a label or action on the right. */
+function WipRow({ href, tile, icon, title, line, extra, end }: { href: string; tile: string; icon: ReactNode; title: string; line: ReactNode; extra?: ReactNode; end: ReactNode }) {
+  return (
+    <li>
+      <Link href={href} className={`flex items-center gap-3 rounded-2xl bg-card p-3 transition-colors duration-150 hover:bg-card-hover sm:gap-4 sm:rounded-[18px] sm:px-4 sm:py-3.5 ${focusRing}`}>
+        <span className={`grid size-11 shrink-0 place-items-center rounded-[10px] sm:size-14 sm:rounded-xl ${tile}`} aria-hidden>
+          {icon}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-semibold">{title}</span>
+          <span className="block truncate text-[13px] text-muted sm:mt-0.5 sm:text-sm">{line}</span>
+          {extra}
+        </span>
+        <span className="hidden shrink-0 sm:inline-flex">{end}</span>
+      </Link>
+    </li>
+  );
+}
+
+const pill = "inline-flex min-h-11 items-center rounded-full px-4 text-[15px] font-semibold";
+
+function MakingRow({ song }: { song: Song }) {
+  const { label, progress } = useGenerationProgress(song);
+  const pct = progress == null ? null : Math.round(progress * 100);
+  return (
+    <WipRow
+      href={songTarget(song)}
+      tile="bg-accent/15 text-accent"
+      icon={<AudioLines className="size-5 sm:size-6" strokeWidth={2} />}
+      title={song.title || "Untitled"}
+      line={pct == null ? label : `${label} · ${pct}%`}
+      extra={
+        <span
+          className="mt-1.5 block h-[3px] max-w-80 overflow-hidden rounded-full bg-line sm:mt-2 sm:h-1"
+          role="progressbar"
+          aria-label={`Making ${song.title || "your song"}`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={pct ?? undefined}
+        >
+          {pct == null ? (
+            // Progress unknown (no job remembered on this device): a piece slides across instead.
+            <span className="block h-full w-1/4 animate-bar-slide rounded-full bg-accent" />
+          ) : (
+            <span className="block h-full rounded-full bg-accent transition-[width] duration-700" style={{ width: `${Math.max(3, pct)}%` }} />
+          )}
+        </span>
+      }
+      end={<span className="rounded-full bg-accent/12 px-2.5 py-1.5 text-[13px] font-semibold text-accent">Song</span>}
+    />
+  );
+}
+
+function DraftRow({ song }: { song: Song }) {
+  return (
+    <WipRow
+      href={songTarget(song)}
+      tile="bg-accent2/15 text-accent2"
+      icon={<Text className="size-5 sm:size-6" strokeWidth={2} />}
+      title={song.title || "Untitled"}
+      line={
+        <>
+          <span className="sm:hidden">Lyrics ready · tap to make the song</span>
+          <span className="hidden sm:inline">Lyrics ready, song not made yet · {songSubtitle(song)}</span>
+        </>
+      }
+      end={<span className={cx(pill, "bg-fg text-bg")}>Make song</span>}
+    />
+  );
+}
+
+function ShayariRow({ shayari: s }: { shayari: Shayari }) {
+  const hydrated = useHydrated();
+  return (
+    <WipRow
+      href={`/app/shayari/${s.id}`}
+      tile="bg-accent3/15 text-accent3"
+      icon={<span className="translate-y-[0.22em] font-serif text-[32px] leading-none sm:text-[38px]">&ldquo;</span>}
+      title={s.title || s.lines.find((l) => l.trim()) || "Untitled shayari"}
+      line={["Shayari draft", hydrated && `edited ${relativeDate(s.updatedAt)}`].filter(Boolean).join(" · ")}
+      end={<span className={cx(pill, "bg-fg/[0.08] text-fg")}>Open</span>}
+    />
   );
 }
