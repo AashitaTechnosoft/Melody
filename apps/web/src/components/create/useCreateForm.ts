@@ -11,6 +11,7 @@ import {
   looksLikeLyrics,
   MOODS,
   newTrack,
+  PHOTO_LIMITS,
   RHYTHMS,
   trackText,
   type CreateSongInput,
@@ -22,6 +23,7 @@ import {
   type LyricDraftLine,
   type Mood,
   type PasteKind,
+  type Photo,
   type Rhythm,
   type SongLyrics,
 } from "@songmate/shared";
@@ -64,6 +66,10 @@ export interface CreateForm {
   light: boolean;
   instruments: Instrument[];
   ownVoice: boolean;
+  /** Photos added to the idea (POST /api/photos), in the person's order: what the AI saw in them goes into the lyrics. */
+  photos: Photo[];
+  /** The one of `photos` behind the lyrics; null: none. */
+  backgroundPhotoId: string | null;
   /** Null until the first answer. Editing a suggestion changes it here, so it survives going back. */
   suggestions: Suggestion[] | null;
   /** Suggestions that "New ideas" replaced, newest first. */
@@ -96,6 +102,8 @@ export const EMPTY_FORM: CreateForm = {
   light: false,
   instruments: [],
   ownVoice: false,
+  photos: [],
+  backgroundPhotoId: null,
   suggestions: null,
   older: [],
   askedFor: null,
@@ -132,8 +140,11 @@ export const withThoughts = (f: CreateForm, thoughts: string): Partial<CreateFor
   ...(f.languagePicked ? {} : { language: isHindi(thoughts) ? "hindi" : EMPTY_FORM.language }),
 });
 
+/** The photos to send: left out when there are none, so a body without photos stays as it was. */
+const photoIdsOf = (f: Pick<CreateForm, "photos">) => (f.photos.length ? { photoIds: f.photos.map((p) => p.id) } : {});
+
 /** The inputs the suggestions depend on. */
-export const suggestInput = (f: CreateForm) => ({ thoughts: f.thoughts.trim(), mood: f.mood, genre: f.genre, language: f.language, isDuet: f.isDuet });
+export const suggestInput = (f: CreateForm) => ({ thoughts: f.thoughts.trim(), mood: f.mood, genre: f.genre, language: f.language, isDuet: f.isDuet, ...photoIdsOf(f) });
 export const suggestKey = (f: CreateForm) => JSON.stringify(suggestInput(f));
 
 /** What tidied lyrics depend on: the box's text, and duet or solo (who sings each line). */
@@ -170,6 +181,8 @@ export function toInput(f: CreateForm, lyrics: SongLyrics, ownVoiceAllowed: bool
     ownVoice: f.ownVoice && ownVoiceAllowed,
     // Left out when blank, so a song without one sends the same body as before.
     ...(cleanStyleText(f.styleText) ? { styleText: cleanStyleText(f.styleText) } : {}),
+    ...photoIdsOf(f),
+    ...(f.backgroundPhotoId && f.photos.some((p) => p.id === f.backgroundPhotoId) ? { backgroundPhotoId: f.backgroundPhotoId } : {}),
   };
 }
 
@@ -208,6 +221,21 @@ function parseLyrics(v: unknown): SongLyrics | null {
   return { title: text(o.title), lines };
 }
 
+/** Saved photos: only whole ones, at most PHOTO_LIMITS.perIdea, each once. */
+export function parsePhotos(v: unknown): Photo[] {
+  if (!Array.isArray(v)) return [];
+  const seen = new Set<string>();
+  return v
+    .flatMap((p): Photo[] => {
+      const o = obj(p);
+      const ok = typeof o.id === "string" && typeof o.url === "string" && typeof o.width === "number" && typeof o.height === "number" && !seen.has(o.id);
+      if (!ok) return [];
+      seen.add(o.id as string);
+      return [{ id: o.id as string, url: o.url as string, width: o.width as number, height: o.height as number, description: text(o.description, PHOTO_LIMITS.descriptionMax), createdAt: text(o.createdAt) }];
+    })
+    .slice(0, PHOTO_LIMITS.perIdea);
+}
+
 function parseSuggestions(v: unknown): Suggestion[] {
   if (!Array.isArray(v)) return [];
   return v.flatMap((s) => {
@@ -222,6 +250,7 @@ export function parseForm(raw: Record<string, unknown>): CreateForm {
   const suggestions = parseSuggestions(raw.suggestions);
   const own = parseLyrics(raw.own);
   const picked = typeof raw.picked === "string" ? raw.picked : null;
+  const photos = parsePhotos(raw.photos);
   return {
     ...EMPTY_FORM,
     thoughts: text(raw.thoughts, LIMITS.boxMax),
@@ -238,6 +267,8 @@ export function parseForm(raw: Record<string, unknown>): CreateForm {
     light: raw.light === true,
     instruments: Array.isArray(raw.instruments) ? INSTRUMENTS.filter((i) => (raw.instruments as unknown[]).includes(i)).slice(0, LIMITS.instrumentsMax) : [],
     ownVoice: raw.ownVoice === true,
+    photos,
+    backgroundPhotoId: typeof raw.backgroundPhotoId === "string" && photos.some((p) => p.id === raw.backgroundPhotoId) ? raw.backgroundPhotoId : null,
     suggestions: suggestions.length ? suggestions : null,
     older: parseSuggestions(raw.older),
     askedFor: typeof raw.askedFor === "string" ? raw.askedFor : null,
@@ -248,7 +279,7 @@ export function parseForm(raw: Record<string, unknown>): CreateForm {
 }
 
 const typedLyrics = (l: SongLyrics | null) => !!l && (!!l.title.trim() || l.lines.some((x) => x.text.trim()));
-const worthSaving = (f: CreateForm) => !!f.thoughts.trim() || typedLyrics(f.own) || !!f.suggestions?.length || f.older.length > 0;
+const worthSaving = (f: CreateForm) => !!f.thoughts.trim() || f.photos.length > 0 || typedLyrics(f.own) || !!f.suggestions?.length || f.older.length > 0;
 
 /** What is saved of a form. The oldest replaced lyrics go first when it gets too large. */
 function toSaved(f: CreateForm): SavedForm {

@@ -34,6 +34,32 @@ const LANGUAGE_RULES: Record<CreateSongInput['language'], string> = {
   french: 'Write in French.',
 };
 
+/** What the AI saw in the person's photos (POST /api/photos), added by the server to a lyric or shayari request. */
+export type PhotoNotes = { photoNotes?: string[] };
+
+/**
+ * The <photos> part of a lyric or shayari prompt: what the person's photos show. Empty when there are none.
+ * The notes are the AI's own words, which the person may have edited, so they go inside tags like the thoughts.
+ */
+export function photosText(notes: string[] | undefined, what: 'song' | 'songs' | 'shayari'): string {
+  const list = (notes ?? []).map((n) => n.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  if (!list.length) return '';
+  return `
+
+<photos>
+${list.map((n, i) => `${i + 1}. ${n}`).join('\n')}
+</photos>
+The person added ${list.length === 1 ? 'a photo' : 'photos'} to their thoughts; <photos> says what ${list.length === 1 ? 'it shows' : 'they show'}. Take the ${{ song: "song's", songs: "songs'", shayari: "shayari's" }[what]} images and setting from ${list.length === 1 ? 'it' : 'them'} where they fit the thoughts (the place, the light, the weather, small things in view), without describing ${list.length === 1 ? 'the photo' : 'each photo'} or naming it as a photo. The thoughts come first.`;
+}
+
+// ---------- photos ----------
+
+export const PHOTO_SYSTEM = `You look at a photo someone added to the idea for a song or a shayari (Hindustani poetry), and say in one short line what is in it that a songwriter could use: the place, the time of day, the light and weather, the main things in view and the feeling of the scene. Under 25 words, in plain English, no full sentence needed (e.g. "Rain on a train window at dusk, a kulhad of chai, an empty platform"). Never say who a person is, never guess their age, religion, caste or other private traits, and leave out any writing, number plates or addresses. Describe people only by what they do ("two friends laughing"), not by how they look. If the photo shows nothing usable (blank, a screenshot of text, a document), answer with an empty description.`;
+
+export function photoUserPrompt(): string {
+  return 'Describe this photo for the songwriter.';
+}
+
 const TEMPO_WORDS = { slow: 'the slower side', medium: 'the middle', fast: 'the faster side' };
 
 /** The tempo the song is made at: the user's choice inside the genre's range (shared tempo.ts). */
@@ -171,10 +197,10 @@ ${DUET_RULES}
 
 Key: suggest a key like "G major" or "A minor" (root note name with # for sharps, then major or minor). Use minor for sad or nostalgic moods when it fits. If a voice profile is given, choose a key whose tonic sits in the lower half of the singer's comfortable range.`;
 
-export function lyricsUserPrompt(input: CreateSongInput, profile?: VoiceProfile): string {
+export function lyricsUserPrompt(input: CreateSongInput & PhotoNotes, profile?: VoiceProfile): string {
   return `<thoughts>
 ${input.thoughts}
-</thoughts>
+</thoughts>${photosText(input.photoNotes, 'song')}
 
 Mood: ${input.mood}. Tempo: ${tempoText(input.genre, input.tempo)}
 ${styleText(input.genre, input.rhythm, input.light, input.instruments)}${soundText(input.styleText)}
@@ -203,11 +229,11 @@ ${LINE_RULES}
 
 ${DUET_RULES}`;
 
-export function suggestUserPrompt(input: SuggestLyricsInput & { count: number }): string {
+export function suggestUserPrompt(input: SuggestLyricsInput & PhotoNotes & { count: number }): string {
   const ghazal = GHAZAL_GENRES.includes(input.genre);
   return `<thoughts>
 ${input.thoughts}
-</thoughts>
+</thoughts>${photosText(input.photoNotes, 'songs')}
 
 Mood: ${input.mood}.
 ${styleText(input.genre, undefined, undefined)}
@@ -338,7 +364,7 @@ const SHAYARI_THEME_WORDS: Record<SuggestShayariInput['theme'], string> = {
   wishes: 'mubarak: wishes for a birthday, a wedding, a festival or an achievement, warm and blessing',
 };
 
-export function shayariUserPrompt(input: SuggestShayariInput & { count: number }): string {
+export function shayariUserPrompt(input: SuggestShayariInput & PhotoNotes & { count: number }): string {
   const ghazal =
     input.ghazal && input.lines >= 4
       ? `\nGhazal style: build it from couplets (shers). Choose one radif (a refrain of 1–3 words) and a qafiya (the rhyme word just before it). Both lines of the first couplet (the matla) end in qafiya + radif, and so does the second line of every couplet after it. Each take has its own radif.`
@@ -348,7 +374,7 @@ export function shayariUserPrompt(input: SuggestShayariInput & { count: number }
     : '';
   return `<thoughts>
 ${input.thoughts}
-</thoughts>
+</thoughts>${photosText(input.photoNotes, 'shayari')}
 
 Theme: ${SHAYARI_THEME_WORDS[input.theme]}.
 Length: exactly ${input.lines} lines (${input.lines / 2} couplet${input.lines === 2 ? '' : 's'}). Each line is one entry in "lines"; no empty lines and no labels.

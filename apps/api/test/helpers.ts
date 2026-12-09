@@ -11,11 +11,13 @@ import { MemoryStorage } from '../src/storage/storage.ts';
 import { StemVariants } from '../src/music/variants.ts';
 import type { AudioShifter } from '../src/music/variants.ts';
 import type { Notifier } from '../src/notify.ts';
+import { PhotoVideoMaker } from '../src/photos/videos.ts';
+import type { Ffmpeg } from '../src/tools/audio.ts';
 
 export const BASE = 'http://test.local';
 
 export function makeApp(
-  opts: { ai?: AiService; transcribe?: Transcriber; provider?: MusicProvider; songs?: Song[]; maxAudioBytes?: number; now?: () => Date; shifter?: AudioShifter; privateGuests?: Parameters<typeof createApp>[0]['privateGuests']; maxPerUser?: { songs: number; takes: number }; push?: Notifier; google?: Parameters<typeof createApp>[0]['google']; passkeyOrigins?: string[] } = {},
+  opts: { ai?: AiService; transcribe?: Transcriber; provider?: MusicProvider; songs?: Song[]; maxAudioBytes?: number; now?: () => Date; shifter?: AudioShifter; privateGuests?: Parameters<typeof createApp>[0]['privateGuests']; maxPerUser?: { songs: number; takes: number }; push?: Notifier; google?: Parameters<typeof createApp>[0]['google']; passkeyOrigins?: string[]; ffmpeg?: Ffmpeg } = {},
 ) {
   const repo = new MemoryRepo({ songs: opts.songs ?? [] }, opts.now);
   const provider = opts.provider ?? new MockMusicProvider(BASE, 120);
@@ -23,7 +25,9 @@ export function makeApp(
   const ai = opts.ai ?? new MockAi();
   const storage = new MemoryStorage(`${BASE}/api/media`);
   const stemVariants = opts.shifter ? new StemVariants(storage, opts.shifter) : undefined;
-  const app = createApp({ repo, ai, transcribe: opts.transcribe, jobs, config: { aiMode: ai.mode === 'live' ? 'live' : 'off', musicProvider: 'mock' }, storage, maxAudioBytes: opts.maxAudioBytes, now: opts.now, stemVariants, privateGuests: opts.privateGuests, maxPerUser: opts.maxPerUser, push: opts.push, google: opts.google, passkeyOrigins: opts.passkeyOrigins });
+  // Photo videos only with an ffmpeg (a fake one in most tests); without one POST /api/photo-videos is a 503.
+  const photoVideos = opts.ffmpeg ? new PhotoVideoMaker({ repo, storage, ffmpeg: opts.ffmpeg }) : undefined;
+  const app = createApp({ repo, ai, transcribe: opts.transcribe, jobs, config: { aiMode: ai.mode === 'live' ? 'live' : 'off', musicProvider: 'mock' }, storage, maxAudioBytes: opts.maxAudioBytes, now: opts.now, stemVariants, privateGuests: opts.privateGuests, maxPerUser: opts.maxPerUser, push: opts.push, google: opts.google, passkeyOrigins: opts.passkeyOrigins, photoVideos });
   const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
     const res = await app.request(path, {
       method,
@@ -39,7 +43,7 @@ export function makeApp(
     }
     return { status: res.status, headers: res.headers, json };
   };
-  return { app, repo, storage, call };
+  return { app, repo, storage, call, photoVideos };
 }
 
 /** A guest of its own (POST /api/auth/guest), as current clients use: `call` and `headers` act as it. */

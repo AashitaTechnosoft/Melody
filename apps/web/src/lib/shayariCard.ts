@@ -77,6 +77,8 @@ export interface ShayariDesign {
   marks: TextMark[];
   /** The AI's special words in the accent colour, when it picked any. */
   highlights: boolean;
+  /** On a photo: the stored photo it was made with (POST /api/photos), so any device can open it. Null: one chosen on this device. */
+  photoUrl: string | null;
 }
 
 export const DEFAULT_PANEL = "#111114";
@@ -143,6 +145,7 @@ export function defaultDesign(language: ShayariLanguage, theme: ShayariTheme, pe
     backdropColor: DEFAULT_PANEL,
     marks: [],
     highlights: true,
+    photoUrl: null,
   };
 }
 
@@ -181,6 +184,7 @@ export function readDesign(raw: Record<string, unknown> | null | undefined, lang
     backdropColor: readColor(raw.backdropColor) ?? DEFAULT_PANEL,
     marks: readMarks(raw.marks, isLineIndex),
     highlights: typeof raw.highlights === "boolean" ? raw.highlights : true,
+    photoUrl: typeof raw.photoUrl === "string" && /^https?:\/\//.test(raw.photoUrl) && raw.photoUrl.length <= 2048 ? raw.photoUrl : null,
   };
 }
 

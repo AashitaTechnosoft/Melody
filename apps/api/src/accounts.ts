@@ -10,6 +10,7 @@ import type { AudioStorage } from './storage/storage.ts';
 import type { StemVariants } from './music/variants.ts';
 import type { ToolRunner } from './tools/runner.ts';
 import { songAudioPrefix } from './music/acestep.ts';
+import { userPhotoKeys } from './photos/routes.ts';
 
 /** A guest that made no request for this long is deleted with everything it made. */
 export const GUEST_KEEP_DAYS = 90;
@@ -45,6 +46,9 @@ export class Accounts {
     if (this.deps.tools) for (const run of await repo.listToolRuns(userId, 100_000)) await this.deps.tools.remove(userId, run.id);
     const consent = (await repo.getVoiceProfile(userId))?.consentAudioUrl;
     await this.deleteUrls([consent].filter((u): u is string => this.owns(u, `consent/${userId}-`)), true);
+    for (const key of await userPhotoKeys(repo, this.deps.storage, userId)) await this.deps.storage.delete(key);
+    const videos = await repo.listPhotoVideos(userId, 100_000);
+    await this.deleteUrls(videos.flatMap((v) => (this.owns(v.url, 'videos/') ? [v.url] : [])), true);
     await repo.deleteUser(userId);
   }
 

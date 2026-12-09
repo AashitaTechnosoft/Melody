@@ -83,6 +83,11 @@ export const EXT_CONTENT_TYPES: Record<string, string> = {
   mp3: 'audio/mpeg',
   wav: 'audio/wav',
   flac: 'audio/flac',
+  // Photos added to ideas and the videos made from them (src/photos).
+  jpg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  mp4: 'video/mp4',
 };
 
 /** `audio/webm;codecs=opus` → `audio/webm`. */
