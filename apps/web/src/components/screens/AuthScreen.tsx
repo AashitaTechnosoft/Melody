@@ -31,7 +31,8 @@ export function AuthScreen({ initialMode, next }: { initialMode: Mode; next?: st
   const [displayName, setDisplayName] = useState("");
   const [busy, setBusy] = useState<"form" | "passkey" | "google" | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const [localError, setLocalError] = useState<string | null>(null);
+  // A message we write ourselves, shown next to what it came from: the passkey button, or the email form.
+  const [localError, setLocalErrorState] = useState<{ text: string; from: "passkey" | "form" } | null>(null);
   const [options, setOptions] = useState<AuthOptions | null>(null);
   const [canPasskey, setCanPasskey] = useState(false);
   const [usePassword, setUsePassword] = useState(false);
@@ -56,10 +57,15 @@ export function AuthScreen({ initialMode, next }: { initialMode: Mode; next?: st
   const google = options?.google ?? null;
   // Signing up with a password: when the browser has no passkeys, or the person asked for it.
   const showPassword = mode === "login" || usePassword || !passkeysOn;
+  // Signing up with a passkey: the email is optional.
+  const passkeyMode = mode === "signup" && !showPassword;
+
+  const setLocalError = (text: string | null, from: "passkey" | "form" = "form") =>
+    setLocalErrorState(text ? { text, from } : null);
 
   const clearErrors = () => {
     setError(null);
-    setLocalError(null);
+    setLocalErrorState(null);
   };
 
   /** Signed in: this browser's guest became the account (if `guestKept`), then on to the app. */
@@ -90,14 +96,15 @@ export function AuthScreen({ initialMode, next }: { initialMode: Mode; next?: st
     try {
       finish(await signInWithPasskey(), false);
     } catch (err) {
-      setLocalError(passkeyError(err));
+      setLocalError(passkeyError(err, "No passkey was used. Try again, or sign in with your email."), "passkey");
       setBusy(null);
     }
   };
 
-  const validEmail = () => {
+  /** The trimmed email ("" when optional and left empty), or null after showing what's wrong. */
+  const validEmail = (optional = false) => {
     const em = email.trim();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) {
+    if (!(optional && !em) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) {
       setLocalError("Enter a valid email address.");
       return null;
     }
@@ -110,18 +117,18 @@ export function AuthScreen({ initialMode, next }: { initialMode: Mode; next?: st
 
   const passkeySignUp = async () => {
     clearErrors();
-    const em = validEmail();
-    if (!em) return;
+    const em = validEmail(true);
+    if (em === null) return;
     setBusy("passkey");
     try {
       const r = await createPasskey({
-        email: em,
+        ...(em ? { email: em } : {}),
         ...(displayName.trim() ? { displayName: displayName.trim() } : {}),
       });
       if (!("token" in r)) throw new Error("no session");
       finish(r, false);
     } catch (err) {
-      setLocalError(passkeyError(err));
+      setLocalError(passkeyError(err, "No passkey was made. Try again, or use a password instead."));
       setBusy(null);
     }
   };
@@ -176,7 +183,14 @@ export function AuthScreen({ initialMode, next }: { initialMode: Mode; next?: st
 
           {signedInUser && (
             <p className="mt-5 rounded-[14px] bg-card px-4 py-3 text-sm text-muted">
-              You&apos;re already signed in as <span className="font-semibold text-fg">{signedInUser.email}</span>.{" "}
+              {signedInUser.email || signedInUser.displayName.trim() ? (
+                <>
+                  You&apos;re already signed in as{" "}
+                  <span className="font-semibold text-fg">{signedInUser.email || signedInUser.displayName.trim()}</span>.{" "}
+                </>
+              ) : (
+                <>You&apos;re already signed in with a passkey. </>
+              )}
               <Link href={dest} className="text-accent hover:underline">
                 Go to the app
               </Link>
@@ -210,6 +224,11 @@ export function AuthScreen({ initialMode, next }: { initialMode: Mode; next?: st
                 Fingerprint or passkey
               </Button>
             )}
+            {localError?.from === "passkey" && (
+              <p className="text-sm text-danger" role="alert">
+                {localError.text}
+              </p>
+            )}
           </div>
 
           {(google || (passkeysOn && mode === "login")) && (
@@ -238,7 +257,7 @@ export function AuthScreen({ initialMode, next }: { initialMode: Mode; next?: st
             )}
             <div>
               <label htmlFor="email" className="text-sm font-medium">
-                Email
+                Email {passkeyMode && <span className="font-normal text-muted">(optional)</span>}
               </label>
               <input
                 id="email"
@@ -246,9 +265,15 @@ export function AuthScreen({ initialMode, next }: { initialMode: Mode; next?: st
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 autoComplete={mode === "login" ? "username webauthn" : "email"}
-                required
+                required={!passkeyMode}
+                aria-describedby={passkeyMode ? "email-hint" : undefined}
                 className={inputClass}
               />
+              {passkeyMode && (
+                <p id="email-hint" className="mt-1.5 text-sm text-muted">
+                  Add one to get back in if you lose this device.
+                </p>
+              )}
             </div>
             {showPassword && (
               <div>
@@ -269,9 +294,9 @@ export function AuthScreen({ initialMode, next }: { initialMode: Mode; next?: st
               </div>
             )}
 
-            {localError && (
+            {localError?.from === "form" && (
               <p className="text-sm text-danger" role="alert">
-                {localError}
+                {localError.text}
               </p>
             )}
             {error != null && <InlineError error={error} />}

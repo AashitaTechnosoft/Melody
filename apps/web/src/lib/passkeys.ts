@@ -14,18 +14,23 @@ export async function signInWithPasskey(): Promise<AuthResponse> {
   return api.passkeyLoginVerify(challengeId, response);
 }
 
-/** With an email: makes an account that signs in with a passkey. Signed in: adds a passkey to the account. */
+/** Signed out: makes an account that signs in with a passkey (the email is optional). Signed in: adds a passkey to the account. */
 export async function createPasskey(input: { email?: string; displayName?: string } = {}) {
   const { challengeId, options } = await api.passkeyRegisterOptions<PublicKeyCredentialCreationOptionsJSON>(input);
   const response = await startRegistration({ optionsJSON: options });
   return api.passkeyRegisterVerify(challengeId, response);
 }
 
-/** What to tell the person, or null when they closed the prompt themselves (nothing to say). */
-export function passkeyError(err: unknown): string | null {
+/**
+ * What to tell the person, or null when there is nothing to say (the prompt was aborted).
+ * Browsers throw NotAllowedError when the person closes the prompt, but also when no passkey
+ * matches this site or the prompt times out: `notUsed` is what to say then (default: nothing).
+ */
+export function passkeyError(err: unknown, notUsed: string | null = null): string | null {
   if (err instanceof ApiError) return err.message;
   const name = err instanceof Error ? err.name : "";
-  if (name === "NotAllowedError" || name === "AbortError") return null;
+  if (name === "NotAllowedError") return notUsed;
+  if (name === "AbortError") return null;
   if (name === "InvalidStateError") return "This device already has a passkey for your account.";
   return "Your device couldn't use a passkey here. Try another way to sign in.";
 }
