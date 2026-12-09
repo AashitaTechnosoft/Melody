@@ -14,6 +14,7 @@ import { SongArt } from "@/components/songs/SongArt";
 import { ListGroup, OwnVoiceBadge, StatusBadge, TakeRow } from "@/components/songs/SongRows";
 import { LyricPicture } from "@/components/songs/LyricPicture";
 import { SongLyrics } from "@/components/songs/SongLyrics";
+import { backgroundOf, BackgroundPicker, PhotoBackdrop, PhotoVideoSection } from "@/components/songs/SongPhotos";
 import { VersionList } from "@/components/songs/VersionList";
 import { EmptyCard } from "@/components/songs/EmptyCard";
 import { CreateArt, PitchLaneArt } from "@/components/site/art";
@@ -138,6 +139,8 @@ function Detail({ song }: { song: Song }) {
             </section>
           )}
 
+          <PhotoVideoSection song={song} />
+
           {/* Last, and kept in view on wide screens: the lyrics follow it. */}
           {ready && song.audio?.full && (
             <section className="bg-bg lg:sticky lg:top-6 lg:py-2">
@@ -162,7 +165,10 @@ function Detail({ song }: { song: Song }) {
             }
           />
           {song.lines.length === 0 && <p className="text-muted">No lyrics yet.</p>}
-          <SongLyrics song={song} choice={choice} audio={audio} />
+          {!catalog && <BackgroundPicker song={song} />}
+          <PhotoBackdrop url={backgroundOf(song)} className="py-3 sm:px-2 sm:py-5">
+            <SongLyrics song={song} choice={choice} audio={audio} onPhoto={!!backgroundOf(song)} />
+          </PhotoBackdrop>
 
           <div className="mt-12">
             {confirming ? (

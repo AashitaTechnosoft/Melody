@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Loader2, Mic, X } from "lucide-react";
 import { LIMITS } from "@/lib/lyrics";
 import { InlineError } from "@/components/ApiState";
@@ -10,7 +10,7 @@ const clock = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms
 
 const ROUND = "grid size-11 shrink-0 place-items-center rounded-full transition-colors duration-150 active:scale-[0.98]";
 
-/** The idea box: type it, or tap the mic and say it in any language. */
+/** The idea box: type it, or tap the mic and say it in any language. `tools` sit beside the mic; `children` (photos) under the text. */
 export function IdeaInput({
   value,
   onChange,
@@ -21,6 +21,8 @@ export function IdeaInput({
   id,
   label = "Your idea",
   rows = 6,
+  tools,
+  children,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -33,6 +35,10 @@ export function IdeaInput({
   id?: string;
   label?: string;
   rows?: number;
+  /** More buttons at the start of the bar (Photos), shown while nobody is speaking. */
+  tools?: ReactNode;
+  /** Shown inside the box, under the text. */
+  children?: ReactNode;
 }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const latest = useRef(value);
@@ -66,7 +72,8 @@ export function IdeaInput({
 
   return (
     <div>
-      <div className="rounded-[24px] bg-card">
+      {/* The focus outline goes round the whole box, photos and buttons too, not just the text. */}
+      <div className="rounded-[24px] bg-card has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-accent">
         <textarea
           ref={box}
           value={value}
@@ -78,9 +85,11 @@ export function IdeaInput({
           rows={rows}
           aria-label={label}
           placeholder={placeholder}
-          className="block w-full resize-y rounded-[24px] bg-transparent p-5 pb-2 text-lg leading-relaxed placeholder:text-faint sm:p-6 sm:pb-2 sm:text-xl"
+          className="block w-full resize-y rounded-[24px] bg-transparent focus-visible:outline-none! p-5 pb-2 text-lg leading-relaxed placeholder:text-faint sm:p-6 sm:pb-2 sm:text-xl"
         />
+        {children}
         <div className="flex min-h-15 items-center justify-end gap-3 px-3 pb-3">
+          {status === "idle" && tools && <div className="mr-auto flex items-center gap-2">{tools}</div>}
           {status === "idle" && (
             <button type="button" onClick={() => void start()} aria-label="Speak your idea" title="Speak your idea, in any language" className={`${ROUND} bg-fg/[0.06] text-fg hover:bg-fg/[0.1]`}>
               <Mic className="size-5" />

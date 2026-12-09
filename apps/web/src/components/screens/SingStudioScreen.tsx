@@ -21,6 +21,7 @@ import { choicesFor, isTimed, parseChoice, parseShift, songLength } from "@/comp
 import { drawLane, laneSpan, pitchStatus, type LaneWord, type TracePoint, type TraceStatus } from "@/components/sing/pitchLane";
 import { StudioControls, StudioTransport } from "@/components/sing/StudioControls";
 import { StudioLyrics } from "@/components/sing/StudioLyrics";
+import { backgroundOf } from "@/components/songs/SongPhotos";
 import { c as tc } from "@/lib/theme";
 
 const LEAD_IN_MS = 700;
@@ -541,6 +542,8 @@ function Studio({
         : `The real band didn't load${transpose !== 0 && tempo !== 1 ? " in this key and speed" : transpose !== 0 ? " in this key" : tempo !== 1 ? " at this speed" : ""}. A simple synth plays${synthKey} instead.`;
   const version = isCatalog(song) && !song.isDuet ? singVersions(song).find((v) => v.transpose === transpose)?.label : undefined;
   const subtitle = [songSubtitle(song), version, loopLine && "Looping"].filter(Boolean).join(" · ");
+  // The photo behind the lyrics, dimmed: the stage is always dark.
+  const background = backgroundOf(song);
 
   return (
     // No entrance animation here: its transform would pin the fixed transport to this box instead of the screen.
@@ -621,6 +624,14 @@ function Studio({
               </div>
             </div>
           </div>
+          <div className="relative isolate">
+            {background && (
+              <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
+                {/* eslint-disable-next-line @next/next/no-img-element -- a stored photo, shown as it is */}
+                <img src={background} alt="" className="size-full object-cover" />
+                <div className="absolute inset-0 bg-black/65" />
+              </div>
+            )}
           <StudioLyrics
             song={song}
             choice={choice}
@@ -631,6 +642,7 @@ function Studio({
             onSeek={(l: LyricLine) => seek(Math.max(0, l.startMs - LEAD_IN_MS))}
             className="h-[clamp(11.5rem,calc(100dvh-40.5rem),30rem)] min-h-33 lg:h-[clamp(12rem,calc(100dvh-36.5rem),34rem)]"
           />
+          </div>
           {finishing && (
             <div role="status" className="absolute inset-0 z-30 grid place-items-center bg-bg/85 text-center">
               <div>

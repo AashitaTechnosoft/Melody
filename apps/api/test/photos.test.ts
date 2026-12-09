@@ -1,0 +1,368 @@
+/** Photos added to an idea (/api/photos), songs made with them, and videos made from them (/api/photo-videos). */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { draftInput, makeApp } from './helpers.ts';
+import { MockAi } from './mock-ai.ts';
+import { Accounts } from '../src/accounts.ts';
+import { imageInfo } from '../src/photos/image.ts';
+import { planVideo } from '../src/photos/videos.ts';
+import { ffmpegTool, type Ffmpeg } from '../src/tools/audio.ts';
+import { mockSongs, PHOTO_LIMITS } from '../src/shared.ts';
+import type { Song } from '../src/shared.ts';
+
+/** The smallest PNG header imageInfo reads: signature and IHDR with the size. */
+function png(width: number, height: number): Uint8Array {
+  const b = new Uint8Array(33);
+  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  new DataView(b.buffer).setUint32(16, width);
+  new DataView(b.buffer).setUint32(20, height);
+  return b;
+}
+
+/** A real JPEG made by ffmpeg. */
+function jpeg(dir: string, name: string, color: string, size = '640x480'): Uint8Array {
+  const path = join(dir, name);
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `color=c=${color}:s=${size}`, '-frames:v', '1', path]);
+  return readFileSync(path);
+}
+
+async function setup(opts: { ffmpeg?: Ffmpeg; ai?: MockAi } = {}) {
+  const ai = opts.ai ?? new MockAi();
+  const ctx = makeApp({ ai, ffmpeg: opts.ffmpeg });
+  const signUp = async (email: string) => {
+    const r = await ctx.call('POST', '/api/auth/signup', { email, password: 'correct horse' });
+    const headers = { Authorization: `Bearer ${r.json.token}` };
+    const call = (method: string, path: string, body?: unknown) => ctx.call(method, path, body, headers);
+    const upload = async (bytes: Uint8Array, type = 'image/png') => {
+      const res = await ctx.app.request('/api/photos', { method: 'POST', headers: { ...headers, 'Content-Type': type }, body: new Blob([bytes as Uint8Array<ArrayBuffer>]) });
+      return { status: res.status, json: (await res.json()) as any };
+    };
+    return { id: r.json.user.id as string, headers, call, upload };
+  };
+  return { ...ctx, ai, signUp };
+}
+
+test('imageInfo reads the type and size from the file, not the name', () => {
+  assert.deepEqual(imageInfo(png(1200, 800)), { type: 'png', width: 1200, height: 800 });
+  const dir = mkdtempSync(join(tmpdir(), 'photos-test-'));
+  try {
+    assert.deepEqual(imageInfo(jpeg(dir, 'a.jpg', 'red', '320x200')), { type: 'jpeg', width: 320, height: 200 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  assert.equal(imageInfo(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>')), undefined);
+  assert.equal(imageInfo(png(0, 10)), undefined);
+});
+
+test('a photo is stored, described by the AI, listed, edited and deleted', async () => {
+  const { signUp, ai, storage } = await setup();
+  const a = await signUp('a@example.test');
+  const up = await a.upload(png(1600, 1200));
+  assert.equal(up.status, 201);
+  assert.equal(up.json.width, 1600);
+  assert.equal(up.json.height, 1200);
+  assert.equal(up.json.description, 'A rainy railway platform at dusk');
+  assert.match(up.json.url, /\/api\/media\/photos\/[0-9a-f-]{36}\.png$/);
+  assert.equal(ai.photosSeen.length, 1);
+  assert.equal(ai.photosSeen[0].mediaType, 'image/png');
+
+  // The file is served to anyone with its unguessable URL (an <img> sends no token).
+  assert.ok(await storage.get(storage.keyForUrl(up.json.url)!));
+
+  assert.deepEqual((await a.call('GET', '/api/photos')).json.map((p: any) => p.id), [up.json.id]);
+
+  const edited = await a.call('PATCH', `/api/photos/${up.json.id}`, { description: '  "Chai on a  windowsill."  ' });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.json.description, 'Chai on a windowsill');
+
+  assert.equal((await a.call('PATCH', '/api/photos/not-a-uuid', { description: 'x' })).status, 404);
+
+  assert.equal((await a.call('DELETE', `/api/photos/${up.json.id}`)).status, 204);
+  assert.deepEqual((await a.call('GET', '/api/photos')).json, []);
+  assert.equal(await storage.get(storage.keyForUrl(up.json.url)!), undefined);
+  // Again, and an id that can't be one: still 204.
+  assert.equal((await a.call('DELETE', `/api/photos/${up.json.id}`)).status, 204);
+  assert.equal((await a.call('DELETE', '/api/photos/nope')).status, 204);
+});
+
+test('uploads that are not photos, too big, or from the shared guest are refused', async () => {
+  const { signUp, call, app } = await setup();
+  const a = await signUp('a@example.test');
+  assert.equal((await a.upload(png(10, 10), 'image/gif')).status, 415);
+  assert.equal((await a.upload(new TextEncoder().encode('hello'), 'image/png')).json.error.code, 'bad_image');
+  assert.equal((await a.upload(new Uint8Array(), 'image/png')).status, 400);
+  assert.equal((await a.upload(png(PHOTO_LIMITS.maxSide + 1, 100))).json.error.code, 'bad_image');
+  const big = new Uint8Array(PHOTO_LIMITS.maxBytes + 1);
+  big.set(png(100, 100));
+  assert.equal((await a.upload(big)).status, 413);
+
+  // Without a token everyone shares one account, so photos there would be anyone's.
+  const res = await app.request('/api/photos', { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: new Blob([png(10, 10) as Uint8Array<ArrayBuffer>]) });
+  assert.equal(res.status, 403);
+  assert.equal((await call('GET', '/api/photos')).status, 403);
+});
+
+test("someone else's photo can't be seen, edited, deleted or used", async () => {
+  const { signUp, ai, storage } = await setup();
+  const a = await signUp('a@example.test');
+  const b = await signUp('b@example.test');
+  const photo = (await a.upload(png(100, 100))).json;
+  assert.deepEqual((await b.call('GET', '/api/photos')).json, []);
+  assert.equal((await b.call('PATCH', `/api/photos/${photo.id}`, { description: 'mine now' })).status, 404);
+  assert.equal((await b.call('DELETE', `/api/photos/${photo.id}`)).status, 204);
+  assert.ok(await storage.get(storage.keyForUrl(photo.url)!));
+
+  // B's song with A's photo: made without it.
+  const song = await b.call('POST', '/api/songs/draft', { ...draftInput, photoIds: [photo.id], backgroundPhotoId: photo.id });
+  assert.equal(song.status, 201);
+  assert.equal(song.json.photos, undefined);
+  assert.deepEqual(ai.photoNotes.at(-1), []);
+});
+
+test("the photos' descriptions go to the lyric, suggestion and shayari writers; empty ones are left out", async () => {
+  const { signUp, ai } = await setup();
+  const a = await signUp('a@example.test');
+  const one = (await a.upload(png(100, 100))).json;
+  ai.photoNote = null;
+  const two = (await a.upload(png(100, 100))).json;
+  assert.equal(two.description, '');
+  ai.photoNote = 'Marigolds at a wedding';
+  const three = (await a.upload(png(100, 100))).json;
+
+  const photoIds = [three.id, one.id, two.id];
+  assert.equal((await a.call('POST', '/api/songs/suggest', { ...draftInput, photoIds })).status, 200);
+  assert.deepEqual(ai.photoNotes.at(-1), ['Marigolds at a wedding', 'A rainy railway platform at dusk']);
+
+  const shayari = await a.call('POST', '/api/shayari/suggest', { thoughts: 'Shaadi', theme: 'wishes', style: 'classic', language: 'hindi', lines: 2, penName: '', photoIds: [one.id] });
+  assert.equal(shayari.status, 200);
+  assert.deepEqual(ai.photoNotes.at(-1), ['A rainy railway platform at dusk']);
+
+  const song = await a.call('POST', '/api/songs/draft', { ...draftInput, photoIds, backgroundPhotoId: one.id });
+  assert.equal(song.status, 201);
+  assert.deepEqual(ai.photoNotes.at(-1), ['Marigolds at a wedding', 'A rainy railway platform at dusk']);
+  assert.deepEqual(
+    song.json.photos.list.map((p: any) => p.id),
+    photoIds,
+  );
+  assert.equal(song.json.photos.background, one.id);
+
+  // Too many, or the same one twice: refused.
+  assert.equal((await a.call('POST', '/api/songs/suggest', { ...draftInput, photoIds: [one.id, one.id] })).status, 400);
+  const five = Array.from({ length: PHOTO_LIMITS.perIdea + 1 }, (_, i) => one.id.replace(/.$/, String(i)));
+  assert.equal((await a.call('POST', '/api/songs/suggest', { ...draftInput, photoIds: five })).status, 400);
+});
+
+test('a background that is not one of the photos is not kept', async () => {
+  const { signUp } = await setup();
+  const a = await signUp('a@example.test');
+  const p = (await a.upload(png(100, 100))).json;
+  const song = await a.call('POST', '/api/songs/draft', { ...draftInput, photoIds: [p.id], backgroundPhotoId: '00000000-0000-4000-8000-000000000000' });
+  assert.deepEqual(song.json.photos, { list: [{ id: p.id, url: p.url, width: 100, height: 100 }], background: null });
+});
+
+test("the photo behind a song's lyrics can be changed or taken away", async () => {
+  const { signUp } = await setup();
+  const a = await signUp('a@example.test');
+  const p1 = (await a.upload(png(100, 100))).json;
+  const p2 = (await a.upload(png(100, 100))).json;
+  const song = (await a.call('POST', '/api/songs/draft', { ...draftInput, photoIds: [p1.id, p2.id], backgroundPhotoId: p1.id })).json;
+
+  const moved = await a.call('PUT', `/api/songs/${song.id}/photos`, { background: p2.id });
+  assert.equal(moved.status, 200);
+  assert.equal(moved.json.photos.background, p2.id);
+  assert.equal((await a.call('PUT', `/api/songs/${song.id}/photos`, { background: null })).json.photos.background, null);
+
+  const other = (await a.upload(png(100, 100))).json;
+  assert.equal((await a.call('PUT', `/api/songs/${song.id}/photos`, { background: other.id })).status, 400);
+
+  const plain = (await a.call('POST', '/api/songs/draft', draftInput)).json;
+  assert.equal((await a.call('PUT', `/api/songs/${plain.id}/photos`, { background: null })).json.error.code, 'no_photos');
+});
+
+test("a song keeps showing a deleted photo; the file goes when the song goes too", async () => {
+  const { signUp, storage } = await setup();
+  const a = await signUp('a@example.test');
+  const p = (await a.upload(png(100, 100))).json;
+  const key = storage.keyForUrl(p.url)!;
+  const song = (await a.call('POST', '/api/songs/draft', { ...draftInput, photoIds: [p.id], backgroundPhotoId: p.id })).json;
+
+  assert.equal((await a.call('DELETE', `/api/photos/${p.id}`)).status, 204);
+  assert.ok(await storage.get(key), 'the song still shows it');
+  assert.equal((await a.call('GET', `/api/songs/${song.id}`)).json.photos.list[0].url, p.url);
+
+  assert.equal((await a.call('DELETE', `/api/songs/${song.id}`)).status, 204);
+  assert.equal(await storage.get(key), undefined);
+});
+
+test('deleting a song keeps a photo that is still in the idea', async () => {
+  const { signUp, storage } = await setup();
+  const a = await signUp('a@example.test');
+  const p = (await a.upload(png(100, 100))).json;
+  const song = (await a.call('POST', '/api/songs/draft', { ...draftInput, photoIds: [p.id] })).json;
+  await a.call('DELETE', `/api/songs/${song.id}`);
+  assert.ok(await storage.get(storage.keyForUrl(p.url)!));
+});
+
+test("deleting the account deletes its photos and videos", async () => {
+  const fake: Ffmpeg = async (args) => {
+    writeFileSync(args.at(-1)!, 'mp4');
+    return '';
+  };
+  const { signUp, storage, repo, photoVideos } = await setup({ ffmpeg: fake });
+  const a = await signUp('a@example.test');
+  const p1 = (await a.upload(png(100, 100))).json;
+  const p2 = (await a.upload(png(100, 100))).json;
+  const p3 = (await a.upload(png(100, 100))).json;
+  // p1 lives on only in a song.
+  await a.call('POST', '/api/songs/draft', { ...draftInput, photoIds: [p1.id] });
+  await a.call('DELETE', `/api/photos/${p1.id}`);
+  const video = (await a.call('POST', '/api/photo-videos', { photoIds: [p2.id, p3.id] })).json;
+  await photoVideos!.idle();
+  const url = (await a.call('GET', `/api/photo-videos/${video.id}`)).json.url;
+  assert.ok(url);
+  for (const u of [p1.url, p2.url, p3.url, url]) assert.ok(await storage.get(storage.keyForUrl(u)!), u);
+
+  await new Accounts({ repo, storage }).deleteUser(a.id);
+  for (const u of [p1.url, p2.url, p3.url, url]) assert.equal(await storage.get(storage.keyForUrl(u)!), undefined, u);
+});
+
+test('planVideo: photos change on line starts near equal shares, inside a clip from the first chorus', () => {
+  assert.deepEqual(planVideo(3), { startMs: 0, durationMs: 10_500, photoMs: [3500, 3500, 3500] });
+
+  const line = (section: 'verse' | 'chorus', startMs: number) => ({ section, startMs, endMs: startMs + 3000, text: 'la la' });
+  const song = {
+    durationMs: 120_000,
+    lines: [line('verse', 10_000), line('verse', 14_000), line('chorus', 40_000), line('chorus', 44_000), line('chorus', 48_500), line('chorus', 53_000), line('verse', 60_000)] as Song['lines'],
+  };
+  const plan = planVideo(3, song);
+  assert.equal(plan.startMs, 39_500);
+  assert.equal(plan.durationMs, 30_000);
+  assert.equal(plan.photoMs.reduce((a, b) => a + b), 30_000);
+  // Equal shares would cut at 10 s and 20 s; the lines start at 9 s (48.5 − 39.5) and 20.5 s (60 − 39.5).
+  assert.deepEqual(plan.photoMs, [9000, 11_500, 9500]);
+
+  // A short song: never less than MIN_PHOTO_MS a photo.
+  const short = planVideo(4, { durationMs: 2000, lines: [line('verse', 0)] as Song['lines'] });
+  assert.ok(short.photoMs.every((ms) => ms >= 1500));
+});
+
+test('a video: one at a time per person, with its progress, then listed and deleted', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const seen: string[][] = [];
+  const fake: Ffmpeg = async (args) => {
+    seen.push(args);
+    await gate;
+    writeFileSync(args.at(-1)!, 'mp4');
+    return '';
+  };
+  const { signUp, storage, photoVideos } = await setup({ ffmpeg: fake });
+  const a = await signUp('a@example.test');
+  const p1 = (await a.upload(png(100, 100))).json;
+  const p2 = (await a.upload(png(100, 100))).json;
+
+  assert.equal((await a.call('POST', '/api/photo-videos', { photoIds: [p1.id] })).status, 400);
+  const started = await a.call('POST', '/api/photo-videos', { photoIds: [p1.id, p2.id] });
+  assert.equal(started.status, 202);
+  assert.equal(started.json.status, 'queued');
+  assert.equal((await a.call('POST', '/api/photo-videos', { photoIds: [p2.id, p1.id] })).json.error.code, 'video_busy');
+
+  release();
+  await photoVideos!.idle();
+  const done = (await a.call('GET', `/api/photo-videos/${started.json.id}`)).json;
+  assert.equal(done.status, 'done');
+  assert.equal(done.progress, 100);
+  assert.equal(done.step, 'Done, without music');
+  assert.equal(done.durationMs, 7000);
+  assert.match(done.url, /\/api\/media\/videos\/.+\.mp4$/);
+  // 9:16, the two photos in order, no sound.
+  const args = seen[0];
+  assert.ok(args.join(' ').includes('1080x1920'));
+  assert.ok(!args.includes('-c:a'));
+
+  assert.deepEqual((await a.call('GET', '/api/photo-videos')).json.map((v: any) => v.id), [started.json.id]);
+  const b = await signUp('b@example.test');
+  assert.equal((await b.call('GET', `/api/photo-videos/${started.json.id}`)).status, 404);
+
+  assert.equal((await a.call('DELETE', `/api/photo-videos/${started.json.id}`)).status, 204);
+  assert.equal(await storage.get(storage.keyForUrl(done.url)!), undefined);
+  assert.deepEqual((await a.call('GET', '/api/photo-videos')).json, []);
+});
+
+test('a song that is not ready, or a deleted photo, makes no video; without ffmpeg it is a 503', async () => {
+  const { signUp } = await setup({ ffmpeg: async () => '' });
+  const a = await signUp('a@example.test');
+  const p1 = (await a.upload(png(100, 100))).json;
+  const p2 = (await a.upload(png(100, 100))).json;
+  const song = (await a.call('POST', '/api/songs/draft', { ...draftInput, photoIds: [p1.id, p2.id] })).json;
+  assert.equal((await a.call('POST', '/api/photo-videos', { photoIds: [p1.id, p2.id], songId: song.id })).json.error.code, 'song_not_ready');
+  await a.call('DELETE', `/api/photos/${p2.id}`);
+  assert.equal((await a.call('POST', '/api/photo-videos', { photoIds: [p1.id, p2.id] })).status, 404);
+
+  const plain = await setup();
+  const b = await plain.signUp('b@example.test');
+  const q1 = (await b.upload(png(100, 100))).json;
+  const q2 = (await b.upload(png(100, 100))).json;
+  assert.equal((await b.call('POST', '/api/photo-videos', { photoIds: [q1.id, q2.id] })).status, 503);
+});
+
+test('a failed ffmpeg run says so in plain words', async () => {
+  const { signUp, photoVideos } = await setup({
+    ffmpeg: async () => {
+      throw new Error('Conversion failed!');
+    },
+  });
+  const a = await signUp('a@example.test');
+  const p1 = (await a.upload(png(100, 100))).json;
+  const p2 = (await a.upload(png(100, 100))).json;
+  const v = (await a.call('POST', '/api/photo-videos', { photoIds: [p1.id, p2.id] })).json;
+  await photoVideos!.idle();
+  const failed = (await a.call('GET', `/api/photo-videos/${v.id}`)).json;
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.error, 'The video could not be made. Please try again.');
+});
+
+test('with the real ffmpeg: a 9:16 H.264 video with the song from its first chorus', { timeout: 120_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'photos-video-'));
+  try {
+    const { signUp, storage, repo, photoVideos } = await setup({ ffmpeg: ffmpegTool() });
+    const a = await signUp('a@example.test');
+    const p1 = (await a.upload(jpeg(dir, 'a.jpg', 'orange', '1600x1200'), 'image/jpeg')).json;
+    const p2 = (await a.upload(jpeg(dir, 'b.jpg', 'navy', '900x1600'), 'image/jpeg')).json;
+
+    // A ready song whose music is a stored WAV.
+    const wav = join(dir, 'song.wav');
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=440:duration=20', '-ac', '2', wav]);
+    const full = await storage.put('songs/test/full.wav', readFileSync(wav), 'audio/wav');
+    const base = structuredClone(mockSongs[0]);
+    const line = (section: 'verse' | 'chorus', startMs: number) => ({ ...base.lines[0], section, startMs, endMs: startMs + 2500, text: 'la la la' });
+    const song: Song = { ...base, id: 'song-video', status: 'ready', durationMs: 20_000, lines: [line('verse', 1000), line('chorus', 6000), line('chorus', 9000), line('chorus', 12_000)], audio: { full } };
+    await repo.saveSong(a.id, song);
+
+    const v = (await a.call('POST', '/api/photo-videos', { photoIds: [p1.id, p2.id], songId: song.id })).json;
+    await photoVideos!.idle();
+    const done = (await a.call('GET', `/api/photo-videos/${v.id}`)).json;
+    assert.equal(done.status, 'done', done.error);
+    assert.equal(done.step, 'Done');
+    // From half a second before the first chorus line to the end of the song.
+    assert.equal(done.durationMs, 14_500);
+
+    const out = join(dir, 'out.mp4');
+    writeFileSync(out, (await storage.get(storage.keyForUrl(done.url)!))!.bytes);
+    const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', out]).toString());
+    const video = probe.streams.find((s: any) => s.codec_type === 'video');
+    const audio = probe.streams.find((s: any) => s.codec_type === 'audio');
+    assert.equal(video.codec_name, 'h264');
+    assert.equal(video.width, 1080);
+    assert.equal(video.height, 1920);
+    assert.equal(video.pix_fmt, 'yuv420p');
+    assert.equal(audio.codec_name, 'aac');
+    assert.ok(Math.abs(Number(probe.format.duration) - 14.5) < 0.3, probe.format.duration);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

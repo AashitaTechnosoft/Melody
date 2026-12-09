@@ -5,7 +5,8 @@ import { cors } from 'hono/cors';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { bestTranspose, buildLines, fitLyrics, HISTORY_PAGE_SIZE, keptWords, lyricsPlainText, newSong, relayoutSong, scoreTake, SHAYARI_LIMITS, songBpm, tidyLyrics, transposeKey } from './shared.ts';
-import type { CreateSongInput, Exercise, Generation, GenerationKind, ProgressPoint, Song, VoiceKind, VoiceProfile } from './shared.ts';
+import type { CreateSongInput, Exercise, Generation, GenerationKind, Photo, ProgressPoint, Song, SongPhotos, VoiceKind, VoiceProfile } from './shared.ts';
+import { PHOTO_LIMITS } from './shared.ts';
 import type { Config } from './config.ts';
 import { EmailTakenError, GUEST_USER_ID, sessionExpiry } from './repo.ts';
 import type { NewAccount, Repo, StoredTake, User } from './repo.ts';
@@ -38,6 +39,8 @@ import type { CatalogService } from './catalog/service.ts';
 import { toolRoutes } from './tools/routes.ts';
 import type { ToolRunner } from './tools/runner.ts';
 import { listVoices } from './tools/voices.ts';
+import { photoRoutes } from './photos/routes.ts';
+import type { PhotoVideoMaker } from './photos/videos.ts';
 import {
   ArchiveBodySchema,
   ArchivedQuerySchema,
@@ -65,6 +68,7 @@ import {
   PasskeyRegisterOptionsBodySchema,
   PasskeyVerifyBodySchema,
   SongPartsBodySchema,
+  SongPhotosBodySchema,
   SongPictureBodySchema,
   SuggestLyricsBodySchema,
   TidyLyricsBodySchema,
@@ -115,6 +119,8 @@ export interface AppDeps {
    * Unset: the address the request came in on (the website and API share it behind nginx), and localhost.
    */
   passkeyOrigins?: string[];
+  /** Slideshow videos from photos (ffmpeg). Unset: POST /api/photo-videos answers 503. */
+  photoVideos?: PhotoVideoMaker;
 }
 
 const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
@@ -141,6 +147,8 @@ const TAKE_AUDIO_PATH = /^\/api\/takes\/[^/]+\/audio\/?$/;
 const CONSENT_AUDIO_PATH = /^\/api\/profile\/voice\/consent-audio\/?$/;
 /** POST /api/tools/uploads: a whole song, so larger than a recording. */
 const TOOL_UPLOAD_PATH = /^\/api\/tools\/uploads\/?$/;
+/** POST /api/photos: one photo, at most PHOTO_LIMITS.maxBytes. */
+const PHOTO_UPLOAD_PATH = /^\/api\/photos\/?$/;
 const isAudioUploadPath = (path: string) => TAKE_AUDIO_PATH.test(path) || CONSENT_AUDIO_PATH.test(path);
 
 /** Parses a single `bytes=a-b` / `bytes=a-` / `bytes=-n` range. null = no/ignored range, 'invalid' = 416. */
@@ -262,8 +270,22 @@ export function createApp(deps: AppDeps) {
       throw new HttpError(413, 'payload_too_large', 'Request body is larger than 512 KB.');
     },
   });
+  const photoLimit = bodyLimit({
+    maxSize: PHOTO_LIMITS.maxBytes,
+    onError: () => {
+      throw new HttpError(413, 'too_large', `The photo is larger than ${PHOTO_LIMITS.maxBytes / 1024 / 1024} MB.`);
+    },
+  });
   app.use('/api/*', (c, next) =>
-    (TOOL_UPLOAD_PATH.test(c.req.path) ? toolLimit : isAudioUploadPath(c.req.path) ? audioLimit : COACH_PLAN_PATH.test(c.req.path) ? planLimit : jsonLimit)(c, next),
+    (TOOL_UPLOAD_PATH.test(c.req.path)
+      ? toolLimit
+      : isAudioUploadPath(c.req.path)
+        ? audioLimit
+        : COACH_PLAN_PATH.test(c.req.path)
+          ? planLimit
+          : PHOTO_UPLOAD_PATH.test(c.req.path) && c.req.method === 'POST'
+            ? photoLimit
+            : jsonLimit)(c, next),
   );
 
   app.onError((err, c) => {
@@ -787,6 +809,17 @@ export function createApp(deps: AppDeps) {
 
   // ---------- songs ----------
 
+  /** The caller's photos with these ids, in the order given; deleted ones (and the shared guest's) are left out. */
+  const ideaPhotos = async (c: Context<Env>, ids: string[] | undefined): Promise<Photo[]> =>
+    ids?.length && uid(c) !== GUEST_USER_ID ? repo.getPhotos(uid(c), ids) : [];
+  /** What the AI saw in the photos (the person may have edited or cleared it), for the lyric and shayari prompts. */
+  const photoNotes = (photos: Photo[]) => photos.map((p) => p.description).filter(Boolean);
+  /** The photos as a song keeps them; the background only when it is one of them. */
+  const keptPhotos = (photos: Photo[], background: string | null | undefined): SongPhotos | undefined =>
+    photos.length
+      ? { list: photos.map(({ id, url, width, height }) => ({ id, url, width, height })), background: background && photos.some((p) => p.id === background) ? background : null }
+      : undefined;
+
   // Creating a song is what costs a credit (billing.ts). Send an `Idempotency-Key` header to make retries
   // safe: a repeat with the same key returns the first song (200) without writing or paying again.
   app.post('/api/songs/draft', async (c) => {
@@ -817,10 +850,16 @@ export function createApp(deps: AppDeps) {
     if (input.ownVoice && !(await repo.getVoiceProfile(uid(c)))?.consentAudioUrl) {
       throw new HttpError(409, 'no_voice_recording', 'Take the voice test first so the song can be sung in your voice.');
     }
+    const photos = await ideaPhotos(c, input.photoIds);
     // Lyrics the user picked, edited or typed are used as they are; otherwise the AI writes them.
-    const draft: LyricsDraft = input.lyrics ? { title: input.lyrics.title, key: null, lines: input.lyrics.lines } : await ai.writeSong(input, profile);
+    const draft: LyricsDraft = input.lyrics
+      ? { title: input.lyrics.title, key: null, lines: input.lyrics.lines }
+      : await ai.writeSong({ ...input, photoNotes: photoNotes(photos) }, profile);
+    const song = songFromDraft(input, draft, profile);
+    const songPhotos = keptPhotos(photos, input.backgroundPhotoId);
+    if (songPhotos) song.photos = songPhotos;
     try {
-      const result = await repo.createDraftSong(uid(c), songFromDraft(input, draft, profile), { day: billingDay(now()), idempotencyKey: key });
+      const result = await repo.createDraftSong(uid(c), song, { day: billingDay(now()), idempotencyKey: key });
       if (result.status === 'created' && generationId && uid(c) !== GUEST_USER_ID) {
         // History is a nicety: a failed link never fails the song.
         await repo.linkGenerationSong(uid(c), generationId, result.song.id).catch((err) => console.error(`[history] link ${generationId}: ${(err as Error).message}`));
@@ -851,7 +890,7 @@ export function createApp(deps: AppDeps) {
   app.post('/api/songs/suggest', async (c) => {
     const input = await body(c, SuggestLyricsBodySchema);
     const { songId, ...ask } = input;
-    const output = { suggestions: await ai.suggestLyrics(ask) };
+    const output = { suggestions: await ai.suggestLyrics({ ...ask, photoNotes: photoNotes(await ideaPhotos(c, ask.photoIds)) }) };
     const generationId = await recordGeneration(c, 'lyrics', input, output, songId ?? null);
     return c.json({ ...output, generationId });
   });
@@ -896,11 +935,23 @@ export function createApp(deps: AppDeps) {
 
   app.get('/api/songs/:id', async (c) => c.json(await jobs.settle(uid(c), await getSongOr404(c, c.req.param('id')))));
 
+  /** A deleted song's photo files that nothing else shows: the photo was deleted and no other song has it. */
+  const deleteSongPhotoFiles = async (c: Context<Env>, song: Song) => {
+    const list = song.photos?.list ?? [];
+    const kept = new Set((await repo.getPhotos(uid(c), list.map((p) => p.id))).map((p) => p.id));
+    for (const p of list) {
+      const key = storage.keyForUrl(p.url);
+      if (kept.has(p.id) || !key?.startsWith('photos/') || (await repo.photoInSong(uid(c), p.id))) continue;
+      await storage.delete(key).catch((err) => console.warn(`[photos] could not delete ${key}:`, err instanceof Error ? err.message : err));
+    }
+  };
+
   app.delete('/api/songs/:id', async (c) => {
     const song = await repo.getSong(uid(c), c.req.param('id'));
     const takes = await repo.listTakes(uid(c), { songId: c.req.param('id') });
     if (!song || !(await repo.deleteSong(uid(c), c.req.param('id')))) throw notFound('Song', c.req.param('id'));
     await accounts.deleteSongFiles(song, takes);
+    await deleteSongPhotoFiles(c, song);
     return c.body(null, 204);
   });
 
@@ -998,6 +1049,18 @@ export function createApp(deps: AppDeps) {
     return c.json(await jobs.settle(uid(c), song));
   });
 
+  // Which of the song's photos sits behind the lyrics, or none.
+  app.put('/api/songs/:id/photos', async (c) => {
+    sharedGuestSongs(c);
+    const { background } = await body(c, SongPhotosBodySchema);
+    const song = await getSongOr404(c, c.req.param('id'));
+    if (!song.photos) throw new HttpError(409, 'no_photos', 'This song was made without photos.');
+    if (background && !song.photos.list.some((p) => p.id === background)) throw new HttpError(400, 'validation_error', 'Choose one of the photos the song was made with.', [{ path: 'background', message: 'Not one of the song\'s photos' }]);
+    const saved = await repo.setSongPhotos(uid(c), song.id, { ...song.photos, background });
+    if (!saved) throw notFound('Song', song.id);
+    return c.json(await jobs.settle(uid(c), saved));
+  });
+
   app.post('/api/songs/:id/regenerate-section', async (c) => {
     const song = await getSongOr404(c, c.req.param('id'));
     if (song.status === 'generating') throw new HttpError(409, 'song_generating', 'The song is being generated. Try again when the job has finished.');
@@ -1053,7 +1116,7 @@ export function createApp(deps: AppDeps) {
   // A few takes on a thought. Free, like lyric suggestions.
   app.post('/api/shayari/suggest', async (c) => {
     const input = await body(c, SuggestShayariBodySchema);
-    const output = { suggestions: await ai.suggestShayari(input) };
+    const output = { suggestions: await ai.suggestShayari({ ...input, photoNotes: photoNotes(await ideaPhotos(c, input.photoIds)) }) };
     const generationId = await recordGeneration(c, 'shayari', input, output, null);
     return c.json({ ...output, generationId });
   });
@@ -1374,6 +1437,12 @@ export function createApp(deps: AppDeps) {
       async () => ({ voices: await listVoices(storage, (key) => `${MEDIA_ROUTE_PREFIX}${key}`), fourStems: (await deps.canSplitFour?.()) ?? false }),
     ),
   );
+
+  // ---------- photos ----------
+
+  const photoApi = photoRoutes({ repo, ai, storage, videos: deps.photoVideos, store: storeAudio });
+  app.route('/api/photos', photoApi.photos);
+  app.route('/api/photo-videos', photoApi.videos);
 
   // ---------- coach ----------
 

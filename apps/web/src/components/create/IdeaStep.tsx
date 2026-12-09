@@ -7,9 +7,10 @@ import { count, LIMITS } from "@/lib/lyrics";
 import { cap } from "@/lib/songs";
 import { Chip, Field, Segmented, cx } from "@/components/ui";
 import { IdeaInput } from "./IdeaInput";
+import { useIdeaPhotos } from "./IdeaPhotos";
 import { ChipRow } from "./parts";
 import { StylePicker } from "./StylePicker";
-import { readsAs, withThoughts, type CreateForm } from "./useCreateForm";
+import { readsAs, setForm, withThoughts, type CreateForm } from "./useCreateForm";
 
 const EXAMPLES = [
   "Missing my best friend who moved to another city",
@@ -128,6 +129,7 @@ export function IdeaStep({
 }) {
   const kind = readsAs(form);
   const lyrics = kind === "lyrics";
+  const photos = useIdeaPhotos({ state: form, update: (fn) => setForm((f) => ({ ...f, ...fn(f) })), what: "song" });
   return (
     <div className="space-y-8">
       <div>
@@ -141,8 +143,12 @@ export function IdeaStep({
           label={lyrics ? "Your lyrics" : "Your idea"}
           placeholder={PLACEHOLDER[kind]}
           rows={lyrics ? 12 : 6}
-        />
+          tools={photos.button}
+        >
+          {photos.strip}
+        </IdeaInput>
         <BoxMeter form={form} kind={kind} />
+        {photos.notes}
         {!form.thoughts.trim() && !lyrics && (
           <div role="group" aria-label="Examples" className="scrollbar-none -mx-4 mt-2 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:flex-wrap sm:px-0">
             {EXAMPLES.map((t) => (

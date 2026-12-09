@@ -21,6 +21,14 @@ export interface StructuredCall<S extends z.ZodType> {
   schema: S;
   effort: Effort;
   maxTokens?: number;
+  /** Pictures the model looks at, before the text of `user` (JPEG, PNG or WebP). */
+  images?: CallImage[];
+}
+
+export interface CallImage {
+  mediaType: 'image/jpeg' | 'image/png' | 'image/webp';
+  /** The file, base64-encoded. */
+  base64: string;
 }
 
 /**
@@ -36,7 +44,14 @@ export async function callStructured<S extends z.ZodType>(client: Anthropic, cal
       betas: [FALLBACK_BETA],
       fallbacks: 'default',
       system: call.system,
-      messages: [{ role: 'user', content: call.user }],
+      messages: [
+        {
+          role: 'user',
+          content: call.images?.length
+            ? [...call.images.map((i) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: i.mediaType, data: i.base64 } })), { type: 'text' as const, text: call.user }]
+            : call.user,
+        },
+      ],
       output_config: { effort: call.effort, format: betaZodOutputFormat(call.schema) },
     });
   } catch (err) {

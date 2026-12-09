@@ -1,3 +1,5 @@
+import type { SongPhotos } from './photos.ts';
+
 /** Which singer a lyric line belongs to in a duet. */
 export type Part = 'male' | 'female' | 'both';
 
@@ -143,6 +145,8 @@ export interface SuggestLyricsInput {
   isDuet: boolean;
   /** 4 or 5; defaults to 4. */
   count?: number;
+  /** The person's photos (POST /api/photos): what the AI saw in them is added to the thoughts. */
+  photoIds?: string[];
 }
 
 export interface SuggestLyricsResult {
@@ -216,6 +220,8 @@ export interface Song {
    * (PUT /api/songs/:id/picture). Null: none yet.
    */
   picture: Record<string, unknown> | null;
+  /** The photos the song was made with (CreateSongInput.photoIds). Missing: none. */
+  photos?: SongPhotos;
   /** Audio URLs once generated (instrumental + per-part guide vocals). */
   audio?: {
     instrumental?: string;
@@ -245,6 +251,10 @@ export interface CreateSongInput {
   instruments?: Instrument[];
   /** Defaults to false. Needs a voice profile with a consent recording. */
   ownVoice?: boolean;
+  /** The person's photos (POST /api/photos), kept with the song; what the AI saw in them goes into the lyrics. */
+  photoIds?: string[];
+  /** One of `photoIds`, behind the lyric picture. */
+  backgroundPhotoId?: string | null;
 }
 
 export interface VoiceProfile {

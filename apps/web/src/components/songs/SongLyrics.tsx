@@ -53,8 +53,8 @@ function usePosition(audio: HTMLAudioElement | null): number | null {
   return pos;
 }
 
-/** The lyrics of a song. While `audio` plays, the line being sung fills letter by letter. */
-export function SongLyrics({ song, choice, audio }: { song: Song; choice: SingChoice; audio: HTMLAudioElement | null }) {
+/** The lyrics of a song. While `audio` plays, the line being sung fills letter by letter. `onPhoto`: they sit on a photo, without cards. */
+export function SongLyrics({ song, choice, audio, onPhoto = false }: { song: Song; choice: SingChoice; audio: HTMLAudioElement | null; onPhoto?: boolean }) {
   const pos = usePosition(audio);
   const words = useMemo(() => song.lines.map((l) => (isTimed(l) ? wordTimings(l) : [])), [song.lines]);
   const box = useRef<HTMLDivElement>(null);
@@ -90,7 +90,7 @@ export function SongLyrics({ song, choice, audio }: { song: Song; choice: SingCh
   return (
     <div ref={box} className="space-y-4">
       {groupSections(song.lines).map((g) => (
-        <section key={g.items[0].line.id} className="rounded-[24px] bg-card px-4 py-5 sm:px-6">
+        <section key={g.items[0].line.id} className={cx("rounded-[24px] px-4 py-5 sm:px-6", onPhoto ? "py-3" : "bg-card")}>
           <h3 className="mb-3 text-sm font-semibold text-accent">{SECTION_LABEL[g.section]}</h3>
           <ul>
             {g.items.map(({ line, index }, i) => {

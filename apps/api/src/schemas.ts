@@ -1,7 +1,7 @@
 /** Zod request schemas. Shapes mirror the @songmate/shared types so clients can send them as-is. */
 import { z } from 'zod';
-import { GENRES, INSTRUMENTS, LANGUAGES, MOODS, PASTE_LIMITS, RHYTHMS, SHAYARI_LANGUAGES, SHAYARI_LIMITS, SHAYARI_STYLES, SHAYARI_THEMES } from './shared.ts';
-import type { ArchivedFilter, CreateSongInput, PitchSample, SaveShayariInput, SongLyrics, SuggestLyricsInput, SuggestShayariInput, VoiceProfile } from './shared.ts';
+import { GENRES, INSTRUMENTS, LANGUAGES, MOODS, PASTE_LIMITS, PHOTO_LIMITS, RHYTHMS, SHAYARI_LANGUAGES, SHAYARI_LIMITS, SHAYARI_STYLES, SHAYARI_THEMES } from './shared.ts';
+import type { ArchivedFilter, CreateSongInput, MakePhotoVideoInput, PitchSample, SaveShayariInput, SongLyrics, SuggestLyricsInput, SuggestShayariInput, VoiceProfile } from './shared.ts';
 import { isPushEndpoint } from './notify.ts';
 
 export const PartSchema = z.enum(['male', 'female', 'both']);
@@ -12,6 +12,15 @@ export const VoiceTypeSchema = z.enum(['bass', 'baritone', 'tenor', 'alto', 'mez
 const midi = z.number().min(0).max(127);
 const score100 = z.number().min(0).max(100);
 const consentAudioUrl = z.string().url().max(2048).nullish();
+
+/** A photo's id (POST /api/photos). Lower case, as the server makes them. */
+export const PhotoIdSchema = z.uuid().transform((id) => id.toLowerCase());
+/** The photos added to an idea, in order, each once. */
+const ideaPhotoIds = z
+  .array(PhotoIdSchema)
+  .max(PHOTO_LIMITS.perIdea, `At most ${PHOTO_LIMITS.perIdea} photos.`)
+  .refine((ids) => new Set(ids).size === ids.length, 'Each photo once.')
+  .optional();
 
 export const LyricDraftLineSchema = z.object({
   section: SectionKindSchema,
@@ -49,6 +58,8 @@ export const CreateSongInputSchema = z.object({
   lyrics: SongLyricsSchema.optional(),
   instruments: z.array(z.enum(INSTRUMENTS)).max(8).default([]),
   ownVoice: z.boolean().default(false),
+  photoIds: ideaPhotoIds,
+  backgroundPhotoId: PhotoIdSchema.nullish(),
 }) satisfies z.ZodType<CreateSongInput>;
 
 /** POST /api/songs/suggest. */
@@ -59,6 +70,7 @@ export const SuggestLyricsBodySchema = z.object({
   language: z.enum(LANGUAGES),
   isDuet: z.boolean(),
   count: z.number().int().min(2).max(5).default(4),
+  photoIds: ideaPhotoIds,
   /** The song the lyrics are for, if any: kept with the suggestion in the history. */
   songId: z.string().regex(/^[\w-]{1,100}$/).nullish(),
 }) satisfies z.ZodType<SuggestLyricsInput>;
@@ -97,7 +109,22 @@ export const SuggestShayariBodySchema = z.object({
   ghazal: z.boolean().default(false),
   penName,
   count: z.number().int().min(1).max(4).default(3),
+  photoIds: ideaPhotoIds,
 }) satisfies z.ZodType<SuggestShayariInput>;
+
+// ---------- photos ----------
+
+/** PATCH /api/photos/:id: the description the person edited; empty to leave it out of the idea. */
+export const UpdatePhotoBodySchema = z.object({ description: z.string().max(PHOTO_LIMITS.descriptionMax * 2) });
+
+/** POST /api/photo-videos */
+export const MakePhotoVideoBodySchema = z.object({
+  photoIds: z
+    .array(PhotoIdSchema)
+    .min(PHOTO_LIMITS.videoMin, `A video needs at least ${PHOTO_LIMITS.videoMin} photos.`)
+    .max(PHOTO_LIMITS.videoMax, `A video takes at most ${PHOTO_LIMITS.videoMax} photos.`),
+  songId: z.string().regex(/^[\w-]{1,100}$/).nullish(),
+}) satisfies z.ZodType<MakePhotoVideoInput>;
 
 /** A shayari's id, made by the client. Lower case, as Postgres returns it. */
 export const ShayariIdSchema = z.uuid().transform((id) => id.toLowerCase());
@@ -132,6 +159,9 @@ export const ArchivedQuerySchema = z.enum(['exclude', 'include', 'only']).defaul
 
 /** PUT /api/songs/:id/picture: the client's own design (size checked by the route), or null to clear it. */
 export const SongPictureBodySchema = z.object({ picture: z.record(z.string(), z.unknown()).nullable() });
+
+/** PUT /api/songs/:id/photos: which of the song's photos sits behind the lyrics, or null for none. */
+export const SongPhotosBodySchema = z.object({ background: PhotoIdSchema.nullable() });
 
 /** A generation's id (made by the server). Lower case, as Postgres returns it. */
 export const GenerationIdSchema = z.uuid().transform((id) => id.toLowerCase());

@@ -41,7 +41,9 @@ export function openAiCaller(opts: OpenAiOptions) {
         body: JSON.stringify({
           model,
           instructions: call.system,
-          input: call.user,
+          input: call.images?.length
+            ? [{ role: 'user', content: [...call.images.map((i) => ({ type: 'input_image', image_url: `data:${i.mediaType};base64,${i.base64}`, detail: 'low' })), { type: 'input_text', text: call.user }] }]
+            : call.user,
           max_output_tokens: call.maxTokens ?? 16000,
           reasoning: { effort: call.effort },
           store: false,

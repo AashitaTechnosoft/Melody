@@ -120,6 +120,8 @@ export interface SuggestShayariInput {
   penName: string;
   /** How many different takes, 1–4 (3 if left out). */
   count?: number;
+  /** The person's photos (POST /api/photos): what the AI saw in them is added to the thoughts. */
+  photoIds?: string[];
 }
 
 export interface SuggestShayariResult {

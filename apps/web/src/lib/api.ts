@@ -16,8 +16,11 @@ import type {
   Genre,
   Idea,
   MidiData,
+  MakePhotoVideoInput,
   Mood,
   Part,
+  Photo,
+  PhotoVideo,
   PitchSample,
   ProgressPoint,
   SaveShayariInput,
@@ -496,6 +499,11 @@ export interface HistoryQuery {
 }
 
 const enc = encodeURIComponent;
+
+/** A file the server stores (photos, videos): its URL may be a path on the API, so it is made whole. */
+export const mediaUrl = (url: string) => new URL(url, `${API_URL || (typeof window === "undefined" ? "http://localhost" : window.location.origin)}/`).href;
+const withMediaUrl = (p: Photo): Photo => ({ ...p, url: mediaUrl(p.url) });
+const withVideoUrl = (v: PhotoVideo): PhotoVideo => (v.url ? { ...v, url: mediaUrl(v.url) } : v);
 const outputPath = (runId: string, output: string) => `/api/tools/runs/${enc(runId)}/outputs/${enc(output)}`;
 
 // ---------- endpoints ----------
@@ -589,6 +597,23 @@ export const api = {
   audioVariant: (id: string, transpose: number, tempo: number, signal?: AbortSignal) =>
     request<AudioVariant>("POST", `/api/songs/${enc(id)}/audio/variant`, { transpose, tempo }, { signal }),
   getJob: (jobId: string, signal?: AbortSignal) => request<JobView>("GET", `/api/jobs/${enc(jobId)}`, undefined, { signal }),
+
+  // photos added to an idea (403 `sign_in_required` for the old shared guest)
+  /** A picture (raw JPEG, PNG or WebP body). The AI's description of it comes back with it ("" when there is none). */
+  uploadPhoto: (image: Blob, signal?: AbortSignal) => request<Photo>("POST", "/api/photos", image, { signal }).then(withMediaUrl),
+  listPhotos: () => request<Photo[]>("GET", "/api/photos").then((list) => list.map(withMediaUrl)),
+  /** The description the person edited; "" leaves the photo out of the idea's words. */
+  updatePhoto: (id: string, description: string) => request<Photo>("PATCH", `/api/photos/${enc(id)}`, { description }).then(withMediaUrl),
+  deletePhoto: (id: string) => request<void>("DELETE", `/api/photos/${enc(id)}`),
+  /** The photo behind a song's lyrics: one of `song.photos.list`, or null for none. */
+  setSongBackground: (songId: string, background: string | null) => request<Song>("PUT", `/api/songs/${enc(songId)}/photos`, { background }),
+  /** Starts a 9:16 video of the photos (2–8), with the song's music when it is ready. Poll `getPhotoVideo`. */
+  makePhotoVideo: (input: MakePhotoVideoInput) => request<PhotoVideo>("POST", "/api/photo-videos", input).then(withVideoUrl),
+  getPhotoVideo: (id: string, signal?: AbortSignal) => request<PhotoVideo>("GET", `/api/photo-videos/${enc(id)}`, undefined, { signal }).then(withVideoUrl),
+  /** Newest first; only the song's with `songId`. */
+  listPhotoVideos: (songId?: string) =>
+    request<PhotoVideo[]>("GET", songId ? `/api/photo-videos?songId=${enc(songId)}` : "/api/photo-videos").then((list) => list.map(withVideoUrl)),
+  deletePhotoVideo: (id: string) => request<void>("DELETE", `/api/photo-videos/${enc(id)}`),
 
   // ideas (signed-in users only: 403 `sign_in_required`)
   listIdeas: () => request<Idea[]>("GET", "/api/ideas"),

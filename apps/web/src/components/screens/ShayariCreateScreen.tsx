@@ -20,6 +20,7 @@ import {
   type ShayariStyle,
   type ShayariText,
   type ShayariTheme,
+  type Photo,
 } from "@songmate/shared";
 import { api, isApiError } from "@/lib/api";
 import { newId } from "@/lib/ideas";
@@ -29,6 +30,8 @@ import { useHydrated } from "@/lib/store";
 import { ErrorState, InlineError } from "@/components/ApiState";
 import { EqBars } from "@/components/brand";
 import { IdeaInput } from "@/components/create/IdeaInput";
+import { useIdeaPhotos } from "@/components/create/IdeaPhotos";
+import { parsePhotos } from "@/components/create/useCreateForm";
 import { ActionBar, ChipRow, CreateKindSwitch, StepHeader } from "@/components/create/parts";
 import { Couplets, PromptLayout, PromptPanel } from "@/components/history/PromptView";
 import { ShayariStudio } from "@/components/shayari/ShayariStudio";
@@ -65,6 +68,10 @@ interface Draft {
   text: ShayariText | null;
   design: Record<string, unknown>;
   songId: string | null;
+  /** Photos added to the thought (POST /api/photos): what the AI saw in them goes into the shayari. */
+  photos: Photo[];
+  /** The one of `photos` the card starts on; null: none. */
+  backgroundPhotoId: string | null;
   /** The hand-off from Create this draft started from, or the last one seen (shayariHandoff). */
   from?: string;
 }
@@ -85,20 +92,23 @@ const fresh = (keep?: Partial<Draft>): Draft => ({
   text: null,
   design: {},
   songId: null,
+  photos: [],
+  backgroundPhotoId: null,
   ...keep,
 });
 
 function readDraft(): Draft {
   try {
     const raw = JSON.parse(sessionStorage.getItem(STORE) ?? "null") as Draft | null;
-    if (raw?.v === 1 && typeof raw.id === "string") return { ...fresh(), ...raw, step: raw.step === "pick" && !raw.suggestions?.length ? "idea" : raw.step };
+    if (raw?.v === 1 && typeof raw.id === "string") return { ...fresh(), ...raw, photos: parsePhotos(raw.photos), step: raw.step === "pick" && !raw.suggestions?.length ? "idea" : raw.step };
   } catch {
     // A broken draft is no draft.
   }
   return fresh();
 }
 
-const askKey = (d: Draft) => JSON.stringify([d.thoughts.trim(), d.lines, d.theme, d.style, d.language, d.ghazal && d.lines >= 4, d.penName.trim()]);
+const askKey = (d: Draft) =>
+  JSON.stringify([d.thoughts.trim(), d.lines, d.theme, d.style, d.language, d.ghazal && d.lines >= 4, d.penName.trim(), ...(d.photos.length ? [d.photos.map((p) => p.id)] : [])]);
 
 /** What the suggestions were asked for, from `askedFor` (askKey's order). */
 function promptOf(askedFor: string | null): Record<string, unknown> | null {
@@ -126,9 +136,16 @@ function studioInput(d: Draft, text: ShayariText): SaveShayariInput {
     lines,
     glossary: text.glossary,
     highlights: text.highlights ?? [],
-    design: d.design,
+    design: withPhoto(d),
     songId: d.songId,
   };
+}
+
+/** A card not designed yet starts on the photo chosen for it (kept by its URL, so it opens on any device). */
+function withPhoto(d: Draft): Record<string, unknown> {
+  const photo = d.photos.find((p) => p.id === d.backgroundPhotoId);
+  if (!photo || Object.keys(d.design).length) return d.design;
+  return { v: 1, background: "photo", photoUrl: photo.url };
 }
 
 const STEP_NO: Record<Step, 1 | 2 | 3> = { idea: 1, pick: 2, edit: 2, studio: 3 };
@@ -160,6 +177,7 @@ export function ShayariCreateScreen() {
   const hydrated = useHydrated();
   const [draft, setDraft] = useState<Draft>(() => (typeof window === "undefined" ? fresh({ id: "" }) : readDraft()));
   const patch = (p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p }));
+  const photos = useIdeaPhotos({ state: draft, update: (fn) => setDraft((d) => ({ ...d, ...fn(d) })), what: "shayari" });
   useEffect(() => {
     try {
       sessionStorage.setItem(STORE, JSON.stringify(draft));
@@ -219,6 +237,7 @@ export function ShayariCreateScreen() {
           ghazal: draft.ghazal && draft.lines >= 4,
           penName: draft.penName.trim(),
           count: TAKES,
+          ...(draft.photos.length ? { photoIds: draft.photos.map((p) => p.id) } : {}),
         },
         ctrl.signal,
       );
@@ -455,12 +474,16 @@ export function ShayariCreateScreen() {
             onChange={(thoughts) => patch({ thoughts })}
             onDictating={setDictating}
             script={draft.language === "urdu" ? "urdu" : undefined}
-          />
+            tools={photos.button}
+          >
+            {photos.strip}
+          </IdeaInput>
           {draft.thoughts.length > SHAYARI_LIMITS.thoughtsMax - 100 && (
             <p className="mt-1.5 text-right text-[13px] text-muted tabular-nums">
               {draft.thoughts.length}/{SHAYARI_LIMITS.thoughtsMax}
             </p>
           )}
+          {photos.notes}
           {!draft.thoughts.trim() && (
             <div role="group" aria-label="Examples" className="scrollbar-none -mx-4 mt-2 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:flex-wrap sm:px-0">
               {EXAMPLES.map((t) => (

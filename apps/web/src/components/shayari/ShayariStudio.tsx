@@ -134,14 +134,25 @@ export function ShayariStudio({
   const shownPhoto = design.background === "photo" ? photo : null;
   const fileName = pictureFileName(title.trim() || "shayari").replace("-songmate", "-shayari");
 
-  // A saved draft on a photo: the photo comes back from this device, if it was chosen here.
-  const [wantsPhoto] = useState(() => design.background === "photo");
+  // A saved draft on a photo: the photo comes back from this device, if it was chosen here, or else from
+  // the server when the card was made with one of the idea's photos.
+  const [wantsPhoto] = useState(() => (design.background === "photo" ? { url: design.photoUrl } : null));
   useEffect(() => {
     if (!wantsPhoto) return;
     let live = true;
-    void loadPhoto(`shayari:${id}`).then((p) => {
+    void (async () => {
+      let p = await loadPhoto(`shayari:${id}`);
+      if (!p && wantsPhoto.url) {
+        try {
+          const res = await fetch(wantsPhoto.url);
+          if (res.ok) p = await createImageBitmap(await res.blob());
+          if (p) void keepPhoto(`shayari:${id}`, p);
+        } catch {
+          // Gone or unreachable: the card shows its drawn background until a photo is chosen.
+        }
+      }
       if (live && p) setPhoto((old) => old ?? p);
-    });
+    })();
     return () => {
       live = false;
     };
@@ -409,7 +420,8 @@ export function ShayariStudio({
     try {
       const opened = await createImageBitmap(picked);
       setPhoto(opened);
-      patch({ background: "photo", focus: { x: 0.5, y: 0.5 } });
+      // A photo from this device stays on it.
+      patch({ background: "photo", focus: { x: 0.5, y: 0.5 }, photoUrl: null });
       void keepPhoto(`shayari:${id}`, opened);
     } catch {
       setNote({ tone: "error", text: "This photo could not be opened. Try a JPG or PNG." });

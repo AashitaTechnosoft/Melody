@@ -14,3 +14,4 @@ export * from './history.ts';
 export * from './playback.ts';
 export * from './tempo.ts';
 export * from './lyrics-paste.ts';
+export * from './photos.ts';

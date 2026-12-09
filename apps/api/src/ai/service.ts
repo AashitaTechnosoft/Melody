@@ -1,12 +1,16 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
+import { PHOTO_LIMITS } from '../shared.ts';
 import type { CreateSongInput, Exercise, LyricLine, Part, SectionKind, ShayariText, Song, SongLyrics, SuggestLyricsInput, SuggestShayariInput, Take, TakeScore, VoiceKind, VoiceProfile } from '../shared.ts';
 import { HttpError } from '../errors.ts';
 import { PartSchema, SectionKindSchema } from '../schemas.ts';
 import { notesFor, rulePlan } from '../coach.ts';
-import { callStructured, type StructuredCall } from './claude.ts';
+import { callStructured, type CallImage, type StructuredCall } from './claude.ts';
 import * as P from './prompts.ts';
-import type { TrickySpotInfo } from './prompts.ts';
+import type { PhotoNotes, TrickySpotInfo } from './prompts.ts';
+
+export type { CallImage } from './claude.ts';
+export type { PhotoNotes } from './prompts.ts';
 
 export interface RawLine {
   section: SectionKind;
@@ -53,11 +57,14 @@ export type StructuredCaller = <S extends z.ZodType>(call: StructuredCall<S>) =>
 export interface AiService {
   /** `mock` is the test double in test/mock-ai.ts. */
   readonly mode: 'off' | 'live' | 'mock';
-  writeSong(input: CreateSongInput, profile?: VoiceProfile): Promise<LyricsDraft>;
+  /** `photoNotes`: what the person's photos show (describePhoto), added by the server. */
+  writeSong(input: CreateSongInput & PhotoNotes, profile?: VoiceProfile): Promise<LyricsDraft>;
   /** `input.count` (2–5) different lyric takes on the user's thought, for POST /api/songs/suggest. */
-  suggestLyrics(input: SuggestLyricsInput & { count: number }): Promise<SongLyrics[]>;
+  suggestLyrics(input: SuggestLyricsInput & PhotoNotes & { count: number }): Promise<SongLyrics[]>;
   /** `input.count` (1–4) different shayari on the user's thought, each exactly `input.lines` lines, for POST /api/shayari/suggest. */
-  suggestShayari(input: SuggestShayariInput & { count: number }): Promise<ShayariText[]>;
+  suggestShayari(input: SuggestShayariInput & PhotoNotes & { count: number }): Promise<ShayariText[]>;
+  /** One short line on what a photo shows, for the lyric writer (POST /api/photos). Null without an AI, or when it can't say. Never throws. */
+  describePhoto(image: CallImage): Promise<string | null>;
   /** New lines for the first block of `section` in the song. */
   rewriteSection(song: Song, section: SectionKind, instruction?: string): Promise<Omit<RawLine, 'section'>[]>;
   /** Personalised tips for a take, or null to keep the rule-based tips from scoreTake. */
@@ -121,6 +128,10 @@ export class OffAi implements AiService {
 
   async tidyLyrics(): Promise<SongLyrics> {
     throw aiNotConfigured();
+  }
+
+  async describePhoto(): Promise<string | null> {
+    return null;
   }
 }
 
@@ -196,6 +207,8 @@ const TidySchema = z.object({
   lines: z.array(z.object({ section: SectionKindSchema, part: PartSchema, text: z.string().describe("One sung line, in the person's own words.") })),
 });
 
+const PhotoSchema = z.object({ description: z.string().describe('One short line, under 25 words; empty when nothing in the photo is usable.') });
+
 const KEY_RE = /^([A-G](?:#|b)?) (major|minor)$/;
 
 function cleanText(t: string): string {
@@ -219,7 +232,7 @@ export class LiveAi implements AiService {
     }
   }
 
-  async writeSong(input: CreateSongInput, profile?: VoiceProfile): Promise<LyricsDraft> {
+  async writeSong(input: CreateSongInput & PhotoNotes, profile?: VoiceProfile): Promise<LyricsDraft> {
     const out = await this.call({
       label: 'draft',
       system: P.LYRICS_SYSTEM,
@@ -235,7 +248,7 @@ export class LiveAi implements AiService {
     return { title: cleanText(out.title).slice(0, 80) || 'Untitled Song', key: KEY_RE.test(out.key.trim()) ? out.key.trim() : null, lines };
   }
 
-  async suggestLyrics(input: SuggestLyricsInput & { count: number }): Promise<SongLyrics[]> {
+  async suggestLyrics(input: SuggestLyricsInput & PhotoNotes & { count: number }): Promise<SongLyrics[]> {
     const out = await this.call({
       label: 'suggest',
       system: P.SUGGEST_SYSTEM,
@@ -267,7 +280,7 @@ export class LiveAi implements AiService {
     return takes;
   }
 
-  async suggestShayari(input: SuggestShayariInput & { count: number }): Promise<ShayariText[]> {
+  async suggestShayari(input: SuggestShayariInput & PhotoNotes & { count: number }): Promise<ShayariText[]> {
     const out = await this.call({
       label: 'shayari',
       system: P.SHAYARI_SYSTEM,
@@ -350,6 +363,16 @@ export class LiveAi implements AiService {
       return cleanDuetParts(out.lines, input.lines);
     } catch (err) {
       console.warn('[ai] duet-lines:', err instanceof Error ? err.message : err);
+      return null;
+    }
+  }
+
+  async describePhoto(image: CallImage): Promise<string | null> {
+    try {
+      const out = await this.call({ label: 'photo', system: P.PHOTO_SYSTEM, user: P.photoUserPrompt(), images: [image], schema: PhotoSchema, effort: 'low', maxTokens: 2000 });
+      return cleanPhotoNote(out.description) || null;
+    } catch (err) {
+      console.warn('[ai] photo:', err instanceof Error ? err.message : err);
       return null;
     }
   }
@@ -468,6 +491,17 @@ export function pickShayari(
     throw new HttpError(502, 'ai_bad_output', `The AI returned only ${takes.length} of ${input.count} shayari. Please try again.`);
   }
   return takes;
+}
+
+/** A photo description as kept and shown: one line, no wrapping quotes or full stop, at most PHOTO_LIMITS.descriptionMax characters. */
+export function cleanPhotoNote(text: string): string {
+  return text
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^["'“”‘’]+|["'“”‘’]+$/gu, '')
+    .replace(/\.$/, '')
+    .trim()
+    .slice(0, PHOTO_LIMITS.descriptionMax);
 }
 
 /** Lines of the first contiguous block of `section`. */

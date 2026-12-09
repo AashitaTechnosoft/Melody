@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { SESSION_DAYS } from './auth.ts';
-import type { ArchivedFilter, Exercise, Generation, GenerationKind, Idea, Shayari, Song, Take, ToolRun, VoiceProfile } from './shared.ts';
+import type { ArchivedFilter, Exercise, Generation, GenerationKind, Idea, Photo, PhotoVideo, Shayari, Song, SongPhotos, Take, ToolRun, VoiceProfile } from './shared.ts';
 import type { Job } from './jobs.ts';
 import { effectiveCredits, OutOfCreditsError, songCost } from './billing.ts';
 
@@ -69,6 +69,9 @@ export interface GenerationQuery {
 
 /** A tool run and who it belongs to. */
 export type StoredToolRun = ToolRun & { userId: string };
+
+/** A photo video and who it belongs to. */
+export type StoredPhotoVideo = PhotoVideo & { userId: string };
 
 /** A browser that gets push messages: what PushManager.subscribe() gave it. */
 export interface PushSubscriptionRecord {
@@ -216,6 +219,8 @@ export interface Repo {
   setSongArchived(userId: string, id: string, archived: boolean): Promise<Song | undefined>;
   /** Undefined when the song doesn't exist for this user. */
   setSongPicture(userId: string, id: string, picture: Record<string, unknown> | null): Promise<Song | undefined>;
+  /** Changes the photos of a song made with photos (which one is behind the lyrics). */
+  setSongPhotos(userId: string, id: string, photos: SongPhotos): Promise<Song | undefined>;
   /** False when the song doesn't exist for this user. Its takes and jobs go with it. */
   deleteSong(userId: string, id: string): Promise<boolean>;
   /**
@@ -280,6 +285,27 @@ export interface Repo {
   updateToolRun(run: StoredToolRun): Promise<boolean>;
   deleteToolRun(userId: string, id: string): Promise<void>;
 
+  /** The user's photos, newest first. */
+  listPhotos(userId: string, limit?: number): Promise<Photo[]>;
+  /** The user's photos with these ids, in the order asked; missing ones and other people's are left out. */
+  getPhotos(userId: string, ids: string[]): Promise<Photo[]>;
+  savePhoto(userId: string, photo: Photo): Promise<void>;
+  /** Undefined when the user has no such photo. */
+  setPhotoDescription(userId: string, id: string, description: string): Promise<Photo | undefined>;
+  /** False when the user has no such photo. */
+  deletePhoto(userId: string, id: string): Promise<boolean>;
+  countPhotos(userId: string): Promise<number>;
+  /** Whether one of the user's songs was made with this photo (Song.photos). */
+  photoInSong(userId: string, id: string): Promise<boolean>;
+
+  /** Newest first. */
+  listPhotoVideos(userId: string, limit?: number): Promise<StoredPhotoVideo[]>;
+  getPhotoVideo(userId: string, id: string): Promise<StoredPhotoVideo | undefined>;
+  createPhotoVideo(video: StoredPhotoVideo): Promise<void>;
+  /** False when the video was deleted meanwhile; it is not made again. */
+  updatePhotoVideo(video: StoredPhotoVideo): Promise<boolean>;
+  deletePhotoVideo(userId: string, id: string): Promise<void>;
+
   /** Saves a browser for push messages. Its endpoint moves to this user if someone else had it (a new sign-in there). */
   savePushSubscription(userId: string, sub: PushSubscriptionRecord): Promise<void>;
   /** The user's browsers, most recently saved first. */
@@ -313,6 +339,8 @@ export class MemoryRepo implements Repo {
   private exercises = new Map<string, { userId: string; date: string; ex: Exercise }[]>();
   private jobs = new Map<string, Job>();
   private toolRuns = new Map<string, StoredToolRun>();
+  private photos = new Map<string, Photo & { userId: string }>();
+  private photoVideos = new Map<string, StoredPhotoVideo>();
   private push = new Map<string, PushSubscriptionRecord & { userId: string; updatedAt: number }>();
   private settings = new Map<string, unknown>();
   private creditEvents: { userId: string; songId: string | null; delta: number; idempotencyKey?: string; createdAt: string }[] = [];
@@ -448,7 +476,7 @@ export class MemoryRepo implements Repo {
     for (const [k, v] of this.googleSubs) if (v === userId) this.googleSubs.delete(k);
     for (const [k, p] of this.passkeys) if (p.userId === userId) this.passkeys.delete(k);
     for (const [k, c] of this.challenges) if (c.userId === userId) this.challenges.delete(k);
-    for (const m of [this.sessions, this.songs, this.takes, this.toolRuns, this.jobs] as Map<string, { userId: string }>[])
+    for (const m of [this.sessions, this.songs, this.takes, this.toolRuns, this.jobs, this.photos, this.photoVideos] as Map<string, { userId: string }>[])
       for (const [k, v] of m) if (v.userId === userId) m.delete(k);
     this.creditEvents = this.creditEvents.filter((e) => e.userId !== userId);
   }
@@ -526,10 +554,13 @@ export class MemoryRepo implements Repo {
     return r && clone(r.song);
   }
   async saveSong(userId: string, song: Song) {
-    // Like PgRepo: an existing song keeps its archived flag and picture.
+    // Like PgRepo: an existing song keeps its archived flag, picture and photos.
     const stored = this.songs.get(song.id);
     const kept = stored?.userId === userId ? stored.song : undefined;
     const saved: Song = { ...song, archived: kept ? kept.archived : (song.archived ?? false), picture: kept ? kept.picture : (song.picture ?? null) };
+    const photos = kept ? kept.photos : song.photos;
+    if (photos) saved.photos = photos;
+    else delete saved.photos;
     this.songs.set(song.id, { userId, song: clone(saved) });
     return clone(saved);
   }
@@ -545,6 +576,12 @@ export class MemoryRepo implements Repo {
     r.song.picture = clone(picture);
     return clone(r.song);
   }
+  async setSongPhotos(userId: string, id: string, photos: SongPhotos) {
+    const r = this.songs.get(id);
+    if (!r || r.userId !== userId) return undefined;
+    r.song.photos = clone(photos);
+    return clone(r.song);
+  }
   async deleteSong(userId: string, id: string) {
     const r = this.songs.get(id);
     if (!r || r.userId !== userId) return false;
@@ -553,6 +590,7 @@ export class MemoryRepo implements Repo {
     for (const [k, j] of this.jobs) if (j.songId === id) this.jobs.delete(k);
     for (const e of this.creditEvents) if (e.songId === id) e.songId = null;
     for (const r of this.toolRuns.values()) if (r.songId === id) delete r.songId;
+    for (const v of this.photoVideos.values()) if (v.songId === id) v.songId = null;
     return true;
   }
   // No awaits inside: the check, spend and save happen in one turn of the event loop (atomic).
@@ -720,6 +758,62 @@ export class MemoryRepo implements Repo {
   }
   async deleteToolRun(userId: string, id: string) {
     if (this.toolRuns.get(id)?.userId === userId) this.toolRuns.delete(id);
+  }
+
+  async listPhotos(userId: string, limit = 100) {
+    return [...this.photos.values()]
+      .filter((p) => p.userId === userId)
+      .sort(newestFirst)
+      .slice(0, limit)
+      .map(({ userId: _, ...p }) => clone(p));
+  }
+  async getPhotos(userId: string, ids: string[]) {
+    return ids.flatMap((id) => {
+      const p = this.photos.get(id);
+      if (!p || p.userId !== userId) return [];
+      const { userId: _, ...photo } = p;
+      return [clone(photo)];
+    });
+  }
+  async savePhoto(userId: string, photo: Photo) {
+    this.photos.set(photo.id, clone({ ...photo, userId }));
+  }
+  async setPhotoDescription(userId: string, id: string, description: string) {
+    const p = this.photos.get(id);
+    if (!p || p.userId !== userId) return undefined;
+    p.description = description;
+    const { userId: _, ...photo } = p;
+    return clone(photo);
+  }
+  async deletePhoto(userId: string, id: string) {
+    if (this.photos.get(id)?.userId !== userId) return false;
+    this.photos.delete(id);
+    return true;
+  }
+  async countPhotos(userId: string) {
+    return [...this.photos.values()].filter((p) => p.userId === userId).length;
+  }
+  async photoInSong(userId: string, id: string) {
+    return [...this.songs.values()].some((r) => r.userId === userId && !!r.song.photos?.list.some((p) => p.id === id));
+  }
+
+  async listPhotoVideos(userId: string, limit = 100) {
+    return [...this.photoVideos.values()].filter((v) => v.userId === userId).map(clone).sort(newestFirst).slice(0, limit);
+  }
+  async getPhotoVideo(userId: string, id: string) {
+    const v = this.photoVideos.get(id);
+    return v && v.userId === userId ? clone(v) : undefined;
+  }
+  async createPhotoVideo(video: StoredPhotoVideo) {
+    this.photoVideos.set(video.id, clone(video));
+  }
+  async updatePhotoVideo(video: StoredPhotoVideo) {
+    if (!this.photoVideos.has(video.id)) return false;
+    this.photoVideos.set(video.id, clone(video));
+    return true;
+  }
+  async deletePhotoVideo(userId: string, id: string) {
+    if (this.photoVideos.get(id)?.userId === userId) this.photoVideos.delete(id);
   }
 
   private pushClock = 0;

@@ -35,6 +35,7 @@ import { ToolRunner } from './tools/runner.ts';
 import { setBillingEnabled } from './billing.ts';
 import { Accounts } from './accounts.ts';
 import { GoogleVerifier } from './google.ts';
+import { PhotoVideoMaker } from './photos/videos.ts';
 
 try {
   process.loadEnvFile('.env');
@@ -140,6 +141,8 @@ function makeCatalog() {
 const catalog = makeCatalog();
 
 const tools = new ToolRunner({ repo, storage: audioStorage, ffmpeg: ffmpegTool() }, allTools({ repo, storage: audioStorage, aceStep, splitter: stemSplit, timer: songTimer }));
+// Slideshow videos from an idea's photos (POST /api/photo-videos), one ffmpeg at a time.
+const photoVideos = new PhotoVideoMaker({ repo, storage: audioStorage, ffmpeg: ffmpegTool() });
 
 const app = createApp({
   repo,
@@ -153,6 +156,7 @@ const app = createApp({
   maxAudioBytes: config.maxAudioBytes,
   stemVariants,
   tools,
+  photoVideos,
   canSplitFour: stemSplit ? () => stemSplit.canSplitFour() : undefined,
   push,
   google: config.googleClientId ? new GoogleVerifier(config.googleClientId) : undefined,

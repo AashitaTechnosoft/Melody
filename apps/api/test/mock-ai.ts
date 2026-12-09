@@ -1,6 +1,6 @@
 /** Test double for the AI: ready-made lyrics, no network. Never used by the server (it writes lyrics with the AI or returns an error). */
 import { firstBlock } from '../src/ai/service.ts';
-import type { AiService, LyricsDraft, RawLine, SongVoicesGuess } from '../src/ai/service.ts';
+import type { AiService, CallImage, LyricsDraft, PhotoNotes, RawLine, SongVoicesGuess } from '../src/ai/service.ts';
 import type { TrickySpotInfo } from '../src/ai/prompts.ts';
 import { rulePlan } from '../src/coach.ts';
 import { buildLines, newSong, relayoutSong } from '../src/shared.ts';
@@ -92,12 +92,26 @@ export class MockAi implements AiService {
     return this.duetParts;
   }
 
-  async writeSong(input: CreateSongInput): Promise<LyricsDraft> {
+  /** What describePhoto answers (tests set it), and the pictures it was shown. */
+  photoNote: string | null = 'A rainy railway platform at dusk';
+  photosSeen: CallImage[] = [];
+
+  async describePhoto(image: CallImage): Promise<string | null> {
+    this.photosSeen.push(image);
+    return this.photoNote;
+  }
+
+  /** The photo notes each lyric and shayari request came with, newest last. */
+  photoNotes: (string[] | undefined)[] = [];
+
+  async writeSong(input: CreateSongInput & PhotoNotes): Promise<LyricsDraft> {
+    this.photoNotes.push(input.photoNotes);
     const base = draftSong(input);
     return { title: base.title, key: null, lines: base.lines.map(({ section, text, part }) => ({ section, text, part })) };
   }
 
-  async suggestLyrics(input: SuggestLyricsInput & { count: number }): Promise<SongLyrics[]> {
+  async suggestLyrics(input: SuggestLyricsInput & PhotoNotes & { count: number }): Promise<SongLyrics[]> {
+    this.photoNotes.push(input.photoNotes);
     const topic = (input.thoughts.trim().split(/[.,!?\n]/)[0].slice(0, 40) || 'this feeling').toLowerCase();
     const base = draftSong({ ...input, tempo: 'medium' }).title;
     const [m, f]: [Part, Part] = input.isDuet ? ['male', 'female'] : ['both', 'both'];
@@ -113,7 +127,8 @@ export class MockAi implements AiService {
     }));
   }
 
-  async suggestShayari(input: SuggestShayariInput & { count: number }): Promise<ShayariText[]> {
+  async suggestShayari(input: SuggestShayariInput & PhotoNotes & { count: number }): Promise<ShayariText[]> {
+    this.photoNotes.push(input.photoNotes);
     const bank = SHAYARI_BANK[input.language];
     return Array.from({ length: input.count }, (_, take) => {
       const lines = Array.from({ length: input.lines }, (_, i) => bank.lines[(i + take) % bank.lines.length] + (input.penName && i === input.lines - 1 ? ` — ${input.penName}` : ''));

@@ -1,9 +1,9 @@
 import pg from 'pg';
-import type { ArchivedFilter, Exercise, Generation, Idea, LyricLine, Shayari, Song, TakeScore, VoiceProfile } from '../shared.ts';
+import type { ArchivedFilter, Exercise, Generation, Idea, LyricLine, Photo, Shayari, Song, SongPhotos, TakeScore, VoiceProfile } from '../shared.ts';
 import type { Job } from '../jobs.ts';
 import { ActiveJobError, checkIdeaSave, EmailTakenError, GUEST_USER_ID, JobFinishedError, MAX_PUSH_SUBSCRIPTIONS, practiceDay, sessionExpiry, streakOf, withShayariDefaults } from '../repo.ts';
 import { countUse } from './usage.ts';
-import type { AuthChallenge, DraftSongResult, GenerationQuery, NewAccount, Passkey, PushSubscriptionRecord, Repo, SaveIdeaResult, StoredTake, StoredToolRun, User, UserWithSecret } from '../repo.ts';
+import type { AuthChallenge, DraftSongResult, GenerationQuery, NewAccount, Passkey, PushSubscriptionRecord, Repo, SaveIdeaResult, StoredPhotoVideo, StoredTake, StoredToolRun, User, UserWithSecret } from '../repo.ts';
 import { effectiveCredits, OutOfCreditsError, songCost } from '../billing.ts';
 
 // Return `date` columns as 'YYYY-MM-DD' strings instead of local-midnight Date objects.
@@ -13,6 +13,8 @@ type Row = Record<string, any>;
 type Db = pg.Pool | pg.PoolClient;
 
 const iso = (v: Date | string) => (v instanceof Date ? v.toISOString() : v);
+/** Photo ids are uuids: anything else can't be one (and would make Postgres refuse the query). */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function toUser(r: Row): UserWithSecret {
   return {
@@ -94,6 +96,7 @@ function toSong(r: Row, lines: Row[]): Song {
     ),
   };
   if (r.catalog) song.catalog = r.catalog;
+  if (r.photos) song.photos = r.photos;
   if (Object.keys(audio).length) song.audio = audio;
   return song;
 }
@@ -164,6 +167,28 @@ function toToolRun(r: Row): StoredToolRun {
   if (r.info) run.info = r.info;
   if (r.song_id) run.songId = r.song_id;
   return run;
+}
+
+function toPhoto(r: Row): Photo {
+  return { id: r.id, url: r.url, width: r.width, height: r.height, description: r.description, createdAt: iso(r.created_at) };
+}
+
+function toPhotoVideo(r: Row): StoredPhotoVideo {
+  const v: StoredPhotoVideo = {
+    id: r.id,
+    userId: r.user_id,
+    songId: r.song_id ?? null,
+    photoIds: r.photo_ids,
+    status: r.status,
+    progress: r.progress,
+    step: r.step,
+    createdAt: iso(r.created_at),
+    updatedAt: iso(r.updated_at),
+  };
+  if (r.error) v.error = r.error;
+  if (r.url) v.url = r.url;
+  if (r.duration_ms != null) v.durationMs = r.duration_ms;
+  return v;
 }
 
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.round(n)));
@@ -431,6 +456,11 @@ export class PgRepo implements Repo {
     return rowCount ? this.getSong(userId, id) : undefined;
   }
 
+  async setSongPhotos(userId: string, id: string, photos: SongPhotos) {
+    const { rowCount } = await this.pool.query('update songs set photos = $3 where user_id = $1 and id = $2', [userId, id, JSON.stringify(photos)]);
+    return rowCount ? this.getSong(userId, id) : undefined;
+  }
+
   async getSong(userId: string, id: string) {
     return (await this.loadSongs(this.pool, 'user_id = $1 and id = $2', [userId, id]))[0];
   }
@@ -477,8 +507,8 @@ export class PgRepo implements Repo {
     const { rowCount } = await c.query(
       `insert into songs (id, user_id, title, thoughts, mood, genre, language, bpm, key, duration_ms, is_duet, status, cover_gradient,
                           audio_instrumental, audio_male_vocal, audio_female_vocal, audio_full, created_at, rhythm, light,
-                          source, catalog, instruments, own_voice, archived, picture)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
+                          source, catalog, instruments, own_voice, archived, picture, photos)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)
        on conflict (id) do update set
          title = excluded.title, thoughts = excluded.thoughts, mood = excluded.mood, genre = excluded.genre,
          language = excluded.language, bpm = excluded.bpm, key = excluded.key, duration_ms = excluded.duration_ms,
@@ -488,6 +518,7 @@ export class PgRepo implements Repo {
          rhythm = excluded.rhythm, light = excluded.light, source = excluded.source, catalog = excluded.catalog,
          instruments = excluded.instruments, own_voice = excluded.own_voice
        -- archived and picture keep what is stored: only setSongArchived / setSongPicture change them.
+       -- photos are only set when the song is made.
        where songs.user_id = excluded.user_id`,
       [
         song.id,
@@ -516,6 +547,7 @@ export class PgRepo implements Repo {
         song.ownVoice ?? false,
         song.archived ?? false,
         song.picture ? JSON.stringify(song.picture) : null,
+        song.photos ? JSON.stringify(song.photos) : null,
       ],
     );
     if (!rowCount) throw new Error(`Song ${song.id} belongs to another user.`);
@@ -830,6 +862,88 @@ export class PgRepo implements Repo {
 
   async deleteToolRun(userId: string, id: string) {
     await this.pool.query('delete from tool_runs where user_id = $1 and id = $2', [userId, id]);
+  }
+
+  // ---------- photos ----------
+
+  async listPhotos(userId: string, limit = 100) {
+    const { rows } = await this.pool.query('select * from photos where user_id = $1 order by created_at desc limit $2', [userId, limit]);
+    return rows.map(toPhoto);
+  }
+
+  async getPhotos(userId: string, ids: string[]) {
+    const wanted = ids.filter((id) => UUID_RE.test(id));
+    if (!wanted.length) return [];
+    const { rows } = await this.pool.query('select * from photos where user_id = $1 and id = any($2::uuid[])', [userId, wanted]);
+    const byId = new Map(rows.map((r) => [String(r.id).toLowerCase(), toPhoto(r)]));
+    return wanted.flatMap((id) => byId.get(id.toLowerCase()) ?? []);
+  }
+
+  async savePhoto(userId: string, p: Photo) {
+    await this.pool.query(
+      `insert into photos (id, user_id, url, width, height, description, created_at) values ($1, $2, $3, $4, $5, $6, $7)
+       on conflict (id) do update set url = excluded.url, width = excluded.width, height = excluded.height, description = excluded.description
+       where photos.user_id = excluded.user_id`,
+      [p.id, userId, p.url, p.width, p.height, p.description, p.createdAt],
+    );
+  }
+
+  async setPhotoDescription(userId: string, id: string, description: string) {
+    if (!UUID_RE.test(id)) return undefined;
+    const { rows } = await this.pool.query('update photos set description = $3 where user_id = $1 and id = $2 returning *', [userId, id, description]);
+    return rows[0] ? toPhoto(rows[0]) : undefined;
+  }
+
+  async deletePhoto(userId: string, id: string) {
+    if (!UUID_RE.test(id)) return false;
+    const { rowCount } = await this.pool.query('delete from photos where user_id = $1 and id = $2', [userId, id]);
+    return (rowCount ?? 0) > 0;
+  }
+
+  async countPhotos(userId: string) {
+    const { rows } = await this.pool.query('select count(*)::int as n from photos where user_id = $1', [userId]);
+    return rows[0].n as number;
+  }
+
+  async photoInSong(userId: string, id: string) {
+    const { rows } = await this.pool.query(
+      `select 1 from songs where user_id = $1 and photos is not null
+          and exists (select 1 from json_array_elements(photos -> 'list') p where p ->> 'id' = $2) limit 1`,
+      [userId, id],
+    );
+    return rows.length > 0;
+  }
+
+  // ---------- photo videos ----------
+
+  async listPhotoVideos(userId: string, limit = 100) {
+    const { rows } = await this.pool.query('select * from photo_videos where user_id = $1 order by created_at desc limit $2', [userId, limit]);
+    return rows.map(toPhotoVideo);
+  }
+
+  async getPhotoVideo(userId: string, id: string) {
+    const { rows } = await this.pool.query('select * from photo_videos where user_id = $1 and id = $2', [userId, id]);
+    return rows[0] ? toPhotoVideo(rows[0]) : undefined;
+  }
+
+  async createPhotoVideo(v: StoredPhotoVideo) {
+    await this.pool.query(
+      `insert into photo_videos (id, user_id, song_id, photo_ids, status, progress, step, error, url, duration_ms, created_at, updated_at)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      [v.id, v.userId, v.songId, JSON.stringify(v.photoIds), v.status, clamp(v.progress, 0, 100), v.step, v.error ?? null, v.url ?? null, v.durationMs ?? null, v.createdAt, v.updatedAt],
+    );
+  }
+
+  async updatePhotoVideo(v: StoredPhotoVideo) {
+    const { rowCount } = await this.pool.query(
+      `update photo_videos set status = $2, progress = $3, step = $4, error = $5, url = $6, duration_ms = $7, updated_at = $8 where id = $1`,
+      [v.id, v.status, clamp(v.progress, 0, 100), v.step, v.error ?? null, v.url ?? null, v.durationMs ?? null, v.updatedAt],
+    );
+    return rowCount === 1;
+  }
+
+  async deletePhotoVideo(userId: string, id: string) {
+    await this.pool.query('delete from photo_videos where user_id = $1 and id = $2', [userId, id]);
   }
 
   async savePushSubscription(userId: string, sub: PushSubscriptionRecord) {
