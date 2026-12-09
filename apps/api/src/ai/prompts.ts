@@ -2,7 +2,7 @@
  * Prompts for every Claude call. The user's own words always go inside tags in the
  * user turn. The lyric prompts follow what they ask of the song and nothing else.
  */
-import { genreBpm, genreTempo, GHAZAL_GENRES, isHighEnergy, midiToName } from '../shared.ts';
+import { cleanStyleText, genreBpm, genreTempo, GHAZAL_GENRES, isHighEnergy, midiToName } from '../shared.ts';
 import type {
   CreateSongInput,
   Genre,
@@ -117,6 +117,12 @@ function styleText(genre: Genre, rhythm: Rhythm | undefined, light: boolean | un
   return out.join(' ');
 }
 
+/** The sound the person described for the song, in their own words (a tagged line, or nothing). */
+function soundText(text: string | undefined): string {
+  const words = cleanStyleText(text);
+  return words ? `\n<sound>${words}</sound> is how they want it to sound, in their words: let the lyrics suit it, without quoting it.` : '';
+}
+
 function profileText(p: VoiceProfile | undefined): string {
   if (!p) return 'No voice profile yet. Suggest a key that suits the mood and an average voice.';
   return [
@@ -171,7 +177,7 @@ ${input.thoughts}
 </thoughts>
 
 Mood: ${input.mood}. Tempo: ${tempoText(input.genre, input.tempo)}
-${styleText(input.genre, input.rhythm, input.light, input.instruments)}
+${styleText(input.genre, input.rhythm, input.light, input.instruments)}${soundText(input.styleText)}
 Language: ${LANGUAGE_RULES[input.language]}${GHAZAL_GENRES.includes(input.genre) ? `\n${GHAZAL_FORM}` : ''}
 Format: ${input.isDuet ? 'duet (male + female)' : 'solo'}.
 Singer: ${profileText(profile)}

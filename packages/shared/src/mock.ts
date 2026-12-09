@@ -277,6 +277,13 @@ const GRADIENTS: [string, string][] = [
 ];
 
 
+/** The most characters of a style in the person's own words (CreateSongInput.styleText). */
+export const STYLE_TEXT_MAX = 200;
+
+/** A style described in words: one line, no angle brackets (it goes into prompts), within STYLE_TEXT_MAX; empty when there is none. */
+export const cleanStyleText = (text: string | undefined): string =>
+  (text ?? '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, STYLE_TEXT_MAX).trim();
+
 /** A new draft song with the user's choices and no lyrics yet: the AI or the user writes the title and lines. */
 export function newSong(input: CreateSongInput): Song {
   const id = `song-${Date.now()}`;
@@ -297,6 +304,7 @@ export function newSong(input: CreateSongInput): Song {
     source: 'ai',
     instruments: input.instruments ?? [],
     ownVoice: input.ownVoice ?? false,
+    ...(cleanStyleText(input.styleText) ? { styleText: cleanStyleText(input.styleText) } : {}),
     createdAt: new Date().toISOString(),
     coverGradient: GRADIENTS[hash(id) % GRADIENTS.length],
     lines: [],

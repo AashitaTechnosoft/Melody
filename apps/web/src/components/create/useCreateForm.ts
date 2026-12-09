@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import {
+  cleanStyleText,
   GENRES,
   GHAZAL_GENRES,
   INSTRUMENTS,
@@ -52,6 +53,8 @@ export interface CreateForm {
   readAs: "auto" | PasteKind;
   mood: Mood;
   genre: Genre;
+  /** The style in the person's own words, as typed (CreateSongInput.styleText). */
+  styleText: string;
   language: Language;
   /** The user chose the language, so the idea's text no longer changes it. */
   languagePicked: boolean;
@@ -84,6 +87,7 @@ export const EMPTY_FORM: CreateForm = {
   readAs: "auto",
   mood: "romantic",
   genre: "pop",
+  styleText: "",
   language: "hindi",
   languagePicked: false,
   isDuet: false,
@@ -164,6 +168,8 @@ export function toInput(f: CreateForm, lyrics: SongLyrics, ownVoiceAllowed: bool
     // Always in the same order, so the same choices send the same body (and idempotency key).
     instruments: INSTRUMENTS.filter((i) => f.instruments.includes(i)),
     ownVoice: f.ownVoice && ownVoiceAllowed,
+    // Left out when blank, so a song without one sends the same body as before.
+    ...(cleanStyleText(f.styleText) ? { styleText: cleanStyleText(f.styleText) } : {}),
   };
 }
 
@@ -222,6 +228,7 @@ export function parseForm(raw: Record<string, unknown>): CreateForm {
     readAs: oneOf(["auto", "thought", "lyrics"], raw.readAs, "auto"),
     mood: oneOf(MOODS, raw.mood, EMPTY_FORM.mood),
     genre: oneOf(GENRES, raw.genre, EMPTY_FORM.genre),
+    styleText: text(raw.styleText, LIMITS.styleMax),
     language: oneOf(LANGUAGES, raw.language, EMPTY_FORM.language),
     // It was seen with this language, so the text doesn't change it any more.
     languagePicked: true,

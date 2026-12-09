@@ -1,0 +1,150 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Pause, Play, SlidersHorizontal, Star, X } from "lucide-react";
+import type { Genre, Mood } from "@songmate/shared";
+import { useStyleSamples } from "@/lib/data";
+import { count, LIMITS } from "@/lib/lyrics";
+import { cap, GENRE_LABEL } from "@/lib/songs";
+import { cx } from "@/components/ui";
+import { StyleSheet } from "./StyleSheet";
+import { suggestStyles, SUGGESTED, useStylePrefs } from "./styles";
+import { useSamplePlayer, type SamplePlayer } from "./useSamplePlayer";
+import type { CreateForm } from "./useCreateForm";
+
+export const STYLE_BOX_ID = "style-box";
+
+/** A style as a chip; with a sample in this mood it has a play button too. */
+function StyleChip({ genre, on, pinned, url, mood, player, onPick }: { genre: Genre; on: boolean; pinned?: boolean; url?: string; mood: Mood; player: SamplePlayer; onPick: () => void }) {
+  return (
+    <span className={cx("inline-flex min-h-11 items-center rounded-full transition-colors duration-150", on ? "bg-accent/[0.12] text-accent" : "bg-fg/[0.06] text-fg hover:bg-fg/[0.1]")}>
+      <button
+        type="button"
+        aria-pressed={on}
+        onClick={onPick}
+        className={cx("inline-flex min-h-11 items-center gap-1.5 rounded-full pl-4 text-sm active:scale-[0.98]", url ? "pr-1.5" : "pr-4", on ? "font-semibold" : "font-medium")}
+      >
+        {pinned && <Star className={cx("size-3.5 fill-current", !on && "text-accent3")} aria-hidden />}
+        {GENRE_LABEL[genre]}
+      </button>
+      {url && (
+        <button
+          type="button"
+          aria-label={`${player.playing === url ? "Stop" : "Play"} ${GENRE_LABEL[genre]} sample, ${mood}`}
+          onClick={() => player.toggle(url)}
+          className={cx("mr-0.5 inline-flex size-10 shrink-0 items-center justify-center rounded-full", on ? "hover:bg-accent/[0.12]" : "text-muted hover:bg-fg/[0.08] hover:text-fg")}
+        >
+          {player.playing === url ? <Pause className="size-4 fill-current" /> : <Play className="size-4 fill-current" />}
+        </button>
+      )}
+    </span>
+  );
+}
+
+/** The style in the person's own words: added to the music prompt after the chosen style. */
+function StyleBox({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const max = LIMITS.styleMax;
+  return (
+    <div>
+      <div className="relative">
+        <input
+          id={STYLE_BOX_ID}
+          value={value}
+          maxLength={max}
+          onChange={(e) => onChange(e.target.value.slice(0, max))}
+          aria-label="Describe the style"
+          placeholder="Describe it, e.g. 90s Bollywood, soft tabla"
+          autoComplete="off"
+          enterKeyHint="done"
+          className={cx("block h-13 w-full rounded-2xl bg-card pl-4 text-base placeholder:text-faint", value ? "pr-12" : "pr-4")}
+        />
+        {value && (
+          <button
+            type="button"
+            aria-label="Clear the style description"
+            onClick={() => {
+              onChange("");
+              document.getElementById(STYLE_BOX_ID)?.focus();
+            }}
+            className="absolute top-1/2 right-1 inline-flex size-11 -translate-y-1/2 items-center justify-center rounded-full text-muted hover:bg-fg/[0.06] hover:text-fg"
+          >
+            <X className="size-4" />
+          </button>
+        )}
+      </div>
+      {value.length > max - 40 && (
+        <p className={cx("mt-1.5 px-1 text-right text-[13px] tabular-nums", value.length >= max ? "font-semibold text-warning" : "text-muted")}>
+          {count(value.length)} / {count(max)}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * "Style": the person's words for it, their pinned styles, and six suggested for the mood and language.
+ * "All styles · customize" opens every style, to play, pin or hide.
+ */
+export function StyleChooser({ form, onChange }: { form: CreateForm; onChange: (p: Partial<CreateForm>) => void }) {
+  const samples = useStyleSamples().data;
+  const prefs = useStylePrefs();
+  const player = useSamplePlayer();
+  const [open, setOpen] = useState(false);
+  const { genre, mood, language } = form;
+  const { stop } = player;
+
+  // Another mood has other samples. (Leaving the step removes the player, which stops it.)
+  useEffect(() => stop, [mood, stop]);
+
+  const pinned = prefs.pinned;
+  // The chosen style is always in view: first among the suggestions when it isn't pinned or suggested.
+  const suggested = suggestStyles(mood, language, [...pinned, ...prefs.hidden]);
+  const shown = pinned.includes(genre) || suggested.includes(genre) ? suggested : [genre, ...suggested.slice(0, SUGGESTED - 1)];
+  const pick = (g: Genre) => onChange({ genre: g });
+  const failed = player.failed && !open;
+
+  return (
+    <section aria-labelledby="style-title">
+      {player.element}
+      <div className="mb-2.5 flex items-center justify-between gap-3">
+        <h3 id="style-title" className="text-[15px] font-semibold">
+          Style
+        </h3>
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          aria-haspopup="dialog"
+          className="-mr-2 inline-flex min-h-11 items-center gap-1.5 rounded-full px-2 text-[15px] font-semibold text-accent hover:bg-fg/[0.05]"
+        >
+          <SlidersHorizontal className="size-4" aria-hidden />
+          All styles · customize
+        </button>
+      </div>
+      <StyleBox value={form.styleText} onChange={(styleText) => onChange({ styleText })} />
+      {pinned.length > 0 && (
+        <>
+          <p className="mt-4 mb-2 text-[13px] text-muted">Your styles</p>
+          <div role="group" aria-label="Your styles" className="flex flex-wrap gap-2">
+            {pinned.map((g) => (
+              <StyleChip key={g} genre={g} on={g === genre} pinned url={samples?.[g]?.[mood]} mood={mood} player={player} onPick={() => pick(g)} />
+            ))}
+          </div>
+        </>
+      )}
+      <p className="mt-4 mb-2 text-[13px] text-muted">
+        Suggested for {cap(mood)} · {cap(language)}
+      </p>
+      <div role="group" aria-label="Suggested styles" className="flex flex-wrap gap-2">
+        {shown.map((g) => (
+          <StyleChip key={g} genre={g} on={g === genre} url={samples?.[g]?.[mood]} mood={mood} player={player} onPick={() => pick(g)} />
+        ))}
+      </div>
+      {failed && (
+        <p role="status" className="mt-2 text-[13px] text-muted">
+          That sample couldn&apos;t play. Try again soon.
+        </p>
+      )}
+      {open && <StyleSheet value={genre} mood={mood} samples={samples} player={player} onPick={pick} onClose={() => setOpen(false)} />}
+    </section>
+  );
+}
