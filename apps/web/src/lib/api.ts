@@ -521,12 +521,6 @@ const outputPath = (runId: string, output: string) => `/api/tools/runs/${enc(run
 export const api = {
   // auth
   /** Sent as this browser's guest (made first if needed), which becomes the new account with its songs and takes. */
-  signup: async (input: { email: string; password: string; displayName?: string }) => {
-    const r = await request<AuthResponse>("POST", "/api/auth/signup", input);
-    setGuestToken(null); // the server ended the guest's session: it is the account now
-    return r;
-  },
-  login: (input: { email: string; password: string }) => request<AuthResponse>("POST", "/api/auth/login", input, { auth: false }),
   authOptions: () => request<AuthOptions>("GET", "/api/auth-options", undefined, { auth: false }),
   /** Google's ID token. Sent with this browser's guest, if any, so a new account keeps what the guest made. */
   google: (credential: string) => request<AuthResponse>("POST", "/api/auth/google", { credential }, { auth: "ifAny" }),

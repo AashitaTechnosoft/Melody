@@ -17,7 +17,7 @@ import { MusicScene } from "@/components/site/MusicScene";
 import { SITE_NAV } from "@/lib/siteNav";
 
 /** The button (or field) an attempt started from: its spinner and its error show right there, and nowhere else. */
-type Spot = "google" | "passkey" | "newPasskey" | "email" | "code" | "password";
+type Spot = "google" | "passkey" | "newPasskey" | "email" | "code";
 
 const inputClass =
   "mt-2 h-13 w-full rounded-[14px] border-[1.5px] border-transparent bg-card px-4 text-base text-fg transition-colors placeholder:text-faint hover:bg-card-hover focus:border-accent focus:bg-card focus:outline-none";
@@ -45,9 +45,6 @@ export function AuthScreen({ next }: { next?: string }) {
   const [sent, setSent] = useState<{ email: string; to: string; minutes: number; at: number; again: boolean } | null>(null);
   const [code, setCode] = useState("");
   const [now, setNow] = useState(0);
-  // The password form: only while email codes are off.
-  const [password, setPassword] = useState("");
-  const [passwordMode, setPasswordMode] = useState<"login" | "signup">("login");
   /** Counts attempts: a result or error from anything but the latest one is dropped. */
   const attempt = useRef(0);
   const emailRef = useRef<HTMLInputElement>(null);
@@ -62,8 +59,8 @@ export function AuthScreen({ next }: { next?: string }) {
     let live = true;
     api.authOptions().then(
       (o) => live && setOptions(o),
-      // Can't tell what's on: the password form still works everywhere.
-      () => live && setOptions({ google: null, passkeys: true, emailCode: false }),
+      // Can't tell what's on: passkeys and the email code are offered anyway; a failure shows under its button.
+      () => live && setOptions({ google: null, passkeys: true }),
     );
     return () => {
       live = false;
@@ -82,7 +79,6 @@ export function AuthScreen({ next }: { next?: string }) {
 
   const passkeysOn = canPasskey && options?.passkeys !== false;
   const google = options?.google ?? null;
-  const emailCodeOn = options?.emailCode === true;
 
   /** Stops whatever is under way (an open passkey prompt too), so nothing stays busy. */
   const stop = () => {
@@ -153,14 +149,11 @@ export function AuthScreen({ next }: { next?: string }) {
         setCode("");
         if (again) codeRef.current?.focus();
       },
-      (err) => {
-        if (isApiError(err, "email_code_off")) {
-          // The server has codes off after all: the password form takes the email section's place.
-          setOptions((o) => o && { ...o, emailCode: false });
-          setSent(null);
-        }
-        return errorMessage(err);
-      },
+      // Codes off, or a server too old to have them: say so plainly, and point to the other two ways.
+      (err) =>
+        isApiError(err, "email_code_off") || isApiError(err, "not_found")
+          ? "Email codes aren’t working on this server yet. Use Google or your passkey for now."
+          : errorMessage(err),
     );
 
   const startEmail = (e: FormEvent) => {
@@ -198,19 +191,6 @@ export function AuthScreen({ next }: { next?: string }) {
     setSent(null);
     setCode("");
     requestAnimationFrame(() => emailRef.current?.focus());
-  };
-
-  const submitPassword = (e: FormEvent) => {
-    e.preventDefault();
-    const em = email.trim();
-    if (!EMAIL_RE.test(em)) return fail("password", "Enter a valid email address, like name@example.com.");
-    if (password.length < 8) return fail("password", "Your password needs at least 8 characters.");
-    const signup = passwordMode === "signup";
-    void run(
-      "password",
-      () => (signup ? api.signup({ email: em, password }) : api.login({ email: em, password })),
-      (auth) => finish(auth, signup),
-    );
   };
 
   const errorAt = (...spots: Spot[]) =>
@@ -372,88 +352,30 @@ export function AuthScreen({ next }: { next?: string }) {
                 </div>
               )}
 
-              {options &&
-                (emailCodeOn ? (
-                  <form onSubmit={startEmail} className="space-y-4" noValidate>
-                    <div>
-                      <label htmlFor="email" className="text-sm font-medium">
-                        Email
-                      </label>
-                      <input
-                        id="email"
-                        ref={emailRef}
-                        type="email"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        autoComplete="email"
-                        inputMode="email"
-                        required
-                        aria-invalid={error?.at === "email" || undefined}
-                        className={inputClass}
-                      />
-                      {errorAt("email")}
-                    </div>
-                    <Button type="submit" size="lg" className="w-full" disabled={busy === "email"}>
-                      {busy === "email" && <Loader2 className="size-5 animate-spin" aria-hidden />}
-                      Email me a code
-                    </Button>
-                  </form>
-                ) : (
-                  /* Email codes off (or unknown): the old email and password form, so sign-in still works. */
-                  <form onSubmit={submitPassword} className="space-y-5" noValidate>
-                    <div>
-                      <label htmlFor="email" className="text-sm font-medium">
-                        Email
-                      </label>
-                      <input
-                        id="email"
-                        ref={emailRef}
-                        type="email"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        autoComplete={passwordMode === "login" ? "username" : "email"}
-                        required
-                        className={inputClass}
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="password" className="text-sm font-medium">
-                        Password
-                      </label>
-                      <input
-                        id="password"
-                        type="password"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        autoComplete={passwordMode === "signup" ? "new-password" : "current-password"}
-                        minLength={8}
-                        required
-                        className={inputClass}
-                      />
-                      {passwordMode === "signup" && <p className="mt-1.5 text-sm text-muted">At least 8 characters.</p>}
-                      {errorAt("password", "email")}
-                    </div>
-                    <div>
-                      <Button type="submit" size="lg" className="w-full" disabled={busy === "password"}>
-                        {busy === "password" && <Loader2 className="size-5 animate-spin" aria-hidden />}
-                        {passwordMode === "signup" ? "Create account" : "Sign in"}
-                      </Button>
-                      <p className="mt-3 text-center text-sm text-muted">
-                        {passwordMode === "login" ? "New here? " : "Have an account? "}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPasswordMode((m) => (m === "login" ? "signup" : "login"));
-                            setError(null);
-                          }}
-                          className={cx(linkClass, "-my-2 py-2")}
-                        >
-                          {passwordMode === "login" ? "Create an account with a password" : "Sign in instead"}
-                        </button>
-                      </p>
-                    </div>
-                  </form>
-                ))}
+              <form onSubmit={startEmail} className="space-y-4" noValidate>
+                <div>
+                  <label htmlFor="email" className="text-sm font-medium">
+                    Email
+                  </label>
+                  <input
+                    id="email"
+                    ref={emailRef}
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    autoComplete="email"
+                    inputMode="email"
+                    required
+                    aria-invalid={error?.at === "email" || undefined}
+                    className={inputClass}
+                  />
+                  {errorAt("email")}
+                </div>
+                <Button type="submit" size="lg" className="w-full" disabled={busy === "email"}>
+                  {busy === "email" && <Loader2 className="size-5 animate-spin" aria-hidden />}
+                  Email me a code
+                </Button>
+              </form>
             </>
           )}
         </div>
