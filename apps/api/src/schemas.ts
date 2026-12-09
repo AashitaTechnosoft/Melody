@@ -311,6 +311,22 @@ export const SignupBodySchema = z.object({
   displayName: z.string().trim().min(1).max(60).optional(),
 });
 
+/** POST /api/auth/email/start: where to send a sign-in code. */
+export const EmailCodeStartBodySchema = z.object({
+  email: z.string().trim().toLowerCase().pipe(z.email('Enter a valid email address.')).pipe(z.string().max(254)),
+});
+
+/**
+ * POST /api/auth/email/verify: the code from the email. Any code text is accepted here (spaces are
+ * ignored) so a wrong one is always a 401 code_invalid; displayName names a new account.
+ */
+export const EmailCodeVerifyBodySchema = z.object({
+  email: z.string().trim().toLowerCase().pipe(z.email('Enter a valid email address.')).pipe(z.string().max(254)),
+  code: z.string().max(20).transform((s) => s.replace(/\s+/g, '')),
+  // A blank name counts as none.
+  displayName: z.preprocess((v) => (typeof v === 'string' && !v.trim() ? undefined : v), z.string().trim().min(1).max(60).optional()),
+});
+
 /** POST /api/auth/google: the ID token from Google's sign-in button. */
 export const GoogleSignInBodySchema = z.object({
   credential: z.string().min(20).max(8192),

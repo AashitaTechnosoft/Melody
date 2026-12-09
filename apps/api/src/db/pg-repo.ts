@@ -3,6 +3,7 @@ import type { ArchivedFilter, Exercise, Generation, Idea, LyricLine, Photo, Shay
 import type { Job } from '../jobs.ts';
 import { ActiveJobError, checkIdeaSave, EmailTakenError, GUEST_USER_ID, JobFinishedError, MAX_PUSH_SUBSCRIPTIONS, practiceDay, sessionExpiry, streakOf, withShayariDefaults } from '../repo.ts';
 import { countUse } from './usage.ts';
+import { sameHash } from '../auth.ts';
 import type { AuthChallenge, DraftSongResult, GenerationQuery, NewAccount, Passkey, PushSubscriptionRecord, Repo, SaveIdeaResult, StoredPhotoVideo, StoredTake, StoredToolRun, User, UserWithSecret } from '../repo.ts';
 import { effectiveCredits, OutOfCreditsError, songCost } from '../billing.ts';
 
@@ -275,6 +276,13 @@ export class PgRepo implements Repo {
     await this.pool.query('update users set google_sub = $2 where id = $1', [userId, sub]);
   }
 
+  async dropPassword(userId: string) {
+    await this.tx(async (c) => {
+      await c.query('update users set password_hash = null where id = $1', [userId]);
+      await c.query('delete from sessions where user_id = $1', [userId]);
+    });
+  }
+
   async savePasskey(p: Omit<Passkey, 'createdAt' | 'lastUsedAt'>) {
     await this.pool.query('insert into passkeys (id, user_id, public_key, counter, transports) values ($1, $2, $3, $4, $5)', [
       p.id,
@@ -325,6 +333,27 @@ export class PgRepo implements Repo {
       ...(r.display_name ? { displayName: r.display_name } : {}),
       expiresAt: new Date(r.expires_at),
     } satisfies AuthChallenge;
+  }
+
+  async saveEmailCode(email: string, codeHash: string, expiresAt: Date) {
+    await this.pool.query('delete from email_codes where expires_at <= now()');
+    await this.pool.query(
+      `insert into email_codes (email, code_hash, expires_at) values ($1, $2, $3)
+       on conflict (email) do update set code_hash = excluded.code_hash, expires_at = excluded.expires_at, tries = 0, created_at = now()`,
+      [email, codeHash, expiresAt],
+    );
+  }
+
+  async useEmailCode(email: string, codeHash: string, maxTries: number) {
+    return this.tx(async (c) => {
+      const { rows } = await c.query('select code_hash, expires_at > now() as live, tries from email_codes where email = $1 for update', [email]);
+      const code = rows[0];
+      if (!code) return false;
+      const right = code.live && sameHash(code.code_hash, codeHash);
+      if (right || !code.live || code.tries + 1 >= maxTries) await c.query('delete from email_codes where email = $1', [email]);
+      else await c.query('update email_codes set tries = tries + 1 where email = $1', [email]);
+      return right;
+    });
   }
 
   async touchUser(userId: string) {

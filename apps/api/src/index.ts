@@ -35,6 +35,7 @@ import { ToolRunner } from './tools/runner.ts';
 import { setBillingEnabled } from './billing.ts';
 import { Accounts } from './accounts.ts';
 import { GoogleVerifier } from './google.ts';
+import { loadMailer } from './email-code.ts';
 import { PhotoVideoMaker } from './photos/videos.ts';
 
 try {
@@ -144,6 +145,11 @@ const tools = new ToolRunner({ repo, storage: audioStorage, ffmpeg: ffmpegTool()
 // Slideshow videos from an idea's photos (POST /api/photo-videos), one ffmpeg at a time.
 const photoVideos = new PhotoVideoMaker({ repo, storage: audioStorage, ffmpeg: ffmpegTool() });
 
+// Sign-in codes by email: SMTP_URL or RESEND_API_KEY; with neither, a local server prints them to this log.
+// A public server (PUBLIC_SERVER=1) or NODE_ENV=production never does: email codes are off there instead.
+const mailer = loadMailer(process.env, { production: config.publicServer || process.env.NODE_ENV === 'production' });
+console.log(`[mail] sign-in codes by email: ${mailer ? mailer.name : 'off (set SMTP_URL with EMAIL_FROM, or RESEND_API_KEY)'}`);
+
 const app = createApp({
   repo,
   ai,
@@ -161,6 +167,7 @@ const app = createApp({
   push,
   google: config.googleClientId ? new GoogleVerifier(config.googleClientId) : undefined,
   passkeyOrigins: config.passkeyOrigins,
+  mailer,
   // Same protections as the serverless app. X-Real-IP comes from the proxy (nginx overwrites it), and the
   // server must listen only where that proxy can reach it.
   ...(config.publicServer && {

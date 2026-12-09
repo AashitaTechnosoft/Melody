@@ -13,6 +13,7 @@ import type { NewAccount, Repo, StoredTake, User } from './repo.ts';
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse } from '@simplewebauthn/server';
 import type { AuthenticationResponseJSON, AuthenticatorTransport, RegistrationResponseJSON } from '@simplewebauthn/server';
 import { InvalidGoogleTokenError, type GoogleVerifier } from './google.ts';
+import { CODE_MINUTES, CODE_TRIES, codeEmail, CODES_PER_EMAIL_PER_HOUR, emailCodeHash, newEmailCode, type Mailer } from './email-code.ts';
 import { GUEST_SESSION_DAYS, hashPassword, hashToken, newSessionToken, NO_PASSWORD_HASH, SESSION_DAYS, verifyPassword } from './auth.ts';
 import { Accounts } from './accounts.ts';
 import { getConnInfo } from '@hono/node-server/conninfo';
@@ -50,6 +51,8 @@ import {
   CoachPlanBodySchema,
   CreateTakeBodySchema,
   DraftSongBodySchema,
+  EmailCodeStartBodySchema,
+  EmailCodeVerifyBodySchema,
   ExercisePatchBodySchema,
   GenerationIdSchema,
   HistoryQuerySchema,
@@ -121,13 +124,15 @@ export interface AppDeps {
   passkeyOrigins?: string[];
   /** Slideshow videos from photos (ffmpeg). Unset: POST /api/photo-videos answers 503. */
   photoVideos?: PhotoVideoMaker;
+  /** Sends sign-in codes by email (email-code.ts loadMailer). Unset: no email codes, and their routes answer 404. */
+  mailer?: Mailer;
 }
 
 const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 /** Reachable without a token on private-guest servers: signing in, and audio that players load by its unguessable URL. */
-const OPEN_PATH = /^\/api\/(auth\/(signup|login|logout|guest|google|passkey\/(register|login)\/(options|verify))\/?$|auth-options\/?$|audio\/mock\/|media\/)/;
+const OPEN_PATH = /^\/api\/(auth\/(signup|login|logout|guest|google|email\/(start|verify)|passkey\/(register|login)\/(options|verify))\/?$|auth-options\/?$|audio\/mock\/|media\/)/;
 /** Signing in or making an account: a session that ended must not get in the way. */
-const SIGNUP_PATH = /^\/api\/auth\/(signup|google|passkey\/(register|login)\/(options|verify))\/?$/;
+const SIGNUP_PATH = /^\/api\/auth\/(signup|google|email\/(start|verify)|passkey\/(register|login)\/(options|verify))\/?$/;
 /** How long a passkey prompt may stay open. */
 const PASSKEY_CHALLENGE_MS = 5 * 60_000;
 /** The name a passkey is saved under on the device when its new account has no email and no name. */
@@ -535,7 +540,7 @@ export function createApp(deps: AppDeps) {
   });
 
   // What the sign-in page can offer.
-  app.get('/api/auth-options', (c) => c.json({ google: deps.google ? { clientId: deps.google.clientId } : null, passkeys: true }));
+  app.get('/api/auth-options', (c) => c.json({ google: deps.google ? { clientId: deps.google.clientId } : null, passkeys: true, emailCode: !!deps.mailer }));
 
   /**
    * Signs in as `existing`, or makes the account: from the caller's device guest (which keeps what it
@@ -577,6 +582,54 @@ export function createApp(deps: AppDeps) {
       }
     }
     const r = await signInOrCreate(c, user, { email: who.email, passwordHash: null, displayName: who.name ?? who.email.split('@')[0], googleSub: who.sub });
+    return c.json(r, r.created ? 201 : 200);
+  });
+
+  // ----- a 6-digit code sent by email -----
+
+  const emailCodeOff = () => new HttpError(404, 'email_code_off', 'Signing in with an email code is not set up on this server.');
+
+  // Sends a new code (replacing any earlier one). The same answer whether or not the email has an
+  // account, so accounts can't be probed.
+  app.post('/api/auth/email/start', async (c) => {
+    const mailer = deps.mailer;
+    if (!mailer) throw emailCodeOff();
+    const { email } = await body(c, EmailCodeStartBodySchema);
+    await limitPerAddress(c, 'email-code', 20);
+    if ((await repo.countUse(`email-code:${createHash('sha256').update(email).digest('hex')}`, 3_600_000)) > CODES_PER_EMAIL_PER_HOUR) {
+      throw new HttpError(429, 'too_many_requests', 'Too many codes for this email. Please try again in an hour.');
+    }
+    const code = newEmailCode();
+    await repo.saveEmailCode(email, emailCodeHash(email, code), new Date(now().getTime() + CODE_MINUTES * 60_000));
+    try {
+      await mailer.send(codeEmail(email, code));
+    } catch (err) {
+      console.warn('[mail] sign-in code not sent:', err instanceof Error ? err.message : err);
+      throw new HttpError(502, 'email_not_sent', 'We couldn’t send the email just now. Please try again, or sign in another way.');
+    }
+    return c.json({ sentTo: email, expiresInMinutes: CODE_MINUTES });
+  });
+
+  // The code from the email: signs in to the account with that email (however it was made), or makes
+  // one (from the caller's device guest, keeping its songs, when there is one).
+  app.post('/api/auth/email/verify', async (c) => {
+    if (!deps.mailer) throw emailCodeOff();
+    const b = await body(c, EmailCodeVerifyBodySchema);
+    await limitPerAddress(c, 'login', 60);
+    // Something that isn't 6 digits can't be the code: refused without using up a try.
+    const right = /^\d{6}$/.test(b.code) && (await repo.useEmailCode(b.email, emailCodeHash(b.email, b.code), CODE_TRIES));
+    if (!right) throw new HttpError(401, 'code_invalid', 'That code is wrong or has expired. Check the email, or send a new code.');
+    const found = await repo.getUserByEmail(b.email);
+    let existing: User | undefined;
+    if (found && !found.isGuest) {
+      const { passwordHash, ...u } = found;
+      existing = u;
+      // Nobody checked the email when the password was set: someone else may have made the account
+      // with it. The code proves the email is this person's, so the password and every session go
+      // (and with them anyone else's way in). Codes sign them in from now on.
+      if (passwordHash) await repo.dropPassword(u.id);
+    }
+    const r = await signInOrCreate(c, existing, { email: b.email, passwordHash: null, displayName: b.displayName ?? b.email.split('@')[0] });
     return c.json(r, r.created ? 201 : 200);
   });
 

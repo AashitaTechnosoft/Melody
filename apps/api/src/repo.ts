@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { SESSION_DAYS } from './auth.ts';
+import { sameHash, SESSION_DAYS } from './auth.ts';
 import type { ArchivedFilter, Exercise, Generation, GenerationKind, Idea, Photo, PhotoVideo, Shayari, Song, SongPhotos, Take, ToolRun, VoiceProfile } from './shared.ts';
 import type { Job } from './jobs.ts';
 import { effectiveCredits, OutOfCreditsError, songCost } from './billing.ts';
@@ -175,6 +175,8 @@ export interface Repo {
   getUserByGoogleSub(sub: string): Promise<User | undefined>;
   /** Lets the account sign in with Google from now on. */
   linkGoogle(userId: string, sub: string): Promise<void>;
+  /** Removes the account's password and ends all its sessions: whoever set that password can't get in any more. */
+  dropPassword(userId: string): Promise<void>;
   savePasskey(passkey: Omit<Passkey, 'createdAt' | 'lastUsedAt'>): Promise<void>;
   getPasskey(id: string): Promise<Passkey | undefined>;
   listPasskeys(userId: string): Promise<Passkey[]>;
@@ -185,6 +187,13 @@ export interface Repo {
   saveChallenge(challenge: AuthChallenge): Promise<void>;
   /** The challenge, removed so it can't be used twice; undefined when unknown or expired. */
   takeChallenge(id: string): Promise<AuthChallenge | undefined>;
+  /** Keeps a sign-in code sent to `email` (only its hash), replacing the email's earlier one. */
+  saveEmailCode(email: string, codeHash: string, expiresAt: Date): Promise<void>;
+  /**
+   * True when `codeHash` is the email's code and it hasn't expired; the code is then used up. A wrong
+   * code counts a try, and after `maxTries` wrong ones the code is gone, as it is once expired.
+   */
+  useEmailCode(email: string, codeHash: string, maxTries: number): Promise<boolean>;
   /** Notes that the user made a request now (guests unseen for long get deleted). */
   touchUser(userId: string): Promise<void>;
   /** Device guests (never GUEST_USER_ID) last seen before `before`, oldest first. */
@@ -330,6 +339,7 @@ export class MemoryRepo implements Repo {
   private googleSubs = new Map<string, string>();
   private passkeys = new Map<string, Passkey>();
   private challenges = new Map<string, AuthChallenge>();
+  private emailCodes = new Map<string, { codeHash: string; expiresAt: Date; tries: number }>();
   private sessions = new Map<string, { userId: string; expiresAt: Date }>();
   private voice = new Map<string, VoiceProfile>();
   private songs = new Map<string, { userId: string; song: Song }>();
@@ -430,6 +440,11 @@ export class MemoryRepo implements Repo {
     for (const [k, v] of this.googleSubs) if (v === userId) this.googleSubs.delete(k);
     this.googleSubs.set(sub, userId);
   }
+  async dropPassword(userId: string) {
+    const u = this.users.get(userId);
+    if (u) u.passwordHash = null;
+    for (const [k, s] of this.sessions) if (s.userId === userId) this.sessions.delete(k);
+  }
   async savePasskey(p: Omit<Passkey, 'createdAt' | 'lastUsedAt'>) {
     this.passkeys.set(p.id, { ...p, publicKey: new Uint8Array(p.publicKey), transports: [...p.transports], createdAt: this.now().toISOString(), lastUsedAt: null });
   }
@@ -455,6 +470,24 @@ export class MemoryRepo implements Repo {
     const c = this.challenges.get(id);
     this.challenges.delete(id);
     return c && c.expiresAt > new Date() ? c : undefined;
+  }
+  async saveEmailCode(email: string, codeHash: string, expiresAt: Date) {
+    this.emailCodes.set(email.toLowerCase(), { codeHash, expiresAt, tries: 0 });
+  }
+  async useEmailCode(email: string, codeHash: string, maxTries: number) {
+    const key = email.toLowerCase();
+    const c = this.emailCodes.get(key);
+    if (!c) return false;
+    if (c.expiresAt <= this.now()) {
+      this.emailCodes.delete(key);
+      return false;
+    }
+    if (sameHash(c.codeHash, codeHash)) {
+      this.emailCodes.delete(key);
+      return true;
+    }
+    if (++c.tries >= maxTries) this.emailCodes.delete(key);
+    return false;
   }
   async touchUser(userId: string) {
     if (this.users.has(userId)) this.seen.set(userId, this.now());

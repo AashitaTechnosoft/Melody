@@ -8,6 +8,7 @@
 import pg from 'pg';
 import { createApp } from './app.ts';
 import { GoogleVerifier } from './google.ts';
+import { loadMailer } from './email-code.ts';
 import { OffAi } from './ai/service.ts';
 import { JobRunner } from './jobs.ts';
 import { MockMusicProvider, mockAudioUrls } from './music/mock.ts';
@@ -47,5 +48,7 @@ export function createServerlessApp(opts: {
     clientIp: (headers) => headers.get('x-real-ip') ?? undefined,
     maxPerUser: { songs: 50, takes: 500 },
     google: process.env.GOOGLE_CLIENT_ID?.trim() ? new GoogleVerifier(process.env.GOOGLE_CLIENT_ID.trim()) : undefined,
+    // A public site: codes only by a real mail service (SMTP_URL or RESEND_API_KEY), never to the log.
+    mailer: loadMailer(process.env, { production: true }),
   });
 }
