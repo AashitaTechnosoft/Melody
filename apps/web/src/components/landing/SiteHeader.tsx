@@ -15,6 +15,7 @@ const link = "min-h-11 items-center whitespace-nowrap text-[15px] font-medium te
  * The public site's header: logo, the main pages, install, theme and Sign in.
  * Below `md` the page links fold into a menu so the bar stays one line on a phone; below `sm`
  * Sign in and Install move into that menu too, so the bar fits a 320px screen.
+ * The bar is a fixed 4rem tall: the landing hero fills the rest of the first screen by that height.
  */
 export function SiteHeader({ nav }: { nav: NavItem[] }) {
   const [open, setOpen] = useState(false);
@@ -28,7 +29,7 @@ export function SiteHeader({ nav }: { nav: NavItem[] }) {
 
   return (
     <header className="relative z-30">
-      <div className="mx-auto flex max-w-6xl items-center gap-2 px-3 py-3 sm:gap-3 sm:px-6 md:gap-6 lg:gap-8">
+      <div className="mx-auto flex h-16 max-w-6xl items-center gap-2 px-3 sm:gap-3 sm:px-6 md:gap-6 lg:gap-8">
         <Logo />
         <nav aria-label="Main" className="hidden items-center gap-5 md:flex lg:gap-6">
           {nav.map((n) => (

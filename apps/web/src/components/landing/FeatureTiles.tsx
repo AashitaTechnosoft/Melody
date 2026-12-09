@@ -56,7 +56,7 @@ const ALSO = [
 export function FeatureTiles() {
   return (
     <>
-      <section aria-labelledby="features-title" className="motion-always flex min-h-svh items-center bg-card px-6 py-20">
+      <section id="features" aria-labelledby="features-title" className="motion-always flex min-h-svh items-center bg-card px-6 py-20">
         <h2 id="features-title" className="sr-only">
           What SongMate does
         </h2>

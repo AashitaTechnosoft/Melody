@@ -37,7 +37,7 @@ export default function LandingPage() {
       <SiteHeader nav={SITE_NAV} />
 
       <main>
-        <SoundWaveHero href="/app" label={SING.action} />
+        <SoundWaveHero href="/app" label={SING.action} createHref="/app/create" />
 
         <FeatureTiles />
 

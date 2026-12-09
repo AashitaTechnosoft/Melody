@@ -1,6 +1,6 @@
 import Link from "next/link";
-import { Mic } from "lucide-react";
-import { cx } from "@/components/ui";
+import { ChevronDown, Mic } from "lucide-react";
+import { cx, LinkButton } from "@/components/ui";
 
 /*
  * Three sine waves (one wavelength = 240px) slide left through a pulsing mic while notes rise off it.
@@ -78,10 +78,17 @@ export function PulsingMic({ href, small, label }: { href: string; small?: boole
   );
 }
 
-export function SoundWaveHero({ href, label }: { href: string; label: string }) {
+/**
+ * Fills the first screen below the 4rem header (see SiteHeader), so the band after it starts exactly
+ * at the fold and never shows half-cut. The wave shrinks on short screens so the buttons stay in view.
+ */
+export function SoundWaveHero({ href, label, createHref }: { href: string; label: string; createHref: string }) {
   return (
-    <section className="flex flex-col items-center pt-4 pb-16 sm:pb-24" aria-labelledby="hero-title">
-      <div className="motion-always relative h-[320px] w-full overflow-hidden sm:h-[380px]">
+    <section
+      className="relative flex min-h-[calc(100svh-4rem)] flex-col items-center justify-center pb-20"
+      aria-labelledby="hero-title"
+    >
+      <div className="motion-always relative h-[clamp(200px,40svh,380px)] w-full overflow-hidden">
         <div className="absolute inset-x-0 top-1/2 h-60 -translate-y-1/2" aria-hidden>
           {WAVES.map((w) => (
             <div
@@ -100,6 +107,24 @@ export function SoundWaveHero({ href, label }: { href: string; label: string }) 
       <h1 id="hero-title" className="px-4 text-center text-[2.5rem] leading-none font-bold tracking-[-0.04em] sm:text-6xl">
         Tap and sing.
       </h1>
+      <p className="mt-4 max-w-md px-6 text-center text-balance text-muted sm:text-lg">
+        Sing any song while a line follows your voice, or turn one thought into a song of your own.
+      </p>
+      <div className="mt-7 flex flex-wrap justify-center gap-3 px-4">
+        <LinkButton href={href} size="lg" className="!rounded-full">
+          {label}
+        </LinkButton>
+        <LinkButton href={createHref} size="lg" variant="secondary" className="!rounded-full">
+          Create a song
+        </LinkButton>
+      </div>
+      <a
+        href="#features"
+        aria-label="See what Melody does"
+        className="absolute bottom-4 left-1/2 grid size-11 -translate-x-1/2 place-items-center rounded-full text-muted transition-colors hover:text-fg"
+      >
+        <ChevronDown className="size-6" aria-hidden />
+      </a>
     </section>
   );
 }
