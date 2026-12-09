@@ -205,6 +205,8 @@ export interface Song {
    * voice profile's consent recording as the reference.
    */
   ownVoice: boolean;
+  /** The style in the person's own words (CreateSongInput.styleText). Absent when none was given. */
+  styleText?: string;
   createdAt: string;
   coverGradient: [string, string];
   lines: LyricLine[];
@@ -245,6 +247,11 @@ export interface CreateSongInput {
   instruments?: Instrument[];
   /** Defaults to false. Needs a voice profile with a consent recording. */
   ownVoice?: boolean;
+  /**
+   * The style in the person's own words ("90s Bollywood, soft tabla, female lead"), at most
+   * STYLE_TEXT_MAX characters. Added to the music prompt after the genre's own words.
+   */
+  styleText?: string;
 }
 
 export interface VoiceProfile {

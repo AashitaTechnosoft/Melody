@@ -1,5 +1,5 @@
 /** Lyrics the user picks, edits or types in the Create flow (port of apps/mobile/lib/state/create_song_form.dart). */
-import { lyricsChars, PASTE_LIMITS, type LyricDraftLine, type SongLyrics } from "@songmate/shared";
+import { lyricsChars, PASTE_LIMITS, STYLE_TEXT_MAX, type LyricDraftLine, type SongLyrics } from "@songmate/shared";
 
 /**
  * Limits from the API's SongLyricsSchema / CreateSongInputSchema. The idea box takes `boxMax` so pasted
@@ -15,6 +15,8 @@ export const LIMITS = {
   thoughtsMin: 3,
   thoughtsMax: PASTE_LIMITS.thoughtMax,
   instrumentsMax: 8,
+  /** The style in the person's own words. */
+  styleMax: STYLE_TEXT_MAX,
 } as const;
 
 /** 3600 → "3,600". */

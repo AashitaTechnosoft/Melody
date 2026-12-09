@@ -1,19 +1,13 @@
 "use client";
 
-import { INSTRUMENTS, RHYTHMS, type Instrument, type SongLyrics } from "@songmate/shared";
-import { LIMITS } from "@/lib/lyrics";
-import { cap, INSTRUMENT_LABEL, RHYTHM_LABEL } from "@/lib/songs";
-import { Button, Card, Chip, Field, Segmented } from "@/components/ui";
+import type { SongLyrics } from "@songmate/shared";
+import { cap } from "@/lib/songs";
+import { Button, Card } from "@/components/ui";
 import { SITE_WITHOUT_OWN_VOICE } from "@/components/catalog/available";
-import { ChipRow, OwnVoiceTile } from "./parts";
-import { StylePicker } from "./StylePicker";
-import { isGhazal, type CreateForm } from "./useCreateForm";
-
-const TEMPOS = [
-  { value: "slow", label: "Slow" },
-  { value: "medium", label: "Medium" },
-  { value: "fast", label: "Fast" },
-] as const;
+import { MoreOptions } from "./MoreOptions";
+import { OwnVoiceTile } from "./parts";
+import { StyleChooser } from "./StyleChooser";
+import type { CreateForm } from "./useCreateForm";
 
 /** "How should it sound?" */
 export function StyleStep({
@@ -30,9 +24,6 @@ export function StyleStep({
   ownVoice: { available: boolean; loading: boolean };
 }) {
   const count = lyrics.lines.filter((l) => l.text.trim()).length;
-  const picked = form.instruments;
-  const full = picked.length >= LIMITS.instrumentsMax;
-  const toggle = (i: Instrument) => onChange({ instruments: picked.includes(i) ? picked.filter((x) => x !== i) : full ? picked : [...picked, i] });
 
   return (
     <div className="space-y-8">
@@ -47,38 +38,8 @@ export function StyleStep({
           Edit
         </Button>
       </Card>
-      <StylePicker value={form.genre} mood={form.mood} onChange={(genre) => onChange({ genre })} />
-      <Field label="Rhythm" hint={form.rhythm !== "auto" ? RHYTHM_LABEL[form.rhythm].beat : isGhazal(form.genre) ? "Auto: a dadra or keherwa taal" : "Auto: fits the style"}>
-        <ChipRow label="Rhythm" values={RHYTHMS} value={form.rhythm} text={(r) => RHYTHM_LABEL[r].label} onChange={(rhythm) => onChange({ rhythm })} />
-      </Field>
-      <div className="grid gap-7 sm:grid-cols-2">
-        <Field label="Feel">
-          <Segmented
-            label="Feel"
-            value={form.light}
-            onChange={(light) => onChange({ light })}
-            options={[
-              { value: false, label: "Full band" },
-              { value: true, label: "Light & soft" },
-            ]}
-          />
-        </Field>
-        <Field label="Tempo">
-          <Segmented label="Tempo" value={form.tempo} onChange={(tempo) => onChange({ tempo })} options={[...TEMPOS]} />
-        </Field>
-      </div>
-      <Field label="Instruments" hint={full ? `Up to ${LIMITS.instrumentsMax}` : picked.length ? `${picked.length} picked` : "Optional"}>
-        <div role="group" aria-label="Instruments" className="flex flex-wrap gap-2">
-          {INSTRUMENTS.map((i) => {
-            const on = picked.includes(i);
-            return (
-              <Chip key={i} active={on} disabled={full && !on} onClick={() => toggle(i)} className="min-h-11 disabled:opacity-40">
-                {INSTRUMENT_LABEL[i]}
-              </Chip>
-            );
-          })}
-        </div>
-      </Field>
+      <StyleChooser form={form} onChange={onChange} />
+      <MoreOptions form={form} onChange={onChange} />
       {!SITE_WITHOUT_OWN_VOICE && <OwnVoiceTile value={form.ownVoice} {...ownVoice} onChange={(v) => onChange({ ownVoice: v })} />}
     </div>
   );

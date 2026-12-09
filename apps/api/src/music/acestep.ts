@@ -13,7 +13,7 @@
  *  - LoRAs are loaded for the whole server, not per task: see style-lora.ts.
  */
 import { randomInt } from 'node:crypto';
-import { isHighEnergy, relayoutSong, songBpm, syllableCount } from '../shared.ts';
+import { cleanStyleText, isHighEnergy, relayoutSong, songBpm, syllableCount } from '../shared.ts';
 import type { Genre, Instrument, Language, Mood, Rhythm, Song } from '../shared.ts';
 import type { AudioStorage } from '../storage/storage.ts';
 import type { GenerateOptions, GeneratedAudio, GeneratedSong, GenerationProgress, MusicProvider } from './provider.ts';
@@ -355,9 +355,10 @@ export function keyScale(key: string): string {
 
 /**
  * Style caption: genre (style, chosen instruments, groove), rhythm, light feel, the genre's way of
- * singing, mood, duet voices. The genre comes first and its energy wins: on a high-energy genre the
- * mood and the light option are worded so they colour the song without slowing it down. The light
- * wording stays even with many instruments, so they are played softly rather than dropped.
+ * singing, mood, duet voices, then the style in the person's own words. The genre comes first and its
+ * energy wins: on a high-energy genre the mood and the light option are worded so they colour the song
+ * without slowing it down. The light wording stays even with many instruments, so they are played
+ * softly rather than dropped.
  */
 export function caption(song: Song): string {
   const driving = isHighEnergy(song.genre);
@@ -370,6 +371,7 @@ export function caption(song: Song): string {
     genreWords(song.genre).vocal,
     `${driving ? (DRIVING_MOOD[song.mood] ?? song.mood) : song.mood} mood`,
     song.isDuet && 'male and female duet vocals, alternating lines',
+    cleanStyleText(song.styleText),
   ];
   return `${parts.filter(Boolean).join(', ')}${lang}`;
 }

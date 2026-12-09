@@ -8,7 +8,8 @@ import { cap } from "@/lib/songs";
 import { Chip, Field, Segmented, cx } from "@/components/ui";
 import { IdeaInput } from "./IdeaInput";
 import { ChipRow } from "./parts";
-import { StylePicker } from "./StylePicker";
+import { MoreOptions } from "./MoreOptions";
+import { StyleChooser } from "./StyleChooser";
 import { readsAs, withThoughts, type CreateForm } from "./useCreateForm";
 
 const EXAMPLES = [
@@ -170,7 +171,8 @@ export function IdeaStep({
       <Field label="Mood">
         <ChipRow label="Mood" values={MOODS} value={form.mood} text={cap} onChange={(mood) => onChange({ mood })} />
       </Field>
-      <StylePicker value={form.genre} mood={form.mood} onChange={(genre) => onChange({ genre })} />
+      <StyleChooser form={form} onChange={onChange} />
+      <MoreOptions form={form} onChange={onChange} />
     </div>
   );
 }

@@ -1,6 +1,6 @@
 /** Zod request schemas. Shapes mirror the @songmate/shared types so clients can send them as-is. */
 import { z } from 'zod';
-import { GENRES, INSTRUMENTS, LANGUAGES, MOODS, PASTE_LIMITS, RHYTHMS, SHAYARI_LANGUAGES, SHAYARI_LIMITS, SHAYARI_STYLES, SHAYARI_THEMES } from './shared.ts';
+import { cleanStyleText, GENRES, INSTRUMENTS, LANGUAGES, MOODS, PASTE_LIMITS, RHYTHMS, SHAYARI_LANGUAGES, SHAYARI_LIMITS, SHAYARI_STYLES, SHAYARI_THEMES, STYLE_TEXT_MAX } from './shared.ts';
 import type { ArchivedFilter, CreateSongInput, PitchSample, SaveShayariInput, SongLyrics, SuggestLyricsInput, SuggestShayariInput, VoiceProfile } from './shared.ts';
 import { isPushEndpoint } from './notify.ts';
 
@@ -49,6 +49,12 @@ export const CreateSongInputSchema = z.object({
   lyrics: SongLyricsSchema.optional(),
   instruments: z.array(z.enum(INSTRUMENTS)).max(8).default([]),
   ownVoice: z.boolean().default(false),
+  /** The style in the person's own words, on one line; left out when blank. */
+  styleText: z
+    .string()
+    .max(STYLE_TEXT_MAX, `Describe the style in at most ${STYLE_TEXT_MAX} characters.`)
+    .optional()
+    .transform((t) => cleanStyleText(t) || undefined),
 }) satisfies z.ZodType<CreateSongInput>;
 
 /** POST /api/songs/suggest. */
