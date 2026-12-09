@@ -31,7 +31,8 @@ export function AuthScreen({ initialMode, next }: { initialMode: Mode; next?: st
   const [displayName, setDisplayName] = useState("");
   const [busy, setBusy] = useState<"form" | "passkey" | "google" | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const [localError, setLocalError] = useState<string | null>(null);
+  // A message we write ourselves, shown next to what it came from: the passkey button, or the email form.
+  const [localError, setLocalErrorState] = useState<{ text: string; from: "passkey" | "form" } | null>(null);
   const [options, setOptions] = useState<AuthOptions | null>(null);
   const [canPasskey, setCanPasskey] = useState(false);
   const [usePassword, setUsePassword] = useState(false);
@@ -57,9 +58,12 @@ export function AuthScreen({ initialMode, next }: { initialMode: Mode; next?: st
   // Signing up with a password: when the browser has no passkeys, or the person asked for it.
   const showPassword = mode === "login" || usePassword || !passkeysOn;
 
+  const setLocalError = (text: string | null, from: "passkey" | "form" = "form") =>
+    setLocalErrorState(text ? { text, from } : null);
+
   const clearErrors = () => {
     setError(null);
-    setLocalError(null);
+    setLocalErrorState(null);
   };
 
   /** Signed in: this browser's guest became the account (if `guestKept`), then on to the app. */
@@ -90,7 +94,7 @@ export function AuthScreen({ initialMode, next }: { initialMode: Mode; next?: st
     try {
       finish(await signInWithPasskey(), false);
     } catch (err) {
-      setLocalError(passkeyError(err));
+      setLocalError(passkeyError(err, "No passkey was used. Try again, or sign in with your email."), "passkey");
       setBusy(null);
     }
   };
@@ -121,7 +125,7 @@ export function AuthScreen({ initialMode, next }: { initialMode: Mode; next?: st
       if (!("token" in r)) throw new Error("no session");
       finish(r, false);
     } catch (err) {
-      setLocalError(passkeyError(err));
+      setLocalError(passkeyError(err, "No passkey was made. Try again, or use a password instead."));
       setBusy(null);
     }
   };
@@ -210,6 +214,11 @@ export function AuthScreen({ initialMode, next }: { initialMode: Mode; next?: st
                 Fingerprint or passkey
               </Button>
             )}
+            {localError?.from === "passkey" && (
+              <p className="text-sm text-danger" role="alert">
+                {localError.text}
+              </p>
+            )}
           </div>
 
           {(google || (passkeysOn && mode === "login")) && (
@@ -269,9 +278,9 @@ export function AuthScreen({ initialMode, next }: { initialMode: Mode; next?: st
               </div>
             )}
 
-            {localError && (
+            {localError?.from === "form" && (
               <p className="text-sm text-danger" role="alert">
-                {localError}
+                {localError.text}
               </p>
             )}
             {error != null && <InlineError error={error} />}
