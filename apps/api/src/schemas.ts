@@ -316,9 +316,15 @@ export const GoogleSignInBodySchema = z.object({
   credential: z.string().min(20).max(8192),
 });
 
-/** POST /api/auth/passkey/register/options. A new account needs an email; a signed-in account adds a passkey without one. */
+/**
+ * POST /api/auth/passkey/register/options. A signed-in account adds a passkey; anyone else makes a new
+ * account with one, with an email or without (a blank email counts as none).
+ */
 export const PasskeyRegisterOptionsBodySchema = z.object({
-  email: z.string().trim().toLowerCase().pipe(z.email('Enter a valid email address.')).pipe(z.string().max(254)).optional(),
+  email: z.preprocess(
+    (v) => (typeof v === 'string' && !v.trim() ? undefined : v),
+    z.string().trim().toLowerCase().pipe(z.email('Enter a valid email address.')).pipe(z.string().max(254)).optional(),
+  ),
   displayName: z.string().trim().min(1).max(60).optional(),
 });
 

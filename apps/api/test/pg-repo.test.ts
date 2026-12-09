@@ -79,8 +79,24 @@ test('Google ids, passkeys and passkey challenges', opts, async () => {
   assert.equal(await repo.takeChallenge('c1'), undefined, 'used once');
   assert.equal(await repo.takeChallenge('c2'), undefined, 'expired');
 
-  // An account still needs an email.
-  await assert.rejects(pool.query("insert into users (display_name, is_guest) values ('x', false)"));
+  // A register challenge for a new account with no email.
+  await repo.saveChallenge({ id: 'c3', challenge: 'ghi', purpose: 'register', expiresAt: new Date(Date.now() + 60_000) });
+  const c3 = await repo.takeChallenge('c3');
+  assert.deepEqual([c3?.challenge, c3?.email, c3?.displayName, c3?.userId], ['ghi', undefined, undefined, undefined]);
+});
+
+test('passkey-only accounts: no email and no password, new or from a device guest', opts, async () => {
+  const a = await repo.createUser({ email: null, passwordHash: null, displayName: 'Singer' });
+  const b = await repo.createUser({ passwordHash: null, displayName: 'Noor' });
+  assert.deepEqual([a.email, a.isGuest, b.email, b.isGuest], [null, false, null, false]);
+  assert.notEqual(a.id, b.id, 'many accounts may have no email');
+  const guest = await repo.createGuest();
+  await repo.saveSong(guest.id, { ...mockSongs[0]!, id: 'song-passkey-guest', lines: [] });
+  await repo.createSession('t-pk-guest', guest.id, new Date(Date.now() + 60_000));
+  const up = await repo.upgradeGuest(guest.id, { email: null, passwordHash: null, displayName: 'Kid' });
+  assert.deepEqual([up?.id, up?.email, up?.isGuest, up?.displayName], [guest.id, null, false, 'Kid']);
+  assert.equal((await repo.getSong(guest.id, 'song-passkey-guest'))?.id, 'song-passkey-guest', 'the guest keeps its songs');
+  assert.equal(await repo.userIdForSession('t-pk-guest'), undefined, 'guest sessions end');
 });
 
 test('device guests: created, upgraded once (email taken is refused), seen, swept and deleted with their rows', opts, async () => {

@@ -229,7 +229,7 @@ export class PgRepo implements Repo {
   async createUser(input: NewAccount) {
     try {
       const { rows } = await this.pool.query('insert into users (email, password_hash, display_name, google_sub) values ($1, $2, $3, $4) returning *', [
-        input.email,
+        input.email ?? null,
         input.passwordHash,
         input.displayName,
         input.googleSub ?? null,
@@ -253,7 +253,7 @@ export class PgRepo implements Repo {
       const upgraded = await this.tx(async (c) => {
         const { rowCount } = await c.query(
           'update users set email = $3, password_hash = $4, display_name = $5, google_sub = $6, is_guest = false where id = $1 and is_guest and id <> $2',
-          [userId, GUEST_USER_ID, input.email, input.passwordHash, input.displayName, input.googleSub ?? null],
+          [userId, GUEST_USER_ID, input.email ?? null, input.passwordHash, input.displayName, input.googleSub ?? null],
         );
         if (!rowCount) return false;
         await c.query('delete from sessions where user_id = $1', [userId]);
