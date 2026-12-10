@@ -4,6 +4,9 @@ import type { ToolSource } from "@songmate/shared";
 import { ToolScreen } from "@/components/screens/ToolScreen";
 import { PageSkeleton } from "@/components/ui";
 
+// Signed-in only, decided in the browser: see app/app/layout.tsx.
+export const instant = false;
+
 export const metadata: Metadata = { title: "Tool" };
 
 type Query = { song?: string | string[]; run?: string | string[]; output?: string | string[] };

@@ -6,6 +6,10 @@ import { AppFooter } from "@/components/site/AppFooter";
 import { RequireAccount } from "@/components/auth/RequireAccount";
 import { BottomNav, BottomNavFallback, MobileTopBar, Sidebar, SidebarFallback } from "@/components/AppNav";
 
+// The account is known only in the browser (its token is in localStorage), so the server always
+// renders the sign-in check's skeleton, never a page: Next's instant-navigation check has nothing to check.
+export const instant = false;
+
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <RequireAccount>

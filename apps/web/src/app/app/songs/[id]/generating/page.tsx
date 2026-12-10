@@ -3,6 +3,9 @@ import type { Metadata } from "next";
 import { GeneratingScreen } from "@/components/screens/GeneratingScreen";
 import { PageSkeleton } from "@/components/ui";
 
+// Signed-in only, decided in the browser: see app/app/layout.tsx.
+export const instant = false;
+
 export const metadata: Metadata = { title: "Creating music" };
 
 export default function Page({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ job?: string | string[] }> }) {

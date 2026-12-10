@@ -3,6 +3,9 @@ import type { Metadata } from "next";
 import { SingStudioScreen } from "@/components/screens/SingStudioScreen";
 import { PageSkeleton } from "@/components/ui";
 
+// Signed-in only, decided in the browser: see app/app/layout.tsx.
+export const instant = false;
+
 export const metadata: Metadata = { title: "Sing" };
 
 type Search = Record<string, string | string[] | undefined>;
