@@ -11,7 +11,20 @@ export function passkeysSupported(): boolean {
 export async function signInWithPasskey(): Promise<AuthResponse> {
   const { challengeId, options } = await api.passkeyLoginOptions<PublicKeyCredentialRequestOptionsJSON>();
   const response = await startAuthentication({ optionsJSON: options });
-  return api.passkeyLoginVerify(challengeId, response);
+  try {
+    return await api.passkeyLoginVerify(challengeId, response);
+  } catch (err) {
+    // The account or the passkey is gone from our side: the browser is told, so it stops offering it.
+    if (err instanceof ApiError && err.code === "unknown_passkey") forgetPasskey(options.rpId ?? window.location.hostname, response.id);
+    throw err;
+  }
+}
+
+/** Asks the browser's password manager to delete a passkey we no longer know (Chrome 132+, Safari 26+; elsewhere nothing happens). */
+function forgetPasskey(rpId: string, credentialId: string) {
+  const signal = (window.PublicKeyCredential as unknown as { signalUnknownCredential?: (o: { rpId: string; credentialId: string }) => Promise<void> } | undefined)
+    ?.signalUnknownCredential;
+  signal?.call(window.PublicKeyCredential, { rpId, credentialId }).catch(() => {});
 }
 
 /** Signed out: makes an account that signs in with a passkey (the email is optional). Signed in: adds a passkey to the account. */
