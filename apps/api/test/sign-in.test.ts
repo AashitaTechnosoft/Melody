@@ -62,6 +62,14 @@ test('Google: an email account gets linked, a device guest becomes the account',
   assert.equal(r.status, 200);
   assert.equal(r.json.user.id, made.json.user.id);
   assert.equal(r.json.guestKept, false);
+  // Google checked the email, so the unchecked password ends, with the sessions it opened.
+  assert.equal((await call('POST', '/api/auth/login', { email: 'ravi@example.com', password: 'longenough' })).status, 401);
+  assert.equal((await call('GET', '/api/me', undefined, bearer(made.json.token))).status, 401);
+  assert.equal((await call('GET', '/api/me', undefined, bearer(r.json.token))).json.user.id, made.json.user.id);
+  // Later Google sign-ins (found by Google id) leave other sessions alone.
+  const again = await call('POST', '/api/auth/google', { credential: token({ sub: 'g-2', email: 'ravi@example.com' }) });
+  assert.equal(again.json.user.id, made.json.user.id);
+  assert.equal((await call('GET', '/api/me', undefined, bearer(r.json.token))).status, 200);
 
   const guest = await deviceGuest({ call });
   const songs = (await guest.call('GET', '/api/songs')).json.length;

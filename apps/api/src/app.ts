@@ -561,6 +561,8 @@ export function createApp(deps: AppDeps) {
 
   // "Sign in with Google": the ID token from Google's button. Finds the account by Google id, then by
   // email (Google has checked the email is theirs, so that account gets linked), else makes one.
+  // Linking an account that still has a password ends that password and every session, as an email
+  // code does: nobody checked the email when the password was set.
   app.post('/api/auth/google', async (c) => {
     if (!deps.google) throw new HttpError(503, 'google_off', 'Signing in with Google is not set up yet.');
     const b = await body(c, GoogleSignInBodySchema);
@@ -577,7 +579,8 @@ export function createApp(deps: AppDeps) {
       const byEmail = await repo.getUserByEmail(who.email);
       if (byEmail && !byEmail.isGuest) {
         await repo.linkGoogle(byEmail.id, who.sub);
-        const { passwordHash: _, ...u } = byEmail;
+        const { passwordHash, ...u } = byEmail;
+        if (passwordHash) await repo.dropPassword(u.id);
         user = u;
       }
     }
