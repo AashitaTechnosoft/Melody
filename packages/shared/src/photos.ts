@@ -51,10 +51,42 @@ export interface UpdatePhotoInput {
   description: string;
 }
 
-/** POST /api/photo-videos: a 9:16 video of the photos, with the song's music when it is ready. */
+/** How much of the song a video plays: about 30 seconds from the first chorus, or all of it. */
+export type VideoLength = 'clip' | 'full';
+
+/**
+ * POST /api/photo-videos: a 9:16 video of the photos, with the song's music when it is ready.
+ * POST /api/photo-videos/plan takes the same body and only says what the video would be (PhotoVideoPlan).
+ */
 export interface MakePhotoVideoInput {
   photoIds: string[];
   songId?: string | null;
+  /** Defaults to 'clip'. Without a song's music, ignored. */
+  length?: VideoLength;
+  /** The sung lines on screen, each word turning gold as it is sung. Defaults to true; without a song, none. */
+  lyrics?: boolean;
+  /** A light, measured touch-up of each photo: plain borders cropped, dull light and colour evened. Defaults to true. */
+  touchUp?: boolean;
+}
+
+/** One photo's turn in a video, in ms from the video's start. */
+export interface PhotoVideoSegment {
+  photoId: string;
+  startMs: number;
+  endMs: number;
+  /** The part of the song it opens on ("Verse 1", "Chorus", "Music"), or the sung part after a shorter music break; "" without a song. */
+  label: string;
+}
+
+/** What a video would be, before it is made: which photo shows when, and which part of the song plays. */
+export interface PhotoVideoPlan {
+  /** Where in the song the video starts. */
+  startMs: number;
+  durationMs: number;
+  /** In the photos' order, back to back from 0 to durationMs. */
+  segments: PhotoVideoSegment[];
+  /** False when the song has no music to play (the video is silent, a few seconds a photo). */
+  withMusic: boolean;
 }
 
 export type PhotoVideoStatus = 'queued' | 'running' | 'done' | 'failed';

@@ -9,10 +9,9 @@ import { draftInput, makeApp } from './helpers.ts';
 import { MockAi } from './mock-ai.ts';
 import { Accounts } from '../src/accounts.ts';
 import { imageInfo } from '../src/photos/image.ts';
-import { planVideo } from '../src/photos/videos.ts';
 import { ffmpegTool, type Ffmpeg } from '../src/tools/audio.ts';
 import { mockSongs, PHOTO_LIMITS } from '../src/shared.ts';
-import type { Song } from '../src/shared.ts';
+import type { LyricLine, Song } from '../src/shared.ts';
 
 /** The smallest PNG header imageInfo reads: signature and IHDR with the size. */
 function png(width: number, height: number): Uint8Array {
@@ -22,6 +21,9 @@ function png(width: number, height: number): Uint8Array {
   new DataView(b.buffer).setUint32(20, height);
   return b;
 }
+
+/** The run that makes the video (the others measure photos for their touch-up). */
+const isVideo = (args: string[]) => args.at(-1)!.endsWith('.mp4');
 
 /** A real JPEG made by ffmpeg. */
 function jpeg(dir: string, name: string, color: string, size = '640x480'): Uint8Array {
@@ -209,7 +211,7 @@ test('deleting a song keeps a photo that is still in the idea', async () => {
 
 test("deleting the account deletes its photos and videos", async () => {
   const fake: Ffmpeg = async (args) => {
-    writeFileSync(args.at(-1)!, 'mp4');
+    if (isVideo(args)) writeFileSync(args.at(-1)!, 'mp4');
     return '';
   };
   const { signUp, storage, repo, photoVideos } = await setup({ ffmpeg: fake });
@@ -230,31 +232,12 @@ test("deleting the account deletes its photos and videos", async () => {
   for (const u of [p1.url, p2.url, p3.url, url]) assert.equal(await storage.get(storage.keyForUrl(u)!), undefined, u);
 });
 
-test('planVideo: photos change on line starts near equal shares, inside a clip from the first chorus', () => {
-  assert.deepEqual(planVideo(3), { startMs: 0, durationMs: 10_500, photoMs: [3500, 3500, 3500] });
-
-  const line = (section: 'verse' | 'chorus', startMs: number) => ({ section, startMs, endMs: startMs + 3000, text: 'la la' });
-  const song = {
-    durationMs: 120_000,
-    lines: [line('verse', 10_000), line('verse', 14_000), line('chorus', 40_000), line('chorus', 44_000), line('chorus', 48_500), line('chorus', 53_000), line('verse', 60_000)] as Song['lines'],
-  };
-  const plan = planVideo(3, song);
-  assert.equal(plan.startMs, 39_500);
-  assert.equal(plan.durationMs, 30_000);
-  assert.equal(plan.photoMs.reduce((a, b) => a + b), 30_000);
-  // Equal shares would cut at 10 s and 20 s; the lines start at 9 s (48.5 − 39.5) and 20.5 s (60 − 39.5).
-  assert.deepEqual(plan.photoMs, [9000, 11_500, 9500]);
-
-  // A short song: never less than MIN_PHOTO_MS a photo.
-  const short = planVideo(4, { durationMs: 2000, lines: [line('verse', 0)] as Song['lines'] });
-  assert.ok(short.photoMs.every((ms) => ms >= 1500));
-});
-
 test('a video: one at a time per person, with its progress, then listed and deleted', async () => {
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
   const seen: string[][] = [];
   const fake: Ffmpeg = async (args) => {
+    if (!isVideo(args)) return '';
     seen.push(args);
     await gate;
     writeFileSync(args.at(-1)!, 'mp4');
@@ -362,6 +345,163 @@ test('with the real ffmpeg: a 9:16 H.264 video with the song from its first chor
     assert.equal(video.pix_fmt, 'yuv420p');
     assert.equal(audio.codec_name, 'aac');
     assert.ok(Math.abs(Number(probe.format.duration) - 14.5) < 0.3, probe.format.duration);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** A ready song with a stored music file: lines of [section, text, startMs, endMs], timed word by word (even split). */
+async function readySong(ctx: Awaited<ReturnType<typeof setup>>, userId: string, wav: string, durationMs: number, lines: [LyricLine['section'], string, number, number][]): Promise<Song> {
+  const full = await ctx.storage.put(`songs/${userId}/full.wav`, readFileSync(wav), 'audio/wav');
+  const base = structuredClone(mockSongs[0]);
+  const song: Song = {
+    ...base,
+    id: `song-${durationMs}`,
+    title: 'दिल की बातें',
+    status: 'ready',
+    durationMs,
+    audio: { full },
+    lines: lines.map(([section, text, startMs, endMs], i) => {
+      const n = text.split(' ').length;
+      const step = (endMs - startMs) / n;
+      const words = Array.from({ length: n }, (_, k) => ({ startMs: Math.round(startMs + k * step), endMs: Math.round(startMs + (k + 1) * step) }));
+      return { ...base.lines[0], id: `l${i}`, section, text, startMs, endMs, notes: [], words };
+    }),
+  };
+  await ctx.repo.saveSong(userId, song);
+  return song;
+}
+
+test('the plan says which photo shows when, on which part, before anything is made', async () => {
+  const ctx = await setup({ ffmpeg: async () => '' });
+  const a = await ctx.signUp('a@example.test');
+  const ids = [];
+  for (let i = 0; i < 3; i++) ids.push((await a.upload(png(100, 100))).json.id);
+
+  // Without a song: a few seconds each, in the order asked, in silence.
+  const plain = (await a.call('POST', '/api/photo-videos/plan', { photoIds: ids })).json;
+  assert.equal(plain.withMusic, false);
+  assert.deepEqual(plain.segments.map((s: any) => [s.photoId, s.startMs, s.endMs, s.label]), ids.map((id, i) => [id, i * 3500, (i + 1) * 3500, '']));
+
+  const dir = mkdtempSync(join(tmpdir(), 'photos-plan-'));
+  try {
+    const wav = join(dir, 'song.wav');
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'anullsrc=r=8000:cl=mono', '-t', '1', wav]);
+    const song = await readySong(ctx, a.id, wav, 60_000, [
+      ['verse', 'one two three', 6000, 14_000],
+      ['verse', 'four five six', 14_500, 22_000],
+      ['chorus', 'la la la', 22_500, 32_000],
+      ['verse', 'seven eight', 40_000, 50_000],
+      ['chorus', 'la la la', 50_500, 58_000],
+    ]);
+    // The whole song: back to back from 0 to its end, each photo opening on a part of it.
+    const full = (await a.call('POST', '/api/photo-videos/plan', { photoIds: ids, songId: song.id, length: 'full' })).json;
+    assert.equal(full.withMusic, true);
+    assert.equal(full.startMs, 0);
+    assert.equal(full.durationMs, 60_000);
+    assert.deepEqual(full.segments.map((s: any) => s.photoId), ids);
+    assert.equal(full.segments[0].startMs, 0);
+    assert.equal(full.segments.at(-1).endMs, 60_000);
+    full.segments.slice(1).forEach((s: any, i: number) => assert.equal(s.startMs, full.segments[i].endMs));
+    assert.deepEqual(full.segments.map((s: any) => s.label), ['Intro', 'Chorus', 'Verse 2']);
+    // The clip: from just before the first chorus.
+    const clip = (await a.call('POST', '/api/photo-videos/plan', { photoIds: ids, songId: song.id })).json;
+    assert.equal(clip.startMs, 22_000);
+    assert.equal(clip.segments[0].label, 'Chorus');
+    assert.ok(clip.durationMs <= 30_000);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  assert.equal((await a.call('POST', '/api/photo-videos/plan', { photoIds: ids, length: 'all' })).status, 400);
+  const b = await ctx.signUp('b@example.test');
+  assert.equal((await b.call('POST', '/api/photo-videos/plan', { photoIds: ids })).status, 404);
+  assert.equal((await ctx.call('POST', '/api/photo-videos/plan', { photoIds: ids })).status, 403);
+});
+
+test('with the real ffmpeg: a photo touched up for its video can be seen first', { timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'photos-touchup-'));
+  try {
+    const ctx = await setup({ ffmpeg: ffmpegTool() });
+    const a = await ctx.signUp('a@example.test');
+    // A dark photo with black bars above and below, as a phone screenshot of a wide photo has.
+    const path = join(dir, 'barred.jpg');
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1200x900,eq=brightness=-0.25', '-vf', 'pad=1200:1600:0:350:black', '-frames:v', '1', path]);
+    const photo = (await a.upload(readFileSync(path), 'image/jpeg')).json;
+
+    const res = await ctx.app.request(`/api/photos/${photo.id}/touch-up`, { headers: a.headers });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('Content-Type'), 'image/jpeg');
+    const info = imageInfo(new Uint8Array(await res.arrayBuffer()));
+    assert.equal(info?.type, 'jpeg');
+    // The bars are gone (a 4:3 photo again), the longer side at most 900.
+    assert.equal(info!.width, 900);
+    assert.ok(Math.abs(info!.height - 675) <= 12, String(info!.height));
+
+    const b = await ctx.signUp('b@example.test');
+    assert.equal((await ctx.app.request(`/api/photos/${photo.id}/touch-up`, { headers: b.headers })).status, 404);
+    assert.equal((await ctx.app.request('/api/photos/not-an-id/touch-up', { headers: a.headers })).status, 404);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** The frame at `s` seconds as RGB, and a count of the pixels in a box that pass a test. */
+function frameAt(video: string, s: number) {
+  const rgb = execFileSync('ffmpeg', ['-loglevel', 'error', '-ss', String(s), '-i', video, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 16 << 20 });
+  return (y0: number, y1: number, ok: (r: number, g: number, b: number) => boolean) => {
+    let n = 0;
+    for (let y = y0; y < y1; y++) for (let x = 0; x < 1080; x++) {
+      const k = (y * 1080 + x) * 3;
+      if (ok(rgb[k], rgb[k + 1], rgb[k + 2])) n++;
+    }
+    return n;
+  };
+}
+const gold = (r: number, g: number, b: number) => r > 200 && g > 150 && g < 235 && b < 170 && r - b > 60;
+const white = (r: number, g: number, b: number) => r > 235 && g > 235 && b > 235;
+
+test('with the real ffmpeg: the whole song, with its title, its words turning gold and bars in the music', { timeout: 300_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'photos-full-'));
+  try {
+    const ctx = await setup({ ffmpeg: ffmpegTool() });
+    const a = await ctx.signUp('a@example.test');
+    const ids = [];
+    for (const [i, c] of ['navy', 'teal', 'purple', 'darkgreen'].entries()) ids.push((await a.upload(jpeg(dir, `${i}.jpg`, c, '1200x1600'), 'image/jpeg')).json.id);
+    // Music with every pitch in it, so the bars have something to show.
+    const wav = join(dir, 'song.wav');
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'anoisesrc=color=pink:r=44100:a=0.3', '-t', '40', '-ac', '2', wav]);
+    const song = await readySong(ctx, a.id, wav, 40_000, [
+      ['verse', 'दिल को समझने के लिए', 5000, 9000],
+      ['verse', 'hold me close tonight', 9500, 14_000],
+      ['chorus', 'la la la la', 15_000, 24_000],
+      // 24 s to 31 s: music only.
+      ['chorus', 'la la la la', 31_000, 36_000],
+    ]);
+
+    const v = (await a.call('POST', '/api/photo-videos', { photoIds: ids, songId: song.id, length: 'full' })).json;
+    await ctx.photoVideos!.idle();
+    const done = (await a.call('GET', `/api/photo-videos/${v.id}`)).json;
+    assert.equal(done.status, 'done', done.error);
+    assert.equal(done.durationMs, 40_000);
+    const out = join(dir, 'out.mp4');
+    writeFileSync(out, (await ctx.storage.get(ctx.storage.keyForUrl(done.url)!))!.bytes);
+    const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_format', '-of', 'json', out]).toString());
+    assert.ok(Math.abs(Number(probe.format.duration) - 40) < 0.3, probe.format.duration);
+
+    const middle = [700, 1000] as const;
+    const band = [1380, 1740] as const;
+    // The title, a little above the middle, at the start and again at the end (none in between).
+    assert.ok(frameAt(out, 2)(...middle, gold) > 2000);
+    assert.equal(frameAt(out, 20)(...middle, gold), 0);
+    assert.ok(frameAt(out, 37.5)(...middle, gold) > 2000);
+    // "hold me close tonight", two words in: some gold, some white.
+    const sung = frameAt(out, 12)(...band, gold);
+    const unsung = frameAt(out, 12)(...band, white);
+    assert.ok(sung > 300 && unsung > 300, `${sung} gold, ${unsung} white`);
+    // In the music-only gap: bars, no words.
+    assert.ok(frameAt(out, 27.5)(1660, 1800, gold) > 300);
+    assert.equal(frameAt(out, 27.5)(1380, 1640, white), 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

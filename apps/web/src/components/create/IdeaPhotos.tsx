@@ -252,7 +252,8 @@ function BehindChoice({ on, label, onPick, children }: { on: boolean; label: str
       aria-label={label}
       onClick={onPick}
       className={cx(
-        "grid size-14 place-items-center rounded-xl p-0.5 transition-colors duration-150",
+        // One fixed cell, so a tall photo fills the square instead of growing the row past it.
+        "grid size-14 shrink-0 grid-cols-1 grid-rows-1 place-items-center overflow-hidden rounded-xl p-0.5 transition-colors duration-150",
         on ? "bg-accent text-accent-ink" : "bg-fg/[0.06] text-muted hover:bg-fg/[0.1] hover:text-fg",
       )}
     >

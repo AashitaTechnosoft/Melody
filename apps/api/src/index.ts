@@ -142,8 +142,9 @@ function makeCatalog() {
 const catalog = makeCatalog();
 
 const tools = new ToolRunner({ repo, storage: audioStorage, ffmpeg: ffmpegTool() }, allTools({ repo, storage: audioStorage, aceStep, splitter: stemSplit, timer: songTimer }));
-// Slideshow videos from an idea's photos (POST /api/photo-videos), one ffmpeg at a time.
-const photoVideos = new PhotoVideoMaker({ repo, storage: audioStorage, ffmpeg: ffmpegTool() });
+// Slideshow videos from an idea's photos (POST /api/photo-videos), one ffmpeg at a time. A whole song
+// with its words takes minutes, so it gets 15 before it is given up.
+const photoVideos = new PhotoVideoMaker({ repo, storage: audioStorage, ffmpeg: ffmpegTool(undefined, 900_000) });
 
 // Sign-in codes by email: SMTP_URL or RESEND_API_KEY; with neither, a local server prints them to this log.
 // A public server (PUBLIC_SERVER=1) or NODE_ENV=production never does: email codes are off there instead.

@@ -15,6 +15,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.15.0",
     "@hono/node-server": "^2.1.11",
+    "@napi-rs/canvas": "^1.2.1",
     "@simplewebauthn/server": "14.1.0",
     "@songmate/shared": "^0.1.0",
     "@spotify/basic-pitch": "^1.0.1",

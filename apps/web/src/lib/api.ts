@@ -21,6 +21,7 @@ import type {
   Part,
   Photo,
   PhotoVideo,
+  PhotoVideoPlan,
   PitchSample,
   ProgressPoint,
   SaveShayariInput,
@@ -618,6 +619,11 @@ export const api = {
   setSongBackground: (songId: string, background: string | null) => request<Song>("PUT", `/api/songs/${enc(songId)}/photos`, { background }),
   /** Starts a 9:16 video of the photos (2–8), with the song's music when it is ready. Poll `getPhotoVideo`. */
   makePhotoVideo: (input: MakePhotoVideoInput) => request<PhotoVideo>("POST", "/api/photo-videos", input).then(withVideoUrl),
+  /** What `makePhotoVideo` would make with the same body: which photo shows when, on which part of the song. 404/405 on servers without it. */
+  planPhotoVideo: (input: MakePhotoVideoInput, signal?: AbortSignal) => request<PhotoVideoPlan>("POST", "/api/photo-videos/plan", input, { signal }),
+  /** A photo as the video's touch-up would show it (JPEG, longer side at most 900). Sent with the token, so shown through an object URL. */
+  photoTouchUp: (id: string, signal?: AbortSignal): Promise<Blob> =>
+    send("GET", `/api/photos/${enc(id)}/touch-up`, undefined, { signal, headers: { Accept: "image/jpeg" } }).then((r) => r.blob()),
   getPhotoVideo: (id: string, signal?: AbortSignal) => request<PhotoVideo>("GET", `/api/photo-videos/${enc(id)}`, undefined, { signal }).then(withVideoUrl),
   /** Newest first; only the song's with `songId`. */
   listPhotoVideos: (songId?: string) =>

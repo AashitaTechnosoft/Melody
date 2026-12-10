@@ -130,6 +130,9 @@ export const MakePhotoVideoBodySchema = z.object({
     .min(PHOTO_LIMITS.videoMin, `A video needs at least ${PHOTO_LIMITS.videoMin} photos.`)
     .max(PHOTO_LIMITS.videoMax, `A video takes at most ${PHOTO_LIMITS.videoMax} photos.`),
   songId: z.string().regex(/^[\w-]{1,100}$/).nullish(),
+  length: z.enum(['clip', 'full']).optional(),
+  lyrics: z.boolean().optional(),
+  touchUp: z.boolean().optional(),
 }) satisfies z.ZodType<MakePhotoVideoInput>;
 
 /** A shayari's id, made by the client. Lower case, as Postgres returns it. */

@@ -1,6 +1,6 @@
 /**
  * /api/photos: photos added to an idea, each described by the AI so the lyrics or shayari can draw on it.
- * /api/photo-videos: 9:16 slideshow videos made from them (videos.ts).
+ * /api/photo-videos: 9:16 slideshow videos made from them (videos.ts), and /plan for what one would be.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
@@ -56,6 +56,11 @@ export function photoRoutes(deps: PhotoRoutesDeps) {
     if (uid(c) === GUEST_USER_ID) throw new HttpError(403, 'sign_in_required', 'Sign in to add photos.');
   };
 
+  const maker = () => {
+    if (!deps.videos) throw new HttpError(503, 'video_unavailable', 'Videos cannot be made on this server.');
+    return deps.videos;
+  };
+
   const photos = new Hono<Env>();
 
   photos.get('/', async (c) => {
@@ -101,6 +106,16 @@ export function photoRoutes(deps: PhotoRoutesDeps) {
     return c.json(photo);
   });
 
+  // How the photo will look in a video once touched up (or as it is, when it needs nothing).
+  photos.get('/:id/touch-up', async (c) => {
+    signedIn(c);
+    const id = PhotoIdSchema.safeParse(c.req.param('id'));
+    const [photo] = id.success ? await repo.getPhotos(uid(c), [id.data]) : [];
+    if (!photo) throw notFound('Photo', c.req.param('id'));
+    const jpeg = await maker().touchUp(photo);
+    return c.body(jpeg as Uint8Array<ArrayBuffer>, 200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=3600' });
+  });
+
   // A song made with the photo keeps showing it, so then only the row goes and the file stays.
   photos.delete('/:id', async (c) => {
     signedIn(c);
@@ -116,10 +131,6 @@ export function photoRoutes(deps: PhotoRoutesDeps) {
   });
 
   const videos = new Hono<Env>();
-  const maker = () => {
-    if (!deps.videos) throw new HttpError(503, 'video_unavailable', 'Videos cannot be made on this server.');
-    return deps.videos;
-  };
 
   videos.get('/', async (c) => {
     signedIn(c);
@@ -130,6 +141,13 @@ export function photoRoutes(deps: PhotoRoutesDeps) {
     signedIn(c);
     const input = MakePhotoVideoBodySchema.parse(await jsonBody(c));
     return c.json(await maker().start(uid(c), input), 202);
+  });
+
+  // What the video would be, before making it: which photo shows when, and on which part of the song.
+  videos.post('/plan', async (c) => {
+    signedIn(c);
+    const input = MakePhotoVideoBodySchema.parse(await jsonBody(c));
+    return c.json(await maker().plan(uid(c), input));
   });
 
   videos.get('/:id', async (c) => {

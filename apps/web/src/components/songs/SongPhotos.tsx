@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Download, Film, Loader2, RotateCcw } from "lucide-react";
+import { ArrowLeft, Download, Film, Loader2, Plus } from "lucide-react";
 import { PHOTO_LIMITS, type PhotoVideo, type Song } from "@songmate/shared";
 import { api, errorMessage, mediaUrl } from "@/lib/api";
 import { cacheSong } from "@/lib/data";
 import { InlineError } from "@/components/ApiState";
 import { Button, SectionTitle, cx } from "@/components/ui";
+import { DEFAULT_VIDEO_OPTIONS, PhotoVideoSetup, type VideoOptions } from "./PhotoVideoSetup";
 
 /** The photo behind a song's lyrics, as a URL the page can load; null when it has none. */
 export function backgroundOf(song: Song): string | null {
@@ -68,7 +69,7 @@ export function BackgroundPicker({ song }: { song: Song }) {
         disabled={saving !== undefined}
         onClick={() => void pick(id)}
         className={cx(
-          "relative grid size-11 place-items-center rounded-[10px] p-0.5 transition-colors duration-150 disabled:cursor-wait",
+          "relative grid size-11 shrink-0 grid-cols-1 grid-rows-1 place-items-center overflow-hidden rounded-[10px] p-0.5 transition-colors duration-150 disabled:cursor-wait",
           on ? "bg-accent text-accent-ink" : "bg-fg/[0.06] text-muted hover:bg-fg/[0.1] hover:text-fg",
         )}
       >
@@ -115,8 +116,9 @@ async function save(url: string, name: string) {
 }
 
 /**
- * "Make a video from N photos": a 9:16 video of the song's photos with its music, made on the server.
- * Shows the newest one made for this song, follows one being made, and can make another.
+ * A 9:16 video of the song's photos with its music, made on the server. Shows the newest one made for
+ * this song, follows one being made, and can make another after a short setup (length, lyrics, touch-up,
+ * which photo shows when).
  */
 export function PhotoVideoSection({ song }: { song: Song }) {
   const photos = (song.photos?.list ?? []).slice(0, PHOTO_LIMITS.videoMax);
@@ -125,6 +127,9 @@ export function PhotoVideoSection({ song }: { song: Song }) {
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
+  const [options, setOptions] = useState<VideoOptions>(DEFAULT_VIDEO_OPTIONS);
+  /** The person left a finished video for the setup, to make a new one. */
+  const [anew, setAnew] = useState(false);
   const enough = song.status === "ready" && photos.length >= PHOTO_LIMITS.videoMin;
 
   // The newest video made for this song, if any.
@@ -178,7 +183,8 @@ export function PhotoVideoSection({ song }: { song: Song }) {
     setStarting(true);
     setError(null);
     try {
-      setVideo(await api.makePhotoVideo({ photoIds: photos.map((p) => p.id), songId: song.id }));
+      setVideo(await api.makePhotoVideo({ photoIds: photos.map((p) => p.id), songId: song.id, ...options }));
+      setAnew(false);
     } catch (err) {
       setError(err);
     } finally {
@@ -207,9 +213,9 @@ export function PhotoVideoSection({ song }: { song: Song }) {
             <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-line" aria-hidden>
               <div className="h-full rounded-full bg-accent transition-[width] duration-700" style={{ width: `${Math.max(3, video.progress)}%` }} />
             </div>
-            <p className="mt-3 text-[13px] text-muted">It takes about a minute. You can leave this page; it keeps going.</p>
+            <p className="mt-3 text-[13px] text-muted">It takes a minute or two, longer for a whole song. You can leave this page; it keeps going.</p>
           </div>
-        ) : video?.status === "done" && video.url ? (
+        ) : video?.status === "done" && video.url && !anew ? (
           <div>
             <video
               src={video.url}
@@ -230,28 +236,43 @@ export function PhotoVideoSection({ song }: { song: Song }) {
               >
                 {saving ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Download className="size-4" aria-hidden />} Download video
               </Button>
-              <Button variant="secondary" className="flex-1" disabled={starting} onClick={() => void make()}>
-                <RotateCcw className="size-4" aria-hidden /> Make again
+              <Button
+                variant="secondary"
+                className="flex-1"
+                onClick={() => {
+                  setError(null);
+                  setAnew(true);
+                }}
+              >
+                <Plus className="size-4" aria-hidden /> Make a new one
               </Button>
             </div>
           </div>
         ) : (
           <div>
-            <div className="flex gap-1.5" aria-hidden>
-              {photos.slice(0, 4).map((p) => (
-                // eslint-disable-next-line @next/next/no-img-element -- a stored photo, shown as it is
-                <img key={p.id} src={mediaUrl(p.url)} alt="" className="aspect-[9/16] w-14 rounded-lg object-cover" />
-              ))}
-            </div>
-            <p className="mt-3 text-[15px]">A 9:16 video of your {photos.length} photos with the song, ready for a story or a status.</p>
+            <p className="mb-4 text-[15px]">A 9:16 video of your {photos.length} photos with the song, ready for a story or a status.</p>
+            <PhotoVideoSetup song={song} photos={photos} options={options} onChange={setOptions} />
             {video?.status === "failed" && (
               <p role="alert" className="mt-2 text-[13px] text-warning">
                 The last video couldn&apos;t be made{video.error ? `: ${video.error}` : "."} Try again.
               </p>
             )}
             <Button className="mt-4 w-full" disabled={starting} onClick={() => void make()}>
-              {starting ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Film className="size-4" aria-hidden />} Make a video from {photos.length} photos
+              {starting ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Film className="size-4" aria-hidden />} Make the video
             </Button>
+            {anew && video?.status === "done" && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="mx-auto mt-2 flex"
+                onClick={() => {
+                  setError(null);
+                  setAnew(false);
+                }}
+              >
+                <ArrowLeft className="size-4" aria-hidden /> Back to your video
+              </Button>
+            )}
           </div>
         )}
         {error != null && <p role="alert" className="mt-3 text-[13px] text-warning">{errorMessage(error)}</p>}
