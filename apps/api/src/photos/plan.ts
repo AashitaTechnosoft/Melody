@@ -187,10 +187,10 @@ export function planVideo(photos: number, song?: SongLike, length: VideoLength =
     const shown = clipParts.filter((p) => p.endMs > s && p.startMs < e);
     const onScreen = (p: { startMs: number; endMs: number }) => Math.min(p.endMs, e) - Math.max(p.startMs, s);
     const seen = shown.filter((p) => onScreen(p) >= Math.min(SLIVER_MS, (e - s) / 2));
-    // Named for the part it opens on; but a music break between sung parts, followed by a sung part
-    // the photo shows for longer, names it for that part (it is mostly that verse or chorus).
-    const sung = seen.find((p) => p.label !== 'Music');
-    const opens = seen[0]?.label === 'Music' && sung && onScreen(sung) > onScreen(seen[0]) ? sung : (seen[0] ?? shown[0] ?? clipParts.at(-1));
+    // Named for the part it opens on; but music (the intro or a break), followed by a sung part the
+    // photo shows for longer, names it for that part (it is mostly that verse or chorus).
+    const sung = seen.find((p) => p.kind !== 'music');
+    const opens = seen[0]?.kind === 'music' && sung && onScreen(sung) > onScreen(seen[0]) ? sung : (seen[0] ?? shown[0] ?? clipParts.at(-1));
     const easeOut = length === 'full' && i === n - 1;
     segments.push({ photoIndex: i, startMs: s, endMs: e, label: opens?.label ?? '', zoom: zoomKeys(s, e, shown, easeOut) });
   }

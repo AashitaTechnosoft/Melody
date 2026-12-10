@@ -309,6 +309,46 @@ test('a failed ffmpeg run says so in plain words', async () => {
   assert.equal(failed.error, 'The video could not be made. Please try again.');
 });
 
+test("a song's music that can't be read stops the video; mock music is rendered for it", async () => {
+  const seen: string[][] = [];
+  const ctx = await setup({
+    ffmpeg: async (args) => {
+      if (!isVideo(args)) return '';
+      seen.push(args);
+      writeFileSync(args.at(-1)!, 'mp4');
+      return '';
+    },
+  });
+  const a = await ctx.signUp('a@example.test');
+  const ids = [(await a.upload(png(100, 100))).json.id, (await a.upload(png(100, 100))).json.id];
+  const dir = mkdtempSync(join(tmpdir(), 'photos-music-'));
+  try {
+    const wav = join(dir, 'song.wav');
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'anullsrc=r=8000:cl=mono', '-t', '1', wav]);
+    const song = await readySong(ctx, a.id, wav, 20_000, [['chorus', 'la la la', 2000, 8000]]);
+
+    // The plan promised the song: a video without it is not made, and nothing is run.
+    await ctx.storage.delete(ctx.storage.keyForUrl(song.audio!.full!)!);
+    const v = (await a.call('POST', '/api/photo-videos', { photoIds: ids, songId: song.id })).json;
+    await ctx.photoVideos!.idle();
+    const failed = (await a.call('GET', `/api/photo-videos/${v.id}`)).json;
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.error, "We couldn't get the song's music, so the video wasn't made. Please try again.");
+    assert.equal(seen.length, 0);
+
+    // Mock music is made on request, never stored: the video renders it and plays it.
+    await ctx.repo.saveSong(a.id, { ...song, audio: { full: `http://localhost:8787/api/audio/mock/${song.id}/full.wav` } });
+    const w = (await a.call('POST', '/api/photo-videos', { photoIds: ids, songId: song.id })).json;
+    await ctx.photoVideos!.idle();
+    const done = (await a.call('GET', `/api/photo-videos/${w.id}`)).json;
+    assert.equal(done.status, 'done');
+    assert.equal(done.step, 'Done');
+    assert.ok(seen[0].includes('-c:a'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('with the real ffmpeg: a 9:16 H.264 video with the song from its first chorus', { timeout: 120_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'photos-video-'));
   try {
@@ -403,7 +443,7 @@ test('the plan says which photo shows when, on which part, before anything is ma
     assert.equal(full.segments[0].startMs, 0);
     assert.equal(full.segments.at(-1).endMs, 60_000);
     full.segments.slice(1).forEach((s: any, i: number) => assert.equal(s.startMs, full.segments[i].endMs));
-    assert.deepEqual(full.segments.map((s: any) => s.label), ['Intro', 'Chorus', 'Verse 2']);
+    assert.deepEqual(full.segments.map((s: any) => s.label), ['Verse 1', 'Chorus', 'Verse 2']); // 6 s of intro, then 16 s of the first verse
     // The clip: from just before the first chorus.
     const clip = (await a.call('POST', '/api/photo-videos/plan', { photoIds: ids, songId: song.id })).json;
     assert.equal(clip.startMs, 22_000);

@@ -137,7 +137,7 @@ test("a 'full' video covers the whole song, and its last photo eases back to the
   }
 });
 
-test('photos change on a part start near the equal share, else on a line start, and are labelled by the part they open on (a music break, by the longer sung part after it)', () => {
+test('photos change on a part start near the equal share, else on a line start, and are labelled by the part they open on (music, the intro or a break, by the longer sung part after it)', () => {
   const plan = planVideo(8, song(), 'full');
   assert.deepEqual(
     plan.segments.map((s) => [s.startMs, s.label]),

@@ -17,6 +17,7 @@ import type { Repo, StoredPhotoVideo } from '../repo.ts';
 import type { AudioStorage } from '../storage/storage.ts';
 import { HttpError, notFound } from '../errors.ts';
 import { ToolError, type Ffmpeg } from '../tools/audio.ts';
+import { renderMockTrack } from '../music/synth.ts';
 import { MAX_ZOOM, planVideo, type Span, type VideoPlan, type ZoomKey } from './plan.ts';
 import { lyricTrack, sparkle, titleCard, type Overlay } from './text.ts';
 import { limiter, measureTouchUp, touchUpFilter, touchUpPreview } from './touchup.ts';
@@ -338,8 +339,7 @@ export class PhotoVideoMaker {
       let audio: { path: string } | undefined;
       if (song) {
         await save({ progress: 15, step: 'Getting the song' });
-        const url = song.audio?.full ?? song.audio?.instrumental;
-        const file = url ? await this.read(url) : undefined;
+        const file = await this.songAudio(song);
         if (file) {
           audio = { path: join(dir, `song.${AUDIO_EXT[file.contentType] ?? 'mp3'}`) };
           await writeFile(audio.path, file.bytes);
@@ -383,6 +383,21 @@ export class PhotoVideoMaker {
       clearInterval(beat);
       if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
     }
+  }
+
+  /**
+   * The song's music, or undefined when it has none. Mock music (MUSIC_PROVIDER=mock) is rendered here, as
+   * its URL would be. Music the song has but that can't be read stops the video: the plan promised it.
+   */
+  private async songAudio(song: Song) {
+    const url = song.audio?.full ?? song.audio?.instrumental;
+    if (!url) return undefined;
+    if (new URL(url, 'http://localhost').pathname.startsWith('/api/audio/mock/')) {
+      return { bytes: renderMockTrack(song, song.audio?.full ? 'full' : 'instrumental'), contentType: 'audio/wav' };
+    }
+    const file = await this.read(url);
+    if (!file) throw new ToolError("We couldn't get the song's music, so the video wasn't made. Please try again.");
+    return file;
   }
 
   /** A file this storage issued, or undefined (another site's URL, or gone). */
