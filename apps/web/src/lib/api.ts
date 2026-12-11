@@ -15,6 +15,7 @@ import type {
   Generation,
   Genre,
   Idea,
+  LineTimeFix,
   MidiData,
   MakePhotoVideoInput,
   Mood,
@@ -596,6 +597,11 @@ export const api = {
   deleteSong: (id: string) => request<void>("DELETE", `/api/songs/${enc(id)}`),
   /** Who sings each line of a song from search, in line order (PUT /api/songs/:id/parts). 403 `sign_in_required` for the old shared guest. */
   setSongParts: (id: string, parts: Part[]) => request<Song>("PUT", `/api/songs/${enc(id)}/parts`, { parts }),
+  /**
+   * New times for some lines (PUT /api/songs/:id/line-times): the studio's Fix timing. Without words, the server moves
+   * the stored ones with the line. 400 when lines would overlap or leave the song; 403 `sign_in_required` for the old shared guest.
+   */
+  setLineTimes: (id: string, lines: LineTimeFix[]) => request<Song>("PUT", `/api/songs/${enc(id)}/line-times`, { lines }),
   /** Hides the song from the lists (or brings it back). Nothing is deleted. */
   archiveSong: (id: string, archived: boolean) => request<Song>("PUT", `/api/songs/${enc(id)}/archive`, { archived }),
   /** The lyric picture's design (the web app's own shape; the server only keeps it). null clears it. */

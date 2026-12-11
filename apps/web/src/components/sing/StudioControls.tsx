@@ -5,6 +5,9 @@ import { Flag, Loader2, Minus, Pause, Play, Plus, Repeat, RotateCcw, Volume2, Vo
 import { formatMs } from "@songmate/shared";
 import { Card, Toggle, cx } from "@/components/ui";
 import { MAX_SHIFT } from "./key";
+import { BLUETOOTH_DELAY_MS, LYRICS_OFFSET_STEP_MS, MAX_LYRICS_OFFSET_MS, MAX_PHONES_DELAY_MS, PHONES_DELAY_STEP_MS } from "./clock";
+
+const seconds = (ms: number) => `${ms > 0 ? "+" : ms < 0 ? "−" : ""}${(Math.abs(ms) / 1000).toFixed(2)} s`;
 
 function Stepper({ label, value, sub, minus, plus, onMinus, onPlus }: { label: string; value: string; sub: string; minus: string; plus: string; onMinus?: () => void; onPlus?: () => void }) {
   const btn = "grid size-11 shrink-0 place-items-center rounded-full text-muted transition-colors duration-150 hover:bg-fg/[0.06] hover:text-fg disabled:pointer-events-none disabled:opacity-30";
@@ -42,7 +45,7 @@ function ToggleTile({ icon, label, sub, active, onClick, disabled }: { icon: Rea
   );
 }
 
-/** Key, speed, guide, loop, and two quiet switches: one grouped card. */
+/** Key, speed, guide, loop, lyrics timing, headphones delay and the quiet switches: one grouped card. */
 export function StudioControls({
   keyName,
   transpose,
@@ -59,6 +62,10 @@ export function StudioControls({
   realBand,
   onRealBand,
   bandNote,
+  lyricsOffset,
+  onLyricsOffset,
+  phonesDelay,
+  onPhonesDelay,
 }: {
   keyName: string;
   transpose: number;
@@ -78,8 +85,17 @@ export function StudioControls({
   onRealBand?: (v: boolean) => void;
   /** Why the real band isn't playing, when it should be. */
   bandNote?: string | null;
+  /** This song's lyrics later (+) or earlier (−) than their times, in ms. */
+  lyricsOffset: number;
+  /** Missing when the song has no recording to be out of step with. */
+  onLyricsOffset?: (ms: number) => void;
+  /** This device's headphones delay, in ms. */
+  phonesDelay: number;
+  onPhonesDelay: (ms: number) => void;
 }) {
   const step = (d: number) => Math.round((tempo + d) * 100) / 100;
+  const offsetBy = (d: number) => onLyricsOffset?.(Math.max(-MAX_LYRICS_OFFSET_MS, Math.min(MAX_LYRICS_OFFSET_MS, lyricsOffset + d)));
+  const delayBy = (d: number) => onPhonesDelay(Math.max(0, Math.min(MAX_PHONES_DELAY_MS, phonesDelay + d)));
   return (
     <Card className="overflow-hidden">
       {/* 1px gaps over the line colour make the dividers */}
@@ -105,9 +121,34 @@ export function StudioControls({
         <ToggleTile icon={guide ? <Volume2 className="size-5 shrink-0" /> : <VolumeX className="size-5 shrink-0 text-muted" />} label="Guide" sub={guide ? "On" : "Off"} active={guide} onClick={onGuide} />
         <ToggleTile icon={<Repeat className={cx("size-5 shrink-0", !looping && "text-muted")} />} label="Loop line" sub={looping ? "On" : "Off"} active={looping} onClick={() => onLoop?.()} disabled={!onLoop} />
       </div>
+      {/* When the words and the singing don't line up: this song's lyrics, or this device's headphones. */}
+      <div className={cx("grid gap-px border-t border-line bg-line", onLyricsOffset ? "grid-cols-2" : "grid-cols-1")}>
+        {onLyricsOffset && (
+          <Stepper
+            label="Lyrics timing"
+            value={lyricsOffset === 0 ? "On time" : seconds(lyricsOffset)}
+            sub={lyricsOffset > 0 ? "lyrics later" : lyricsOffset < 0 ? "lyrics earlier" : "lyrics"}
+            minus="Lyrics earlier"
+            plus="Lyrics later"
+            onMinus={lyricsOffset > -MAX_LYRICS_OFFSET_MS ? () => offsetBy(-LYRICS_OFFSET_STEP_MS) : undefined}
+            onPlus={lyricsOffset < MAX_LYRICS_OFFSET_MS ? () => offsetBy(LYRICS_OFFSET_STEP_MS) : undefined}
+          />
+        )}
+        <Stepper
+          label="Headphones delay"
+          value={`${phonesDelay} ms`}
+          sub="headphones delay"
+          minus="Less delay"
+          plus="More delay"
+          onMinus={phonesDelay > 0 ? () => delayBy(-PHONES_DELAY_STEP_MS) : undefined}
+          onPlus={phonesDelay < MAX_PHONES_DELAY_MS ? () => delayBy(PHONES_DELAY_STEP_MS) : undefined}
+        />
+      </div>
       <div className="flex flex-wrap gap-x-6 border-t border-line px-4 [&>button]:min-h-12">
         <Toggle checked={click} onChange={onClick} label="Metronome" />
         {onRealBand && <Toggle checked={realBand} onChange={onRealBand} label="Real band" />}
+        {/* Bluetooth sound arrives about 200 ms late; the delay above fine-tunes it. */}
+        <Toggle checked={phonesDelay >= BLUETOOTH_DELAY_MS / 2} onChange={(v) => onPhonesDelay(v ? BLUETOOTH_DELAY_MS : 0)} label="Bluetooth headphones" />
       </div>
       {bandNote && <p className="px-4 pb-3 text-sm text-muted">{bandNote}</p>}
     </Card>

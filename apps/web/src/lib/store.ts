@@ -11,10 +11,14 @@ export interface LocalPrefs {
   version: 2;
   /** Transpose the user last sang each song at (songId → semitones). */
   transposeBySong: Record<string, number>;
+  /** Lyrics moved later (+) or earlier (−) to match a song's recording, in ms (songId → ms). */
+  lyricsOffsetBySong: Record<string, number>;
+  /** Extra delay of this device's headphones in ms (Bluetooth adds about 200), on top of what the browser reports. */
+  headphonesDelayMs: number;
 }
 
 const STORAGE_KEY = "songmate:web:prefs:v2";
-const initial: LocalPrefs = { version: 2, transposeBySong: {} };
+const initial: LocalPrefs = { version: 2, transposeBySong: {}, lyricsOffsetBySong: {}, headphonesDelayMs: 0 };
 
 let state: LocalPrefs | null = null;
 const listeners = new Set<() => void>();
@@ -25,7 +29,13 @@ function load(): LocalPrefs {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<LocalPrefs>;
       // Drops keys we no longer use (e.g. the old `demoPro` switch).
-      if (parsed && parsed.version === 2) return { ...initial, transposeBySong: parsed.transposeBySong ?? {} };
+      if (parsed && parsed.version === 2)
+        return {
+          ...initial,
+          transposeBySong: parsed.transposeBySong ?? {},
+          lyricsOffsetBySong: parsed.lyricsOffsetBySong ?? {},
+          headphonesDelayMs: Number.isFinite(parsed.headphonesDelayMs) ? Number(parsed.headphonesDelayMs) : 0,
+        };
     }
   } catch {
     // Corrupt or blocked storage: start fresh.
@@ -83,8 +93,19 @@ export const localPrefs = {
   setTranspose(songId: string, semitones: number) {
     setState((s) => ({ ...s, transposeBySong: { ...s.transposeBySong, [songId]: semitones } }));
   },
+  setLyricsOffset(songId: string, ms: number) {
+    setState((s) => {
+      const lyricsOffsetBySong = { ...s.lyricsOffsetBySong, [songId]: ms };
+      if (!ms) delete lyricsOffsetBySong[songId];
+      return { ...s, lyricsOffsetBySong };
+    });
+  },
+  setHeadphonesDelay(ms: number) {
+    setState((s) => ({ ...s, headphonesDelayMs: ms }));
+  },
   reset() {
-    setState(() => initial);
+    // The headphones belong to the device, not the account: they stay.
+    setState((s) => ({ ...initial, headphonesDelayMs: s.headphonesDelayMs }));
     try {
       // The pre-API demo store (mock songs/takes/profile) is obsolete.
       window.localStorage.removeItem("songmate:web:v1");
