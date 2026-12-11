@@ -10,7 +10,8 @@
     "test": "tsx --test test/*.test.ts",
     "db:migrate": "tsx src/db/migrate-cli.ts",
     "samples": "tsx src/music/samples-cli.ts",
-    "voices": "tsx src/tools/voices-cli.ts"
+    "voices": "tsx src/tools/voices-cli.ts",
+    "retime": "tsx src/catalog/retime-cli.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.15.0",

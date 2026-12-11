@@ -17,6 +17,7 @@ export * from '@songmate/shared/src/scoring.ts';
 export * from '@songmate/shared/src/shayari.ts';
 export * from '@songmate/shared/src/history.ts';
 export * from '@songmate/shared/src/lyrics-paste.ts';
+export * from '@songmate/shared/src/line-times.ts';
 export { syllableCount } from '@songmate/shared/src/words.ts';
 export * from '@songmate/shared/src/tempo.ts';
 export * from '@songmate/shared/src/photos.ts';

@@ -472,6 +472,25 @@ export class PgRepo implements Repo {
     return this.loadSongs(this.pool, `user_id = $1 and ${archivedWhere(archived, 'archived')}`, [userId]);
   }
 
+  async setLineTimes(userId: string, songId: string, lines: Pick<LyricLine, 'id' | 'startMs' | 'endMs' | 'notes' | 'words'>[]) {
+    // One statement: the lines change together or not at all, and only on the user's own song.
+    await this.pool.query(
+      `update song_lines l set start_ms = u.start_ms, end_ms = u.end_ms, notes = u.notes, words = u.words
+       from unnest($3::text[], $4::int[], $5::int[], $6::jsonb[], $7::jsonb[]) as u (id, start_ms, end_ms, notes, words), songs s
+       where l.id = u.id and l.song_id = $2 and s.id = l.song_id and s.user_id = $1`,
+      [
+        userId,
+        songId,
+        lines.map((l) => l.id),
+        lines.map((l) => Math.round(l.startMs)),
+        lines.map((l) => Math.round(l.endMs)),
+        lines.map((l) => JSON.stringify(l.notes)),
+        lines.map((l) => (l.words ? JSON.stringify(l.words) : null)),
+      ],
+    );
+    return this.getSong(userId, songId);
+  }
+
   async setSongArchived(userId: string, id: string, archived: boolean) {
     const { rowCount } = await this.pool.query('update songs set archived = $3 where user_id = $1 and id = $2', [userId, id, archived]);
     return rowCount ? this.getSong(userId, id) : undefined;

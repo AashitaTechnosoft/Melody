@@ -268,6 +268,53 @@ test('words: one the forced alignment gives no time is not sure of', () => {
   assert.deepEqual(out.map((w) => w.startMs), [0, 1000, 2000]);
 });
 
+test('words: a held word lasts until the next is sung, or until the voice stops before a breath', () => {
+  // Sung 1000-2600 without a break (the held "do" with a 40 ms dip), a breath, then "teen" 2900-3800.
+  const f0 = new PitchTrack(track([[1000, 2000], [2040, 2600], [2900, 3800]], 5000));
+  // Whisper ends each word where its vowel's first moment ends.
+  const aligned = [sure(1000, 1300), sure(1400, 1700), sure(2900, 3200)];
+  const out = placeWords('ek do teen', { startMs: 1000, endMs: 4000 }, [], aligned, 250, f0)!;
+  assert.deepEqual(out.map((w) => w.startMs), [1000, 1400, 2900]);
+  // "ek" runs on into "do"; "do" is held through the dip and ends with the voice, not at "teen";
+  // "teen", the line's last word, ends with the voice too, not at the line's end.
+  assert.deepEqual(out.map((w) => w.endMs), [1400, 2600, 3800]);
+  // Without the pitch, Whisper's ends stay.
+  assert.deepEqual(placeWords('ek do teen', { startMs: 1000, endMs: 4000 }, [], aligned, 250)!.map((w) => w.endMs), [1300, 1700, 3200]);
+});
+
+test('words: a word Whisper stretches over a rest ends with the voice, a break inside it does not end it', () => {
+  // "ek" has a 200 ms break inside it (Whisper hears it go on to 900); "do" is sung 1000-1500 but
+  // Whisper stretches it over the rest to 1900; "teen", a guess, is sung 2500-2900, then a rest.
+  const f0 = new PitchTrack(track([[0, 300], [500, 900], [1000, 1500], [2500, 2900]], 5000));
+  const out = placeWords('ek do teen char', { startMs: 0, endMs: 4000 }, [], [sure(0, 900), sure(1000, 1900), sure(0, 0, 0), sure(3300, 3800)], 500, f0)!;
+  assert.deepEqual(out.map((w) => w.startMs), [0, 1000, 2150, 3300]);
+  assert.deepEqual(out.map((w) => w.endMs), [1000, 1500, 2900, 3800]);
+  // Nothing sung at all for a guess: it lasts until the line's end, as before.
+  const quiet = placeWords('ek do', { startMs: 0, endMs: 3000 }, [], [sure(0, 500), sure(0, 0, 0)], 1000, new PitchTrack(track([[0, 500]], 5000)))!;
+  assert.deepEqual(quiet.map((w) => w.endMs), [500, 3000]);
+});
+
+test('words: the line\'s last word ends where the voice stops, not where Whisper stretched it to the next line', () => {
+  // As Whisper aligned a real line: its last word runs on to where the next line starts (9360), but
+  // the voice stops at 8900 and the line was placed to end 200 ms after that.
+  const f0 = new PitchTrack(track([[7300, 8900], [9360, 10000]], 12_000));
+  const out = placeWords('teri yaad mein', { startMs: 7300, endMs: 9100 }, [], [sure(7300, 7700), sure(7700, 8000), sure(8000, 9360)], 250, f0)!;
+  assert.deepEqual(out.map((w) => w.endMs), [7700, 8000, 8900]);
+});
+
+test('words: one Whisper starts late after a breath starts where the singing does', () => {
+  // "do" is sung from 1700 after a breath; Whisper starts it at 2000.
+  const f0 = new PitchTrack(track([[1000, 1500], [1700, 2600]], 5000));
+  const out = placeWords('ek do', { startMs: 1000, endMs: 3000 }, [], [sure(1000, 1300), sure(2000, 2400)], 250, f0)!;
+  assert.deepEqual(out, [{ startMs: 1000, endMs: 1500 }, { startMs: 1700, endMs: 2600 }]);
+  // Sung on from "ek" without a breath: the pitch can't tell, Whisper's start stays.
+  const legato = placeWords('ek do', { startMs: 1000, endMs: 3000 }, [], [sure(1000, 1300), sure(2000, 2400)], 250, new PitchTrack(track([[1000, 2600]], 5000)))!;
+  assert.deepEqual(legato, [{ startMs: 1000, endMs: 2000 }, { startMs: 2000, endMs: 2600 }]);
+  // Singing that began further back than a late start is not this word's.
+  const far = placeWords('ek do', { startMs: 1000, endMs: 3000 }, [], [sure(1000, 1100), sure(2000, 2400)], 250, new PitchTrack(track([[1000, 1100], [1400, 2600]], 5000)))!;
+  assert.equal(far[1].startMs, 2000);
+});
+
 // A live English song (4 Dec) whose singer repeated words, left some out and sang others differently.
 const CHANGED = {
   texts: ["My block is close, but I don't mind the night", 'With you in mind, the whole walk feels so bright', 'These city lights are shining in my eyes', 'I think of you and feel my spirits rise', 'I whisper, “I love you,” soft and low'],

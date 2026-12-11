@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { sameHash, SESSION_DAYS } from './auth.ts';
-import type { ArchivedFilter, Exercise, Generation, GenerationKind, Idea, Photo, PhotoVideo, Shayari, Song, SongPhotos, Take, ToolRun, VoiceProfile } from './shared.ts';
+import type { ArchivedFilter, Exercise, Generation, GenerationKind, Idea, LyricLine, Photo, PhotoVideo, Shayari, Song, SongPhotos, Take, ToolRun, VoiceProfile } from './shared.ts';
 import type { Job } from './jobs.ts';
 import { effectiveCredits, OutOfCreditsError, songCost } from './billing.ts';
 
@@ -225,6 +225,11 @@ export interface Repo {
   getSongById(id: string): Promise<Song | undefined>;
   /** Creates or replaces the song. `archived` and `picture` are only set when it is created: use setSongArchived / setSongPicture. */
   saveSong(userId: string, song: Song): Promise<Song>;
+  /**
+   * New times, words and notes for some of the song's lines, matched by id; everything else stays. Undefined
+   * when the song doesn't exist for this user. The caller checks the times (line-times.ts).
+   */
+  setLineTimes(userId: string, songId: string, lines: Pick<LyricLine, 'id' | 'startMs' | 'endMs' | 'notes' | 'words'>[]): Promise<Song | undefined>;
   /** Undefined when the song doesn't exist for this user. */
   setSongArchived(userId: string, id: string, archived: boolean): Promise<Song | undefined>;
   /** Undefined when the song doesn't exist for this user. */
@@ -598,6 +603,18 @@ export class MemoryRepo implements Repo {
     else delete saved.photos;
     this.songs.set(song.id, { userId, song: clone(saved) });
     return clone(saved);
+  }
+  async setLineTimes(userId: string, songId: string, lines: Pick<LyricLine, 'id' | 'startMs' | 'endMs' | 'notes' | 'words'>[]) {
+    const r = this.songs.get(songId);
+    if (!r || r.userId !== userId) return undefined;
+    const by = new Map(lines.map((l) => [l.id, l]));
+    r.song.lines = r.song.lines.map((l) => {
+      const f = by.get(l.id);
+      if (!f) return l;
+      const { words: _old, ...rest } = l;
+      return { ...rest, startMs: f.startMs, endMs: f.endMs, notes: clone(f.notes), ...(f.words ? { words: clone(f.words) } : {}) };
+    });
+    return clone(r.song);
   }
   async setSongArchived(userId: string, id: string, archived: boolean) {
     const r = this.songs.get(id);

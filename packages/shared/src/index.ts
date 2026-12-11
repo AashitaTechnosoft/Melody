@@ -15,3 +15,4 @@ export * from './playback.ts';
 export * from './tempo.ts';
 export * from './lyrics-paste.ts';
 export * from './photos.ts';
+export * from './line-times.ts';

@@ -25,7 +25,7 @@ import { ElevenLabsMusicProvider } from './music/elevenlabs.ts';
 import { AceStepClient, AceStepMusicProvider } from './music/acestep.ts';
 import { StemSplitClient } from './music/split.ts';
 import { StemVariants } from './music/variants.ts';
-import { SongTimer, whisperListener } from './music/timing.ts';
+import { SongTimer, listenerFrom, whisperHear } from './music/timing.ts';
 import type { MusicProvider } from './music/provider.ts';
 import { mockSongs } from './shared.ts';
 import { createStorage } from './storage/index.ts';
@@ -70,7 +70,9 @@ const stemVariants = stemSplit ? new StemVariants(audioStorage, stemSplit) : und
 
 const aceStep = config.aceStepUrl ? new AceStepClient({ baseUrl: config.aceStepUrl, apiKey: config.aceStepApiKey, styleLoras: config.aceStepStyleLoras }) : undefined;
 const timing = loadTimingConfig();
-const songTimer = timing.python && stemSplit ? new SongTimer(whisperListener(timing.python, timing.script), stemSplit) : undefined;
+// One Whisper for generated and catalog songs: it runs one song at a time.
+const hear = timing.python ? whisperHear(timing.python, timing.script, timing) : undefined;
+const songTimer = hear && stemSplit ? new SongTimer(listenerFrom(hear), stemSplit) : undefined;
 
 function makeMusicProvider(): MusicProvider {
   if (config.musicProvider === 'elevenlabs') return new ElevenLabsMusicProvider(config.elevenLabsApiKey);
@@ -136,6 +138,7 @@ function makeCatalog() {
       return ai.whoSings({ title: song.title, originalTitle: info.originalTitle, channel, description: entry?.description ?? undefined });
     },
     duetLines: (input) => ai.duetLines(input),
+    hear,
   });
   return new YtCatalogService({ ytdlp: { search: (q) => ytdlp.search(q), info: (id) => videos.info(id) }, repo, jobs, importer, storage: audioStorage, variants: stemVariants });
 }

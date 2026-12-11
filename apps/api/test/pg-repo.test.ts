@@ -472,3 +472,25 @@ test('settings are made once', opts, async () => {
   assert.deepEqual(await repo.initSetting('vapid_keys_test', { publicKey: 'c', privateKey: 'd' }), { publicKey: 'a', privateKey: 'b' });
   assert.deepEqual(await repo.getSetting('vapid_keys_test'), { publicKey: 'a', privateKey: 'b' });
 });
+
+test('line times: only the given lines change, together, and only on the owner\'s song', opts, async () => {
+  const owner = await repo.createGuest();
+  const other = await repo.createGuest();
+  const song = await repo.saveSong(owner.id, { ...mockSongs[0]!, id: 'song-line-times', lines: mockSongs[0]!.lines.map((l, i) => ({ ...l, id: `song-line-times-l${i}` })) });
+  const [a, b] = song.lines;
+  const note = { midi: 60, startMs: 1100, durMs: 400 };
+  const moved = { id: a!.id, startMs: 1000, endMs: 2000, notes: [note], words: [{ text: 'hi', startMs: 1000, endMs: 1500 }] };
+  assert.equal(await repo.setLineTimes(other.id, song.id, [moved]), undefined, "not that user's song");
+  assert.equal((await repo.getSong(owner.id, song.id))!.lines[0]!.startMs, a!.startMs, 'unchanged for another user');
+
+  const saved = await repo.setLineTimes(owner.id, song.id, [moved, { id: b!.id, startMs: 2500.4, endMs: 3000.6, notes: [] }]);
+  assert.deepEqual(
+    saved!.lines.slice(0, 2).map((l) => [l.startMs, l.endMs, l.notes.length, l.words?.length]),
+    [
+      [1000, 2000, 1, 1],
+      [2500, 3001, 0, undefined],
+    ],
+  );
+  assert.deepEqual(saved!.lines[0]!.notes[0], note);
+  assert.deepEqual(saved!.lines.slice(2), song.lines.slice(2), 'the other lines stay');
+});

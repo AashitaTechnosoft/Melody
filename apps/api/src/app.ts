@@ -40,6 +40,7 @@ import type { CatalogService } from './catalog/service.ts';
 import { toolRoutes } from './tools/routes.ts';
 import type { ToolRunner } from './tools/runner.ts';
 import { listVoices } from './tools/voices.ts';
+import { fixLineTimes, LineTimesError } from './line-times.ts';
 import { photoRoutes } from './photos/routes.ts';
 import type { PhotoVideoMaker } from './photos/videos.ts';
 import {
@@ -57,6 +58,7 @@ import {
   GenerationIdSchema,
   HistoryQuerySchema,
   IdeaIdSchema,
+  LineTimesBodySchema,
   LoginBodySchema,
   PushEndpointBodySchema,
   PushSubscriptionBodySchema,
@@ -1095,6 +1097,26 @@ export function createApp(deps: AppDeps) {
     const kind: VoiceKind = isDuet ? 'duet' : parts.includes('male') ? 'male' : parts.includes('female') ? 'female' : was && was.kind !== 'duet' ? was.kind : vocalSinger;
     const catalog = song.catalog && { ...song.catalog, voices: { kind, singers: was?.singers ?? [], verified: true } };
     return c.json(await repo.saveSong(uid(c), { ...song, lines, isDuet, catalog }));
+  });
+
+  // When lines are sung, fixed by hand in the studio: alignment can be a line or a second or two off.
+  // Only the given lines' times and words change, and which of them the notes nearby belong to (line-times.ts).
+  app.put('/api/songs/:id/line-times', async (c) => {
+    if (uid(c) === GUEST_USER_ID) throw new HttpError(403, 'sign_in_required', 'Sign in to fix the timing of the lyrics.');
+    const song = await getSongOr404(c, c.req.param('id'));
+    if (song.status !== 'ready') throw new HttpError(409, 'song_not_ready', 'Fix the timing once the song is ready.');
+    const { lines } = await body(c, LineTimesBodySchema);
+    let changed;
+    try {
+      changed = fixLineTimes(song, lines).changed;
+    } catch (err) {
+      if (err instanceof LineTimesError) throw new HttpError(400, err.code, err.message);
+      throw err;
+    }
+    if (!changed.length) return c.json(song);
+    const saved = await repo.setLineTimes(uid(c), song.id, changed);
+    if (!saved) throw notFound('Song', song.id);
+    return c.json(saved);
   });
 
   // The shared guest account's songs are everybody's: archiving them or changing their picture would be too.
