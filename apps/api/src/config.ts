@@ -36,6 +36,16 @@ export interface Config {
   /** Stem-split service (apps/stem-split) next to ACE-Step, e.g. http://gpu-box:8002. Required for acestep. */
   stemSplitUrl?: string;
   stemSplitApiKey?: string;
+  /** Gemini API key (GEMINI_API_KEY): songs are made with Lyria while the GPU box is off. */
+  geminiApiKey?: string;
+  /** The Lyria model (LYRIA_MODEL, default lyria-3.5). */
+  lyriaModel?: string;
+  /**
+   * A stem-split service on this server's CPU (LOCAL_SPLIT_URL, e.g. http://127.0.0.1:8702, run with
+   * SPLIT_OVERLAP=0.1): splits Lyria's songs and renders key/tempo variants while the GPU box is off.
+   */
+  localSplitUrl?: string;
+  localSplitApiKey?: string;
   /** Postgres connection string; without it the API keeps data in memory. */
   databaseUrl?: string;
   seedDemoData: boolean;
@@ -171,6 +181,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     aceStepStyleLoras: loadStyleLoras(env),
     stemSplitUrl: env.STEM_SPLIT_URL?.replace(/\/+$/, '') || undefined,
     stemSplitApiKey: env.STEM_SPLIT_API_KEY || undefined,
+    geminiApiKey: env.GEMINI_API_KEY?.trim() || undefined,
+    lyriaModel: env.LYRIA_MODEL?.trim() || undefined,
+    localSplitUrl: env.LOCAL_SPLIT_URL?.trim().replace(/\/+$/, '') || undefined,
+    localSplitApiKey: env.LOCAL_SPLIT_API_KEY || undefined,
     databaseUrl: env.DATABASE_URL || undefined,
     seedDemoData: env.SEED_DEMO_DATA !== '0',
     storage: loadStorage(env),

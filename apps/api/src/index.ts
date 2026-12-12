@@ -25,6 +25,9 @@ import { ElevenLabsMusicProvider } from './music/elevenlabs.ts';
 import { AceStepClient, AceStepMusicProvider } from './music/acestep.ts';
 import { StemSplitClient } from './music/split.ts';
 import { StemVariants } from './music/variants.ts';
+import { GpuWatch } from './music/gpu-watch.ts';
+import { LyriaClient, LyriaMusicProvider, openAiWords } from './music/lyria.ts';
+import { RoutedMusicProvider, routedShifter } from './music/routed.ts';
 import { SongTimer, listenerFrom, whisperHear } from './music/timing.ts';
 import type { MusicProvider } from './music/provider.ts';
 import { mockSongs } from './shared.ts';
@@ -66,7 +69,13 @@ const { repo, label: storage } = await openRepo();
 const audioStorage = createStorage(config);
 
 const stemSplit = config.stemSplitUrl ? new StemSplitClient({ baseUrl: config.stemSplitUrl, apiKey: config.stemSplitApiKey }) : undefined;
-const stemVariants = stemSplit ? new StemVariants(audioStorage, stemSplit) : undefined;
+// The stem splitter on this server's CPU: Lyria's songs and key/tempo renders while the GPU box is off.
+const localSplit = config.localSplitUrl ? new StemSplitClient({ baseUrl: config.localSplitUrl, apiKey: config.localSplitApiKey }) : undefined;
+// Whether the GPU box is on, asked before every song (at most ~1 s).
+const gpuWatch =
+  config.aceStepUrl && config.stemSplitUrl ? new GpuWatch({ urls: [config.aceStepUrl, config.stemSplitUrl], apiKeys: [config.aceStepApiKey, config.stemSplitApiKey] }) : undefined;
+const shifter = stemSplit && localSplit && gpuWatch ? routedShifter(stemSplit, localSplit, gpuWatch) : (stemSplit ?? localSplit);
+const stemVariants = shifter ? new StemVariants(audioStorage, shifter) : undefined;
 
 const aceStep = config.aceStepUrl ? new AceStepClient({ baseUrl: config.aceStepUrl, apiKey: config.aceStepApiKey, styleLoras: config.aceStepStyleLoras }) : undefined;
 const timing = loadTimingConfig();
@@ -78,7 +87,22 @@ function makeMusicProvider(): MusicProvider {
   if (config.musicProvider === 'elevenlabs') return new ElevenLabsMusicProvider(config.elevenLabsApiKey);
   if (config.musicProvider === 'acestep') {
     if (!songTimer) console.warn('[timing] Whisper is not set up (apps/lyrics-align/README.md): generated songs keep their planned line times.');
-    return new AceStepMusicProvider(aceStep!, stemSplit!, audioStorage, stemVariants, undefined, songTimer);
+    const gpu = new AceStepMusicProvider(aceStep!, stemSplit!, audioStorage, stemVariants, undefined, songTimer);
+    if (!config.geminiApiKey || !localSplit) {
+      console.warn(`[music] no ${!config.geminiApiKey ? 'GEMINI_API_KEY' : 'LOCAL_SPLIT_URL'}: songs cannot be made while the GPU box is off.`);
+      return gpu;
+    }
+    // whisper-1 times Lyria's lines (and words); without an OpenAI key, Lyria's own line times are used.
+    const hearWords = config.openAiApiKey ? openAiWords({ apiKey: config.openAiApiKey }) : undefined;
+    const lyria = new LyriaMusicProvider(
+      new LyriaClient({ apiKey: config.geminiApiKey, model: config.lyriaModel }),
+      localSplit,
+      audioStorage,
+      stemVariants,
+      undefined,
+      hearWords,
+    );
+    return new RoutedMusicProvider(gpu, lyria, gpuWatch!);
   }
   return new MockMusicProvider(config.publicBaseUrl);
 }

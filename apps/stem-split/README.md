@@ -78,6 +78,7 @@ worker's python process too.
 | `ACESTEP_URL` | `http://127.0.0.1:8001` | Where the service reads the ACE-Step output from |
 | `ACESTEP_API_KEY` | – | Only if the ACE-Step server runs with a key |
 | `SPLIT_MODEL` | `htdemucs` | Demucs model |
+| `SPLIT_OVERLAP` | `0.25` | How much Demucs's windows overlap. `0.1` on a CPU-only server: a 2.5-minute song splits in 61 s instead of 79 s on 8 cores. |
 | `SPLIT_MP3_KBPS` | `192` | MP3 bitrate |
 | `SPLIT_OUT_DIR` | `./out` | Where the split tracks and cached stems are written |
 | `SPLIT_KEEP_S` | `3600` | How long split tracks and cached stems are kept |

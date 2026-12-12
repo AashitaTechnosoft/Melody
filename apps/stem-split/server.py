@@ -36,7 +36,7 @@ service starts and watches; see README.md.
     GET  /health
 
 Environment: SPLIT_HOST (0.0.0.0), SPLIT_PORT (8002), SPLIT_API_KEY (optional bearer key),
-ACESTEP_URL (http://127.0.0.1:8001), ACESTEP_API_KEY, SPLIT_MODEL (htdemucs),
+ACESTEP_URL (http://127.0.0.1:8001), ACESTEP_API_KEY, SPLIT_MODEL (htdemucs), SPLIT_OVERLAP (0.25; 0.1 on a CPU),
 SPLIT_MP3_KBPS (192), SPLIT_OUT_DIR (./out), SPLIT_KEEP_S (3600),
 SPLIT_SHIFT_HQ (0: Rubber Band's faster engine; 1: its finer one, about 3x slower),
 SPLIT_F0_MODEL (full | tiny), SPLIT_F0_VOICING (0.5: CREPE periodicity below this is unvoiced),
@@ -84,6 +84,9 @@ API_KEY = os.environ.get("SPLIT_API_KEY") or None
 ACESTEP_URL = os.environ.get("ACESTEP_URL", "http://127.0.0.1:8001").rstrip("/")
 ACESTEP_API_KEY = os.environ.get("ACESTEP_API_KEY") or None
 MODEL_NAME = os.environ.get("SPLIT_MODEL", "htdemucs")
+# How much Demucs's windows overlap. 0.1 splits a song on a CPU about a quarter faster (61 s instead of
+# 79 s for 2.5 minutes on 8 cores) and is what a CPU-only server should use.
+OVERLAP = float(os.environ.get("SPLIT_OVERLAP", "0.25"))
 MP3_KBPS = int(os.environ.get("SPLIT_MP3_KBPS", "192"))
 OUT_DIR = Path(os.environ.get("SPLIT_OUT_DIR", Path(__file__).with_name("out")))
 KEEP_S = int(os.environ.get("SPLIT_KEEP_S", "3600"))
@@ -250,7 +253,7 @@ def separate(x: np.ndarray, rate: int) -> tuple[np.ndarray, np.ndarray, np.ndarr
     with MODEL_LOCK, torch.no_grad():
         ref = wav.mean(0)
         mean, std = ref.mean(), ref.std() + 1e-8
-        sources = apply_model(MODEL, ((wav - mean) / std)[None], device=DEVICE, split=True, overlap=0.25, progress=False)[0]
+        sources = apply_model(MODEL, ((wav - mean) / std)[None], device=DEVICE, split=True, overlap=OVERLAP, progress=False)[0]
         sources = sources * std + mean
         if DEVICE == "cuda":
             torch.cuda.empty_cache()

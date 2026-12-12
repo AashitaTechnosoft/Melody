@@ -1,7 +1,7 @@
 import type { LyricLine, Song } from '../shared.ts';
 
-/** `downloading` is only used by catalog imports; `converting_voice` only for own-voice songs. */
-export type GenerationStep = 'downloading' | 'composing' | 'recording_voices' | 'splitting_parts' | 'converting_voice' | 'done';
+/** `downloading` is only used by catalog imports; `converting_voice` only for own-voice songs, and `waiting_for_gpu` for those made while the GPU box is off. */
+export type GenerationStep = 'downloading' | 'waiting_for_gpu' | 'composing' | 'recording_voices' | 'splitting_parts' | 'converting_voice' | 'done';
 
 export interface GenerateOptions {
   /**

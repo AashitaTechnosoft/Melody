@@ -421,7 +421,7 @@ export interface PasskeyInfo {
 }
 
 export type JobStatus = "queued" | "running" | "done" | "failed";
-export type JobStep = "downloading" | "composing" | "recording_voices" | "splitting_parts" | "done";
+export type JobStep = "downloading" | "waiting_for_gpu" | "composing" | "recording_voices" | "splitting_parts" | "converting_voice" | "done";
 
 export interface JobView {
   id: string;

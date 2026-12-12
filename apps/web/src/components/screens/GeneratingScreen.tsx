@@ -213,7 +213,7 @@ function Generating({ song, initialJobId }: { song: Song; initialJobId?: string 
             <div className="mt-8 flex items-baseline justify-between gap-3 text-[15px]">
               <span className={cx("flex min-w-0 items-center gap-2 font-semibold", done && "text-success")}>
                 {done && <Check className="size-4 shrink-0" aria-hidden />}
-                <span className="truncate">{done ? "Done" : step.label}</span>
+                <span className="truncate">{done ? "Done" : job?.step === "waiting_for_gpu" ? "Waiting for the studio to free up for your voice" : step.label}</span>
               </span>
               <span className="shrink-0 text-muted tabular-nums">
                 {steps.length > 1 && !done && (

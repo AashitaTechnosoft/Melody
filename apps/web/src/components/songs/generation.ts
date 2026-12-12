@@ -12,8 +12,11 @@ export interface Step {
   label: string;
 }
 
-/** Every job step in the order the server runs them. `converting_voice` is sent for own-voice songs. */
-const JOB_ORDER: readonly string[] = ["downloading", "composing", "recording_voices", "splitting_parts", "converting_voice", "done"];
+/**
+ * Every job step in the order the server runs them. `converting_voice` is sent for own-voice songs, and
+ * `waiting_for_gpu` before it all for an own-voice song asked for while the studio's GPU is off.
+ */
+const JOB_ORDER: readonly string[] = ["downloading", "waiting_for_gpu", "composing", "recording_voices", "splitting_parts", "converting_voice", "done"];
 
 /** The steps this song goes through (port of generationSteps in apps/mobile/lib/ui/screens/generating_screen.dart). */
 export function stepsFor(song: Song): Step[] {
