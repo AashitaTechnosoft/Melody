@@ -6,6 +6,8 @@
 # changes (about a minute, 1.5 GB), the unit is installed only when it changes. It does not start
 # or restart the service: release.sh does that after switching to the new release.
 set -euo pipefail
+# git-deploy.sh's PATH has no sbin, where runuser is.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 REL=$1
 BASE=/var/www/Projects/melody
