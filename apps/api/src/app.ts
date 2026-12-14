@@ -90,6 +90,8 @@ export interface AppDeps {
   config: Pick<Config, 'aiMode' | 'musicProvider'>;
   /** Music provider name for /health. */
   musicProviderName?: string;
+  /** False: no real music backend, so generating answers 503 instead of making fake (beep) audio. Default: true. */
+  musicReady?: boolean;
   /** Where uploaded take audio goes. Default: in-memory (tests). */
   storage?: AudioStorage;
   /** Upload limit for take audio. Default 20 MB. */
@@ -1174,6 +1176,9 @@ export function createApp(deps: AppDeps) {
   app.post('/api/songs/:id/generate', async (c) => {
     const song = await getSongOr404(c, c.req.param('id'));
     if (!song.lines.length) throw new HttpError(400, 'no_lyrics', 'Add some lyrics before generating music.');
+    if (deps.musicReady === false) {
+      throw new HttpError(503, 'music_not_configured', 'Music making is not set up on this server yet. Your lyrics are saved, so you can create the music later.');
+    }
     const { job, existing } = await jobs.startGeneration(uid(c), song);
     return c.json({ jobId: job.id, status: job.status, existing }, 202);
   });
