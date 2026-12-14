@@ -31,8 +31,15 @@ import {
   type Place,
   type RichLine,
   type Row,
+  type Span,
   type TextMark,
 } from "@/lib/pictureText";
+
+/** The `line` of a mark on the title; the lines' own are their indexes. */
+export const TITLE_LINE = -1;
+const isMarkLine = (v: unknown): v is number => v === TITLE_LINE || isLineIndex(v);
+/** How the title looks before the user styles it: bold, in the title's weight. */
+export const titleSpans = (title: string): Span[] => [{ start: 0, end: title.trim().length, bold: true }];
 
 export type ShayariBackground = "night" | "rose" | "sunset" | "parchment" | "rain" | "sea" | "mehfil" | "plain" | "photo";
 export type ShayariOrnament = "none" | "line" | "flourish" | "stars";
@@ -73,7 +80,7 @@ export interface ShayariDesign {
   /** Behind the words on a photo: nothing, or a solid panel of `backdropColor`. */
   backdrop: Backdrop;
   backdropColor: string;
-  /** Words of the lines the user styled; `line` is the index in the lines. */
+  /** Words the user styled; `line` is the index in the lines, or TITLE_LINE for the title. */
   marks: TextMark[];
   /** The AI's special words in the accent colour, when it picked any. */
   highlights: boolean;
@@ -182,7 +189,7 @@ export function readDesign(raw: Record<string, unknown> | null | undefined, lang
     pos: readPlace(raw.pos),
     backdrop: readBackdrop(raw.backdrop),
     backdropColor: readColor(raw.backdropColor) ?? DEFAULT_PANEL,
-    marks: readMarks(raw.marks, isLineIndex),
+    marks: readMarks(raw.marks, isMarkLine),
     highlights: typeof raw.highlights === "boolean" ? raw.highlights : true,
     photoUrl: typeof raw.photoUrl === "string" && /^https?:\/\//.test(raw.photoUrl) && raw.photoUrl.length <= 2048 ? raw.photoUrl : null,
   };
@@ -639,6 +646,8 @@ interface Block {
   rows: string[];
   /** A line of the shayari: its words, each with its own look, and how they break into rows. */
   rich?: { line: RichLine; rows: Row[] };
+  /** Drawn in the title's weights. */
+  title?: true;
   size: number;
   weight: number;
   lineHeight: number;
@@ -729,6 +738,8 @@ export function prepareCard(canvas: HTMLCanvasElement, words: CardWords, design:
   const weights = lineWeights(fontId);
   const fakeBold = face.bold > face.weight ? 0 : FAKE_BOLD;
   const lineFont: FontOf = (size, bold, italic) => `${italic ? "italic " : ""}${bold ? weights.bold : weights.weight} ${size}px ${stack}`;
+  // The title's bold is the face's own, never thickened, as it always was.
+  const titleFont: FontOf = (size, bold, italic) => `${italic ? "italic " : ""}${bold ? face.bold : face.weight} ${size}px ${stack}`;
   // A panel needs room inside the card.
   const inset = panel ? PANEL_PAD * 0.6 : 0;
   const width = w - PAD * 2 - inset * 2;
@@ -738,6 +749,8 @@ export function prepareCard(canvas: HTMLCanvasElement, words: CardWords, design:
   ctx.textBaseline = "alphabetic";
   const measure = (s: string) => ctx.measureText(s).width;
   const m = makeMeasure(ctx, lineFont);
+  const mt = makeMeasure(ctx, titleFont);
+  const measureOf = (b: Block) => (b.title ? mt : m);
   /** Breaks `s` into as few rows as fit, each about as long as the others: no word left alone on a row. */
   const rowsOf = (s: string, size: number, weight: number, wrap = true) => {
     ctx.font = fontOf(size, weight);
@@ -763,6 +776,7 @@ export function prepareCard(canvas: HTMLCanvasElement, words: CardWords, design:
   const lines = words.lines.map((text, index) => ({ text: text.trim(), index })).filter((l) => l.text);
   const richLines = lines.map((l) => richLine(l.text, [...(design.highlights ? highlightSpans(l.text, words.highlights) : []), ...spansOf(design.marks, l.index)]));
   const title = design.showTitle ? words.title.trim() : "";
+  const titleLine = richLine(title, [...titleSpans(title), ...spansOf(design.marks, TITLE_LINE)]);
   const dedication = toLine(design.dedication, words.language);
   const signature = fromLine(design.signature);
   const hasHead = !!(dedication || title || design.ornament !== "none");
@@ -804,9 +818,10 @@ export function prepareCard(canvas: HTMLCanvasElement, words: CardWords, design:
       // A To line above needs room before the title, or the two read as one.
       if (dedication) at += size * 0.25;
       let s = Math.min(68, Math.max(34, size * 0.95));
-      let rows = rowsOf(title, s, face.bold);
-      while (s > 34 && (rows.length > 2 || widest(rows, s, face.bold) > width)) rows = rowsOf(title, (s -= 2), face.bold);
-      add({ rows, size: s, weight: face.bold, lineHeight: face.lineHeight, color: ink, alpha: 1, align: lineAlign, step: 0 }, size * 0.35);
+      let rows = wrapRich(titleLine, s, width, mt);
+      const widestRow = () => Math.max(0, ...rows.map((r) => rowWidth(titleLine, r, s, mt)));
+      while (s > 34 && (rows.length > 2 || widestRow() > width)) rows = wrapRich(titleLine, (s -= 2), width, mt);
+      add({ rows: [], rich: { line: titleLine, rows }, title: true, size: s, weight: face.bold, lineHeight: face.lineHeight, color: ink, alpha: 1, align: lineAlign, step: 0 }, size * 0.35);
     }
     if (design.ornament !== "none") add({ rows: [], size, weight: 0, lineHeight: 1, color: look.accent, alpha: 1, align: lineAlign, step: 0, ornament: true }, size * 0.35);
     richLines.forEach((line, i) => {
@@ -850,7 +865,7 @@ export function prepareCard(canvas: HTMLCanvasElement, words: CardWords, design:
   let left = Infinity;
   let right = -Infinity;
   for (const b of blocks) {
-    const spans = b.ornament ? [[ornamentX - 130, ornamentX + 130]] : (b.rich ? b.rich.rows.map((r) => rowWidth(b.rich!.line, r, b.size, m)) : b.rows.map((r) => widest([r], b.size, b.weight))).map((rw) => {
+    const spans = b.ornament ? [[ornamentX - 130, ornamentX + 130]] : (b.rich ? b.rich.rows.map((r) => rowWidth(b.rich!.line, r, b.size, measureOf(b))) : b.rows.map((r) => widest([r], b.size, b.weight))).map((rw) => {
       const x = xOf(b.align);
       const side = sideOf(b.align);
       return side === "center" ? [x - rw / 2, x + rw / 2] : side === "left" ? [x, x + rw] : [x - rw, x];
@@ -908,7 +923,7 @@ export function prepareCard(canvas: HTMLCanvasElement, words: CardWords, design:
         const { line, rows } = b.rich;
         rows.forEach((row, i) => {
           const base = y + i * b.size * b.lineHeight + b.size * (b.lineHeight / 2 + 0.35);
-          drawRow(ctx, line, row, b.size, m, lineFont, xOf(b.align) + dx, base, sideOf(b.align), rtl, (s) => colorOf(s, b.color, highlight), fakeBold);
+          drawRow(ctx, line, row, b.size, measureOf(b), b.title ? titleFont : lineFont, xOf(b.align) + dx, base, sideOf(b.align), rtl, (s) => colorOf(s, b.color, highlight), b.title ? 0 : fakeBold);
         });
       } else write(b.rows, b.size, b.weight, b.lineHeight, y, b.align, dx);
     }

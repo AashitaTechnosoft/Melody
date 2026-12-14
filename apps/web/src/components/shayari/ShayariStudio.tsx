@@ -11,8 +11,8 @@ import { coverCrop, makeCanvas, PICTURE_SHAPES, pictureFileName, type PictureSha
 import { LyricVideoError } from "@/lib/lyricVideo";
 import { keepPhoto, loadPhoto } from "@/lib/photoStore";
 import { archiveShayari } from "@/lib/pictureApi";
-import { highlightSpans, type Box, type Place, type TextMark } from "@/lib/pictureText";
-import { BACKGROUNDS, cardFontReady, fromLine, MEANINGS_ON_CARD, NAME_SIZES, ORNAMENTS, prepareCard, readDesign, SONG_LENGTHS, toLine, type CardWords, type ShayariCard, type ShayariDesign, type SongLength } from "@/lib/shayariCard";
+import { highlightSpans, type Box, type Place, type Span, type TextMark } from "@/lib/pictureText";
+import { BACKGROUNDS, cardFontReady, fromLine, MEANINGS_ON_CARD, NAME_SIZES, ORNAMENTS, prepareCard, readDesign, SONG_LENGTHS, TITLE_LINE, titleSpans, toLine, type CardWords, type ShayariCard, type ShayariDesign, type SongLength } from "@/lib/shayariCard";
 import { fontFor, fontsFor, SHAYARI_FONTS } from "@/lib/shayariFonts";
 import { cutMusic, decodeMusic, makeShayariVideo, revealAt, type ShayariMusic } from "@/lib/shayariVideo";
 import { Button, Chip, Field, Notice, Segmented, Toggle, cx } from "@/components/ui";
@@ -452,9 +452,13 @@ export function ShayariStudio({
   const { w, h } = PICTURE_SHAPES[design.shape];
   const fontId = fontFor(language, design.font);
   const meanings = glossary.filter((g) => g.word.trim() && g.meaning.trim());
-  const styleLines = useMemo(() => lines.map((text, key) => ({ key, text })).filter((l) => l.text.trim()), [lines]);
+  const textLines = useMemo(() => lines.map((text, key) => ({ key, text })).filter((l) => l.text.trim()), [lines]);
+  // The title too, when the card shows it: first, as on the card.
+  const styleLines = useMemo(() => (design.showTitle && title.trim() ? [{ key: TITLE_LINE, text: title }, ...textLines] : textLines), [design.showTitle, title, textLines]);
   const highlightOf = useCallback((_: number, text: string) => highlightSpans(text, highlights), [highlights]);
-  const hasHighlights = highlights.length > 0 && styleLines.some((l) => highlightOf(l.key, l.text).length > 0);
+  const hasHighlights = highlights.length > 0 && textLines.some((l) => highlightOf(l.key, l.text).length > 0);
+  // Under the user's own styles: the title is bold; the lines have the special words, when shown.
+  const baseOf = useCallback((key: number, text: string): Span[] => (key === TITLE_LINE ? titleSpans(text) : design.highlights ? highlightOf(key, text) : []), [design.highlights, highlightOf]);
   const setMarks = (marks: TextMark[]) => patch({ marks });
 
   return (
@@ -528,7 +532,7 @@ export function ShayariStudio({
         {hasHighlights && <Toggle checked={design.highlights} onChange={(v) => patch({ highlights: v })} label="Highlight the special words" />}
         {styling && (
           <div className="mt-2">
-            <WordStyler lines={styleLines} marks={design.marks} onChange={setMarks} base={design.highlights ? highlightOf : undefined} family={SHAYARI_FONTS[fontId].family ?? undefined} rtl={rtl} />
+            <WordStyler lines={styleLines} marks={design.marks} onChange={setMarks} base={baseOf} family={SHAYARI_FONTS[fontId].family ?? undefined} rtl={rtl} />
           </div>
         )}
 
@@ -741,6 +745,8 @@ export function ShayariStudio({
                 onChange={(e) => {
                   touch();
                   setTitle(e.target.value);
+                  // Styled words of the title being rewritten no longer point at the same words.
+                  if (design.marks.some((m) => m.line === TITLE_LINE)) setDesign((d) => ({ ...d, marks: d.marks.filter((m) => m.line !== TITLE_LINE) }));
                 }}
                 placeholder="Title"
                 aria-label="Title"
