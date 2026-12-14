@@ -18,8 +18,28 @@ API_URL=$(grep -E '^NEXT_PUBLIC_API_URL=' "$ENV_FILE" | cut -d= -f2- || true)
 NEXT_PUBLIC_API_URL="$API_URL" NEXT_TELEMETRY_DISABLED=1 npm run build -w web
 chown -R s-melody:s-melody "$REL/apps/web/.next"
 
+echo "== stem split (CPU)"
+# A failed split setup does not stop the deploy: songs then need the GPU PC, as before.
+bash "$REL/deploy/split-setup.sh" "$REL" || echo "!! split setup failed: melody-split keeps its old venv/unit"
+
 PREV=$(readlink "$BASE/current" 2>/dev/null || true)
-switch_to() { ln -sfn "$1" "$BASE/current.new" && mv -T "$BASE/current.new" "$BASE/current"; systemctl restart melody-api melody-web; }
+switch_to() {
+  ln -sfn "$1" "$BASE/current.new" && mv -T "$BASE/current.new" "$BASE/current"
+  systemctl restart melody-api melody-web
+  if systemctl cat melody-split >/dev/null 2>&1; then
+    systemctl restart melody-split || echo "!! melody-split did not restart"
+  fi
+}
+
+# The split only warns: the site is live without it (songs then need the GPU PC).
+split_healthy() {
+  for _ in $(seq 1 30); do
+    if curl -fs http://127.0.0.1:4262/health 2>/dev/null | grep -q '"status": *"ok"'; then echo "== split: ok"; return 0; fi
+    sleep 2
+  done
+  echo "!! split: 127.0.0.1:4262/health is not ok"
+  journalctl -u melody-split -n 20 --no-pager || true
+}
 
 healthy() {
   for _ in $(seq 1 30); do
@@ -33,6 +53,7 @@ echo "== switch to $SHA"
 switch_to "$REL"
 if healthy; then
   echo "== live: $SHA"
+  split_healthy
   # keep the 3 newest releases
   ls -1dt "$BASE"/releases/*/ | tail -n +4 | xargs -r rm -rf --
 else

@@ -1,0 +1,37 @@
+# Melody stem split (apps/stem-split) on 127.0.0.1:4262, CPU only: Lyria's songs and key/tempo
+# renders while the GPU PC is off (LOCAL_SPLIT_URL in /etc/sites/melody.env). Installed and its
+# Python venv built by deploy/split-setup.sh, which release.sh runs on every deploy.
+[Unit]
+Description=Melody stem split (CPU)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=s-melody
+Group=s-melody
+WorkingDirectory=/var/www/Projects/melody/current/apps/stem-split
+ExecStart=/var/www/Projects/melody/split-venv/bin/python server.py
+Environment=SPLIT_HOST=127.0.0.1
+Environment=SPLIT_PORT=4262
+Environment=SPLIT_OVERLAP=0.1
+Environment=SEEDVC_AUTOSTART=0
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=SPLIT_OUT_DIR=/var/www/Projects/melody/data/split-out
+Environment=TORCH_HOME=/var/www/Projects/melody/data/torch
+Environment=NUMBA_CACHE_DIR=/var/www/Projects/melody/data/numba-cache
+Restart=always
+RestartSec=5
+UMask=0077
+MemoryMax=3G
+
+# Writes only its split files and model cache under data/.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/www/Projects/melody/data
+
+[Install]
+WantedBy=multi-user.target

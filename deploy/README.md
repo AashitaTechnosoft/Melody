@@ -9,7 +9,8 @@ recordings are in `/var/www/Projects/melody/data/uploads`.
 |---|---|
 | Settings and keys | `/etc/sites/melody.env` (root only, never in git) |
 | Releases | `/var/www/Projects/melody/releases/<sha>`, `current` points at the live one (the 3 newest are kept) |
-| Services | `melody-api.service`, `melody-web.service` (user `s-melody`) |
+| Services | `melody-api.service`, `melody-web.service`, `melody-split.service` (user `s-melody`) |
+| Stem split venv | `/var/www/Projects/melody/split-venv` -> `split-venvs/<hash>` (built by `deploy/split-setup.sh`) |
 | nginx | `/etc/nginx/sites-available/melody.aashita.ai.conf` (copy of `deploy/nginx/`) |
 
 ## Deploy
@@ -79,6 +80,21 @@ The server needs `yt-dlp` (search; the standalone binary in `/usr/local/bin`, no
 search is on. The API log then says `catalog: on (private testing, downloads on the GPU box)`.
 To switch it off again, set `CATALOG_ENABLED=0` and restart.
 
+## Songs while the GPU PC is off (stem split on the server)
+
+When the GPU PC is off, songs are made with Lyria and split into parts on this server by
+`melody-split.service` (`apps/stem-split` on the CPU, 127.0.0.1:4262, `LOCAL_SPLIT_URL` in the env
+file). Every deploy runs `deploy/split-setup.sh` as root: it builds the Python 3.12 venv from
+`apps/stem-split/requirements-cpu.txt` only when that file changes (about a minute, 1.5 GB, in
+`split-venvs/<hash>`, then `split-venv` points at it), fetches the htdemucs weights into
+`data/torch`, and installs and enables the unit when it changes. `release.sh` restarts it with the
+API and checks `127.0.0.1:4262/health`; a failure there only warns, the site still goes live.
+
+```sh
+systemctl status melody-split --no-pager; curl -s 127.0.0.1:4262/health
+journalctl -u melody-split -n 50 --no-pager   # root; melody-ctl on dc1 knows only api and web
+```
+
 ## Sign-in (Google, passkeys)
 
 Everyone signs in before using the app (5 Dec 2026): with Google, a passkey (fingerprint, face or
@@ -102,7 +118,7 @@ ssh aashita-general-root 'echo "GOOGLE_CLIENT_ID=<id>.apps.googleusercontent.com
 ## Logs and status
 
 ```sh
-ssh aashita-general-root 'systemctl status melody-api melody-web --no-pager'
+ssh aashita-general-root 'systemctl status melody-api melody-web melody-split --no-pager'
 ssh aashita-general-root 'journalctl -u melody-api -f'
 ```
 

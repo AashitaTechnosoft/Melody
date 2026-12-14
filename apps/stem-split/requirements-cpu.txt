@@ -1,0 +1,13 @@
+# The stem split on a CPU-only server (melody-split.service on dc1, see deploy/split-setup.sh):
+# Lyria's songs and key/tempo renders while the GPU box is off. Python 3.12. Seed-VC (own voice)
+# and yt-dlp are not used there. The same versions as the tested stopgap install.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.7.1+cpu
+torchaudio==2.7.1+cpu
+demucs==4.0.1
+torchcrepe==0.0.24
+pedalboard==0.9.26
+lameenc==1.9.0
+soundfile==0.12.1
+julius==0.2.8
+numpy==1.26.4

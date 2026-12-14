@@ -3,6 +3,8 @@
 #   tar -c deploy | ssh aashita-general-root 'd=$(mktemp -d) && tar -x -C $d && bash $d/deploy/server-setup.sh'
 # Makes the s-melody user, /var/www/Projects/melody, the Postgres database, /etc/sites/melody.env
 # (never overwritten once it exists) and the two systemd units. nginx + HTTPS: see deploy/README.md.
+# The third unit, melody-split.service (CPU stem split), is installed by deploy/split-setup.sh,
+# which release.sh runs on every deploy.
 set -euo pipefail
 
 BASE=/var/www/Projects/melody
