@@ -26,7 +26,8 @@ import { AceStepClient, AceStepMusicProvider } from './music/acestep.ts';
 import { StemSplitClient } from './music/split.ts';
 import { StemVariants } from './music/variants.ts';
 import { GpuWatch } from './music/gpu-watch.ts';
-import { LyriaClient, LyriaMusicProvider, openAiWords } from './music/lyria.ts';
+import { geminiCreditsProbe, LyriaClient, LyriaMusicProvider, openAiWords } from './music/lyria.ts';
+import { ServiceAlerts } from './music/service-alerts.ts';
 import { RoutedMusicProvider, routedShifter } from './music/routed.ts';
 import { SongTimer, listenerFrom, whisperHear } from './music/timing.ts';
 import type { MusicProvider } from './music/provider.ts';
@@ -83,6 +84,28 @@ const timing = loadTimingConfig();
 const hear = timing.python ? whisperHear(timing.python, timing.script, timing) : undefined;
 const songTimer = hear && stemSplit ? new SongTimer(listenerFrom(hear), stemSplit) : undefined;
 
+// Phones and browsers are told when a song is ready. Keys: VAPID_* env, else made once and kept in the database.
+const push = await PushNotifier.open(repo);
+
+// The owners hear (by push) when the GPU box is off or Gemini's credits are used up.
+const lyriaReady = Boolean(config.musicProvider === 'acestep' && config.geminiApiKey && localSplit);
+const alerts =
+  config.musicProvider === 'acestep' && (gpuWatch || lyriaReady)
+    ? new ServiceAlerts({
+        gpu: gpuWatch,
+        geminiCredits: lyriaReady ? geminiCreditsProbe({ apiKey: config.geminiApiKey! }) : undefined,
+        remindMs: config.alertRemindHours * 60 * 60_000,
+        send: async (message) => {
+          if (!config.alertEmails.length) return console.warn('[alerts] ALERT_EMAILS is not set: nobody is told.');
+          for (const email of config.alertEmails) {
+            const user = await repo.getUserByEmail(email);
+            const took = user ? await push.send(user.id, message) : 0;
+            if (!took) console.warn(`[alerts] ${email}: ${user ? 'no browser with notifications on' : 'no such account'}`);
+          }
+        },
+      })
+    : undefined;
+
 function makeMusicProvider(): MusicProvider {
   if (config.musicProvider === 'elevenlabs') return new ElevenLabsMusicProvider(config.elevenLabsApiKey);
   if (config.musicProvider === 'acestep') {
@@ -102,7 +125,10 @@ function makeMusicProvider(): MusicProvider {
       undefined,
       hearWords,
     );
-    return new RoutedMusicProvider(gpu, lyria, gpuWatch!);
+    return new RoutedMusicProvider(gpu, lyria, gpuWatch!, {
+      fallbackReady: () => alerts?.geminiReady() ?? true,
+      onFallbackOut: () => void alerts?.geminiOut(),
+    });
   }
   return new MockMusicProvider(config.publicBaseUrl);
 }
@@ -119,8 +145,6 @@ const ai = makeAi();
 const transcribe =
   config.aiMode === 'live' && config.openAiApiKey ? openAiTranscriber({ apiKey: config.openAiApiKey, model: config.openAiTranscribeModel }) : undefined;
 
-// Phones and browsers are told when a song is ready. Keys: VAPID_* env, else made once and kept in the database.
-const push = await PushNotifier.open(repo);
 const jobs = new JobRunner(repo, provider, undefined, undefined, push);
 
 // Catalog songs (PRIVATE TESTING ONLY: YouTube downloads break its terms and copyright). Needs the
@@ -214,6 +238,9 @@ const sweepGuests = () =>
     .catch((err) => console.warn('[accounts] guest cleanup failed:', err instanceof Error ? err.message : err));
 setTimeout(sweepGuests, 60_000).unref();
 setInterval(sweepGuests, 6 * 3600_000).unref();
+
+// GPU box and Gemini credits, every few minutes; owners are told by push when songs are affected.
+alerts?.start();
 
 // HOST=127.0.0.1 behind a proxy; unset: all interfaces (phones on the LAN in development).
 serve({ fetch: app.fetch, port: config.port, hostname: process.env.HOST || undefined }, (info) => {

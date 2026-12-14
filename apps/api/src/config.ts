@@ -46,6 +46,13 @@ export interface Config {
    */
   localSplitUrl?: string;
   localSplitApiKey?: string;
+  /**
+   * Owners told by web push when the GPU box is off or Gemini's credits are used up (ALERT_EMAILS,
+   * comma separated: accounts on this server, with notifications on in their browsers).
+   */
+  alertEmails: string[];
+  /** How often a problem that lasts is repeated (ALERT_REMIND_HOURS, default 6). */
+  alertRemindHours: number;
   /** Postgres connection string; without it the API keeps data in memory. */
   databaseUrl?: string;
   seedDemoData: boolean;
@@ -185,6 +192,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     lyriaModel: env.LYRIA_MODEL?.trim() || undefined,
     localSplitUrl: env.LOCAL_SPLIT_URL?.trim().replace(/\/+$/, '') || undefined,
     localSplitApiKey: env.LOCAL_SPLIT_API_KEY || undefined,
+    alertEmails: (listEnv(env.ALERT_EMAILS) ?? []).map((e) => e.toLowerCase()),
+    alertRemindHours: Number(env.ALERT_REMIND_HOURS) > 0 ? Number(env.ALERT_REMIND_HOURS) : 6,
     databaseUrl: env.DATABASE_URL || undefined,
     seedDemoData: env.SEED_DEMO_DATA !== '0',
     storage: loadStorage(env),

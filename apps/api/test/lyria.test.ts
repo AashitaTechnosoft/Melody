@@ -2,7 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { GpuWatch } from '../src/music/gpu-watch.ts';
 import {
+  geminiCreditsProbe,
+  GeminiError,
   hearSung,
+  isOutOfCredits,
   LyriaClient,
   LyriaMusicProvider,
   LYRIA_URL,
@@ -18,7 +21,7 @@ import {
 } from '../src/music/lyria.ts';
 import type { HeardWord } from '../src/music/heard-words.ts';
 import type { GenerateOptions, GenerationProgress, MusicProvider } from '../src/music/provider.ts';
-import { GPU_WAIT_GAVE_UP, RoutedMusicProvider, routedShifter } from '../src/music/routed.ts';
+import { GPU_WAIT_GAVE_UP, RoutedMusicProvider, routedShifter, STUDIO_WAIT_GAVE_UP } from '../src/music/routed.ts';
 import type { StemSplitClient } from '../src/music/split.ts';
 import { MemoryStorage } from '../src/storage/storage.ts';
 import { mockSongs } from '../src/shared.ts';
@@ -439,6 +442,83 @@ test('RoutedMusicProvider makes an own-voice song wait for the GPU box, then giv
 
   const never = new RoutedMusicProvider(provider('acestep', log), provider('lyria', log), watchOf(false), { log: () => {}, sleep: async () => {}, maxWaitMs: -1 });
   await assert.rejects(never.generate(song({ ownVoice: true }), () => {}, { voiceReferenceUrl: '/v.wav' }), new RegExp(GPU_WAIT_GAVE_UP.slice(0, 20)));
+});
+
+const DEPLETED = 'Lyria failed (HTTP 402): Your prepayment credits are depleted. Please go to AI Studio';
+
+test('LyriaClient reports used-up credits as a 402 GeminiError', async () => {
+  const body = { error: { code: 402, message: 'Your prepayment credits are depleted. Please go to AI Studio', status: 'RESOURCE_EXHAUSTED' } };
+  const client = new LyriaClient({ apiKey: 'k', fetch: (async () => new Response(JSON.stringify(body), { status: 402 })) as unknown as typeof fetch });
+  const err = await client.compose('a song').catch((e) => e);
+  assert.ok(err instanceof GeminiError);
+  assert.equal(err.status, 402);
+  assert.ok(isOutOfCredits(err));
+  assert.ok(isOutOfCredits(new Error(DEPLETED)));
+  assert.ok(!isOutOfCredits(new GeminiError('Lyria failed (HTTP 429): slow down', 429)));
+  assert.ok(!isOutOfCredits(new Error('fetch failed')));
+});
+
+test('geminiCreditsProbe: one token from a lite model; 402 means used up, anything else unknown', async () => {
+  const seen: { url: string; body: any; key: string | null }[] = [];
+  const answer = (status: number, body = '{}') =>
+    geminiCreditsProbe({
+      apiKey: 'k-1',
+      fetch: (async (url: string, init: RequestInit) => {
+        seen.push({ url, body: JSON.parse(String(init.body)), key: new Headers(init.headers).get('x-goog-api-key') });
+        return new Response(body, { status });
+      }) as unknown as typeof fetch,
+    });
+  assert.equal(await answer(200)(), true);
+  assert.match(seen[0].url, /gemini-flash-lite-latest:generateContent$/);
+  assert.equal(seen[0].body.generationConfig.maxOutputTokens, 1);
+  assert.equal(seen[0].key, 'k-1');
+  assert.equal(await answer(402, '{"error":{"message":"Your prepayment credits are depleted."}}')(), false);
+  assert.equal(await answer(503)(), undefined);
+  const offline = geminiCreditsProbe({ apiKey: 'k', fetch: (async () => Promise.reject(new TypeError('fetch failed'))) as unknown as typeof fetch });
+  assert.equal(await offline(), undefined);
+});
+
+test('RoutedMusicProvider: box off and Lyria out of credits, the song waits for the box', async () => {
+  const log: string[] = [];
+  const steps: string[] = [];
+  const told: unknown[] = [];
+  let ready = true;
+  const routed = new RoutedMusicProvider(provider('acestep', log), provider('lyria', log, new GeminiError(DEPLETED, 402)), watchOf(false, false, true), {
+    log: () => {},
+    sleep: async () => {},
+    fallbackReady: () => ready,
+    onFallbackOut: (err) => {
+      told.push(err);
+      ready = false;
+    },
+  });
+  const made = await routed.generate(song(), (p) => void steps.push(p.step));
+  assert.equal(made.audio.full, '/acestep.mp3');
+  assert.deepEqual(log, ['lyria plain', 'acestep plain']);
+  assert.equal(told.length, 1);
+  assert.deepEqual(steps, ['waiting_for_gpu', 'waiting_for_gpu']);
+});
+
+test('RoutedMusicProvider skips Lyria while its credits are known used up, and uses it once they are back', async () => {
+  const log: string[] = [];
+  let ready = false;
+  let polls = 0;
+  const routed = new RoutedMusicProvider(provider('acestep', log), provider('lyria', log), watchOf(false), {
+    log: () => {},
+    sleep: async () => {
+      if (++polls === 3) ready = true;
+    },
+    fallbackReady: () => ready,
+  });
+  assert.equal((await routed.generate(song(), () => {})).audio.full, '/lyria.mp3');
+  assert.deepEqual(log, ['lyria plain']);
+  assert.equal(polls, 3);
+
+  const never = new RoutedMusicProvider(provider('acestep', log), provider('lyria', log), watchOf(false), { log: () => {}, sleep: async () => {}, fallbackReady: () => false, maxWaitMs: -1 });
+  await assert.rejects(never.generate(song(), () => {}), new RegExp(STUDIO_WAIT_GAVE_UP.slice(0, 20)));
+  // Any other Lyria failure is the song's own.
+  const broken = new RoutedMusicProvider(provider('acestep', log), provider('lyria', log, new GeminiError('Lyria failed (HTTP 500): oops', 500)), watchOf(false), { log: () => {}, sleep: async () => {} });
+  await assert.rejects(broken.generate(song(), () => {}), /HTTP 500/);
 });
 
 test('routedShifter renders on the GPU box when on, here when off or when the box drops it', async () => {

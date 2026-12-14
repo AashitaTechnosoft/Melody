@@ -54,6 +54,59 @@ export interface LyriaSong {
   text: string;
 }
 
+/** A refused Gemini API request, with its HTTP status. */
+export class GeminiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = 'GeminiError';
+  }
+}
+
+/** True when Gemini refused because the project's prepaid credits are used up (HTTP 402). */
+export function isOutOfCredits(err: unknown): boolean {
+  if (err instanceof GeminiError && err.status === 402) return true;
+  return err instanceof Error && /prepayment credits are depleted/i.test(err.message);
+}
+
+const PROBE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
+
+export interface CreditsProbeOptions {
+  apiKey: string;
+  /** A cheap text model: the probe asks for one token. */
+  model?: string;
+  fetch?: Fetch;
+  timeoutMs?: number;
+}
+
+/**
+ * Whether the Gemini project still has credits, by a one-token request to a lite text model (it
+ * costs next to nothing; with the credits used up every model answers 402, as Lyria does).
+ * True: it has credits. False: they are used up. Undefined: no answer either way (network, outage).
+ */
+export function geminiCreditsProbe(opts: CreditsProbeOptions): () => Promise<boolean | undefined> {
+  const doFetch = opts.fetch ?? globalThis.fetch;
+  const model = opts.model ?? 'gemini-flash-lite-latest';
+  return async () => {
+    try {
+      const res = await doFetch(`${PROBE_URL}/${model}:generateContent`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': opts.apiKey },
+        body: JSON.stringify({ contents: [{ parts: [{ text: 'ok' }] }], generationConfig: { maxOutputTokens: 1 } }),
+        signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000),
+      });
+      const text = await res.text();
+      if (res.ok) return true;
+      if (isOutOfCredits(new GeminiError(text, res.status))) return false;
+      return undefined;
+    } catch {
+      return undefined;
+    }
+  };
+}
+
 /** Minimal client for Lyria on the Gemini API's Interactions endpoint. */
 export class LyriaClient {
   readonly model: string;
@@ -78,7 +131,7 @@ export class LyriaClient {
     } catch {
       // reported below
     }
-    if (!res.ok || !body) throw new Error(`Lyria failed (HTTP ${res.status}): ${body?.error?.message ?? text.slice(0, 300)}`);
+    if (!res.ok || !body) throw new GeminiError(`Lyria failed (HTTP ${res.status}): ${body?.error?.message ?? text.slice(0, 300)}`, res.status);
     if (body.status && body.status !== 'completed') throw new Error(`Lyria did not finish the song (status ${body.status}).`);
     const blocks = (body.steps ?? []).flatMap((s) => s.content ?? []);
     const audio = blocks.find((b) => b.type === 'audio' && typeof b.data === 'string' && b.data);
