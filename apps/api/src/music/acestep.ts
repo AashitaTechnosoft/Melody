@@ -483,6 +483,16 @@ const MORE_TAKES: TakeBand[] = [
 ];
 /** Never more takes than this: each one more costs the user about a minute. */
 export const MAX_TAKES = 1 + MORE_TAKES.length;
+/**
+ * Takes a song gets unless told otherwise: one, so a song is made in under 2 minutes. Measured on a
+ * Hinglish song (14 Dec): three takes were heard to 56%, 60% and 65% of the words, and cost 9 minutes.
+ */
+export const DEFAULT_TAKES = 1;
+
+export interface AceStepProviderOptions {
+  /** 1..MAX_TAKES (default DEFAULT_TAKES): a poorly sung take is sung again until this many. */
+  maxTakes?: number;
+}
 
 /**
  * Share of the words a take must be heard to sing (wordsHeardShare) to be kept without another. Measured
@@ -529,7 +539,7 @@ interface Take {
  * ACE-Step sometimes leaves out lines or words, more with some seeds than others. When the timer hears
  * too few of a take's words (WORDS_SUNG_SHARE; by its lines, WELL_SUNG_SHARE, when Whisper wrote no
  * words down), the song is rendered again with another seed, and the best heard take is kept. Never
- * more than MAX_TAKES; without a timer, only one.
+ * more than `maxTakes` (DEFAULT_TAKES: one, so no take is sung again); without a timer, only one.
  *
  * Duets: maleVocal/femaleVocal are the vocal stem gated by those line times.
  * Solo songs: the whole vocal is in maleVocal and femaleVocal is left unset.
@@ -551,6 +561,7 @@ export class AceStepMusicProvider implements MusicProvider {
     ownVoice?: OwnVoiceConverter,
     /** Times the lines from the finished vocal; unset keeps the planned times. */
     private timer?: LineTimer,
+    private opts: AceStepProviderOptions = {},
   ) {
     this.ownVoice = ownVoice ?? new OwnVoiceConverter(splitter, storage);
   }
@@ -562,6 +573,7 @@ export class AceStepMusicProvider implements MusicProvider {
       shown = Math.max(shown, p.progress);
       return onProgress({ ...p, progress: shown });
     };
+    const started = Date.now();
     await report({ step: 'composing', progress: 3 });
     // Read and clean the voice recording first, so a bad one fails before any GPU work.
     const reference = opts.voiceReferenceUrl ? await this.ownVoice.prepareReference(opts.voiceReferenceUrl) : undefined;
@@ -571,7 +583,8 @@ export class AceStepMusicProvider implements MusicProvider {
 
     let take = await this.take(song, planned, params, FIRST_TAKE, report);
     let lastBand = FIRST_TAKE;
-    for (const band of MORE_TAKES) {
+    const maxTakes = Math.min(MAX_TAKES, Math.max(1, this.opts.maxTakes ?? DEFAULT_TAKES));
+    for (const band of MORE_TAKES.slice(0, maxTakes - 1)) {
       if (wellSung(take, song.language)) break;
       // Poorly sung: another take with another seed, and the best heard is kept.
       console.warn(`[acestep] only ${describeTake(take)}; singing it once more.`);
@@ -588,6 +601,7 @@ export class AceStepMusicProvider implements MusicProvider {
         break;
       }
     }
+    if (take.words !== undefined || take.heard !== undefined) console.log(`[acestep] kept a take with ${describeTake(take)}.`);
     const { split, timed, audioMs } = take;
     let gates = take.gates;
     if (timed && gates) {
@@ -661,6 +675,7 @@ export class AceStepMusicProvider implements MusicProvider {
       await this.storage.delete(key).catch((err) => console.warn(`[acestep] could not delete ${key}:`, err instanceof Error ? err.message : err));
     }
     await this.variants?.deleteAll(song.id);
+    console.log(`[acestep] ${song.id}: made in ${Math.round((Date.now() - started) / 1000)} s.`);
     const lines = timed ?? (song.audio ? planned : undefined);
     return lines ? { audio, lines } : { audio };
   }

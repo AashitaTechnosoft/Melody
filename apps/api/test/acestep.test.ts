@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ACESTEP_LINE_SYLLABLES, ACESTEP_LYRICS_MAX, AceStepClient, AceStepMusicProvider, caption, keyScale, lyricsText, MAX_TAKES, parseJsonLenient, singableLines, songAudioPrefix, text2musicParams, wellSung } from '../src/music/acestep.ts';
+import { ACESTEP_LINE_SYLLABLES, ACESTEP_LYRICS_MAX, AceStepClient, AceStepMusicProvider, caption, keyScale, lyricsText, DEFAULT_TAKES, MAX_TAKES, parseJsonLenient, singableLines, songAudioPrefix, text2musicParams, wellSung } from '../src/music/acestep.ts';
 import { lyricsUserPrompt, sectionUserPrompt } from '../src/ai/prompts.ts';
 import { CreateSongInputSchema } from '../src/schemas.ts';
 import { StemSplitClient } from '../src/music/split.ts';
@@ -304,7 +304,7 @@ function fakeGpu(gate?: () => Response) {
   return { f, calls, splitBodies, gateBodies };
 }
 
-function makeProvider(f: typeof fetch, storage = new MemoryStorage(MEDIA), timer?: LineTimer) {
+function makeProvider(f: typeof fetch, storage = new MemoryStorage(MEDIA), timer?: LineTimer, maxTakes?: number) {
   const provider = new AceStepMusicProvider(
     new AceStepClient({ baseUrl: BASE, fetch: f, sleep: noSleep }),
     new StemSplitClient({ baseUrl: SPLIT, apiKey: 'split-key', fetch: f }),
@@ -312,6 +312,7 @@ function makeProvider(f: typeof fetch, storage = new MemoryStorage(MEDIA), timer
     undefined,
     undefined,
     timer,
+    { maxTakes },
   );
   return { provider, storage };
 }
@@ -455,10 +456,23 @@ function judgingTimer(heard: Record<string, number | undefined>, words: Record<s
   return { timer, timed };
 }
 
+test('provider: one take by default, however poorly sung, so a song is made in under 2 minutes', async () => {
+  assert.equal(DEFAULT_TAKES, 1);
+  const gpu = fakeTakes();
+  const { timer, timed } = judgingTimer({ g1: 0.1, g2: 1 }, { g1: 0.2, g2: 1 });
+  const { provider, storage } = makeProvider(gpu.f, undefined, timer);
+  const song = { ...mockSongs.find((s) => !s.isDuet)!, audio: undefined };
+  const { audio, lines } = await provider.generate(song, () => {});
+  assert.equal(gpu.releases.length, 1);
+  assert.deepEqual(timed, ['g1']);
+  assert.equal(await text(storage, audio.full), 'g1/full');
+  assert.deepEqual(lines!.map((l) => l.startMs), song.lines.map((l) => l.startMs + 700), "the take's own times");
+});
+
 test('provider: a poorly sung take is sung once more with another seed; the better heard take is kept', async () => {
   const gpu = fakeTakes();
   const { timer, timed } = judgingTimer({ g1: 0.25, g2: 0.75, g3: 1 });
-  const { provider, storage } = makeProvider(gpu.f, undefined, timer);
+  const { provider, storage } = makeProvider(gpu.f, undefined, timer, MAX_TAKES);
   const song = { ...mockSongs.find((s) => !s.isDuet)!, audio: undefined };
   const steps: { step: string; progress: number }[] = [];
   const { audio, lines } = await provider.generate(song, (p) => void steps.push(p));
@@ -485,7 +499,7 @@ test('provider: the first take stays when the others are heard no better or can 
   const solo = { ...mockSongs.find((s) => !s.isDuet)!, audio: undefined };
   for (const second of [0.25, 0.1, undefined]) {
     const gpu = fakeTakes();
-    const { provider, storage } = makeProvider(gpu.f, undefined, judgingTimer({ g1: 0.25, g2: second, g3: 0.2 }).timer);
+    const { provider, storage } = makeProvider(gpu.f, undefined, judgingTimer({ g1: 0.25, g2: second, g3: 0.2 }).timer, MAX_TAKES);
     const { audio, lines } = await provider.generate(solo, () => {});
     assert.equal(gpu.releases.length, MAX_TAKES, 'still poorly sung: sung again up to MAX_TAKES');
     assert.equal(await text(storage, audio.full), 'g1/full', `second heard ${second}`);
@@ -493,7 +507,7 @@ test('provider: the first take stays when the others are heard no better or can 
   }
 
   const failing = fakeTakes('g2');
-  const { provider, storage } = makeProvider(failing.f, undefined, judgingTimer({ g1: 0 }).timer);
+  const { provider, storage } = makeProvider(failing.f, undefined, judgingTimer({ g1: 0 }).timer, MAX_TAKES);
   const { audio } = await provider.generate(solo, () => {});
   assert.equal(failing.releases.length, 2);
   assert.equal(await text(storage, audio.maleVocal), 'g1/vocals', 'a failed second take does not fail the song');
@@ -504,7 +518,7 @@ test('provider: takes are judged by their words, against the bar for the languag
   // English needs 90% of its words: 80% is sung again, and again; the best of the three is kept.
   const gpu = fakeTakes();
   const { timer, timed } = judgingTimer({ g1: 1, g2: 1, g3: 1 }, { g1: 0.8, g2: 0.86, g3: 0.7 });
-  const { provider, storage } = makeProvider(gpu.f, undefined, timer);
+  const { provider, storage } = makeProvider(gpu.f, undefined, timer, MAX_TAKES);
   const steps: { step: string; progress: number }[] = [];
   const { audio, lines } = await provider.generate(english, (p) => void steps.push(p));
   assert.equal(MAX_TAKES, 3);
@@ -516,13 +530,13 @@ test('provider: takes are judged by their words, against the bar for the languag
 
   // A take that reaches the bar ends the tries.
   const enough = fakeTakes();
-  const second = makeProvider(enough.f, undefined, judgingTimer({ g1: 1, g2: 1 }, { g1: 0.5, g2: 0.95 }).timer);
+  const second = makeProvider(enough.f, undefined, judgingTimer({ g1: 1, g2: 1 }, { g1: 0.5, g2: 0.95 }).timer, MAX_TAKES);
   assert.equal(await text(second.storage, (await second.provider.generate(english, () => {})).audio.full), 'g2/full');
   assert.equal(enough.releases.length, 2);
 
   // Hindi is heard less well by Whisper: 80% of its words is sung well.
   const hindi = fakeTakes();
-  const third = makeProvider(hindi.f, undefined, judgingTimer({ g1: 1 }, { g1: 0.8 }).timer);
+  const third = makeProvider(hindi.f, undefined, judgingTimer({ g1: 1 }, { g1: 0.8 }).timer, MAX_TAKES);
   await third.provider.generate({ ...english, language: 'hindi' }, () => {});
   assert.equal(hindi.releases.length, 1);
 });
@@ -541,7 +555,7 @@ test('provider: one take when it was sung well, could not be judged, or there is
   const solo = { ...mockSongs.find((s) => !s.isDuet)!, audio: undefined };
   for (const timer of [judgingTimer({ g1: 0.5 }).timer, judgingTimer({ g1: undefined }).timer, shifted, undefined]) {
     const gpu = fakeTakes();
-    const { provider, storage } = makeProvider(gpu.f, undefined, timer);
+    const { provider, storage } = makeProvider(gpu.f, undefined, timer, MAX_TAKES);
     const { audio } = await provider.generate(solo, () => {});
     assert.equal(gpu.releases.length, 1);
     assert.equal(await text(storage, audio.full), 'g1/full');
@@ -550,7 +564,7 @@ test('provider: one take when it was sung well, could not be judged, or there is
 
 test('provider: a duet sung again is cut into parts from the kept take', async () => {
   const gpu = fakeTakes();
-  const { provider, storage } = makeProvider(gpu.f, undefined, judgingTimer({ g1: 0.2, g2: 0.9 }).timer);
+  const { provider, storage } = makeProvider(gpu.f, undefined, judgingTimer({ g1: 0.2, g2: 0.9 }).timer, MAX_TAKES);
   const duet = { ...mockSongs.find((s) => s.isDuet)!, audio: undefined };
   const { audio, lines } = await provider.generate(duet, () => {});
   assert.deepEqual(gpu.gated, ['g2']);

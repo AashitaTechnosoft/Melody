@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { OwnVoiceConverter, OwnVoiceError, gateExpression, referenceArgs, wavSeconds, type FfmpegRunner } from '../src/music/own-voice.ts';
-import { AceStepClient, AceStepMusicProvider } from '../src/music/acestep.ts';
+import { AceStepClient, AceStepMusicProvider, MAX_TAKES } from '../src/music/acestep.ts';
 import { StemSplitClient } from '../src/music/split.ts';
 import type { LineTimer } from '../src/music/timing.ts';
 import { MemoryStorage } from '../src/storage/storage.ts';
@@ -232,7 +232,7 @@ function fakeFfmpeg() {
   return { runner, calls };
 }
 
-async function setup(convert: 'ok' | 'fail' | 'no-full' = 'ok', timer?: LineTimer) {
+async function setup(convert: 'ok' | 'fail' | 'no-full' = 'ok', timer?: LineTimer, maxTakes?: number) {
   const gpu = fakeGpu({ convert });
   const storage = new MemoryStorage(MEDIA);
   const ff = fakeFfmpeg();
@@ -244,6 +244,7 @@ async function setup(convert: 'ok' | 'fail' | 'no-full' = 'ok', timer?: LineTime
     undefined,
     new OwnVoiceConverter(splitter, storage, ff.runner),
     timer,
+    { maxTakes },
   );
   const ref = await storage.put('consent/u1-abc.webm', enc('my-voice'), 'audio/webm');
   const text = async (url: string | undefined) => new TextDecoder().decode((await storage.get(storage.keyForUrl(url!)!))!.bytes);
@@ -288,7 +289,7 @@ test('provider own voice: a poorly sung first take is sung again and the better 
     timeTake: async (song, vocals) => ({ lines: song.lines, heard: new TextDecoder().decode(vocals).startsWith('def/') ? 0.9 : 0.1 }),
   };
   for (const song of [solo, duet]) {
-    const { gpu, storage, provider, ref, text } = await setup('ok', timer);
+    const { gpu, storage, provider, ref, text } = await setup('ok', timer, MAX_TAKES);
     const steps: { step: string; progress: number }[] = [];
     const { audio } = await provider.generate({ ...song, ownVoice: true, audio: undefined }, (p) => void steps.push(p), { voiceReferenceUrl: ref });
     assert.equal(gpu.order.filter((p) => p === '/release_task').length, 2);

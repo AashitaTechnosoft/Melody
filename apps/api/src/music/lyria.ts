@@ -28,7 +28,7 @@ import { matchWords, type HeardWord, type WordMatch } from './heard-words.ts';
 import { ffmpegRunner, type FfmpegRunner } from './own-voice.ts';
 import type { GeneratedAudio, GeneratedSong, GenerationProgress, MusicProvider } from './provider.ts';
 import type { SplitTrack, StemSplitClient } from './split.ts';
-import { heardWords, placeWords } from './timing.ts';
+import { heardWords, placeWords, type HearWordsIn } from './timing.ts';
 import type { StemVariants } from './variants.ts';
 
 type Fetch = typeof fetch;
@@ -384,6 +384,13 @@ const WHISPER_TIMEOUT_MS = 60_000;
 
 /** OpenAI's whisper-1 on a whole song: its words with times (verbose_json, word timestamps). */
 export function openAiWords(opts: OpenAiWordsOptions): HearWords {
+  const hear = openAiWordsIn(opts);
+  // Hinglish too is heard as Hindi (in Devanagari); matchWords compares sounds, not letters.
+  return (audio, mimeType, language) => hear(audio, mimeType, ACESTEP_LANGUAGE[language] || 'en');
+}
+
+/** openAiWords for a Whisper language code ("hi"), as SongTimer gives it. */
+export function openAiWordsIn(opts: OpenAiWordsOptions): HearWordsIn {
   const doFetch = opts.fetch ?? globalThis.fetch;
   const baseUrl = (opts.baseUrl ?? 'https://api.openai.com/v1').replace(/\/$/, '');
   return async (audio, mimeType, language) => {
@@ -394,8 +401,7 @@ export function openAiWords(opts: OpenAiWordsOptions): HearWords {
     form.set('model', opts.model ?? 'whisper-1');
     form.set('response_format', 'verbose_json');
     form.append('timestamp_granularities[]', 'word');
-    // Hinglish too is heard as Hindi (in Devanagari); matchWords compares sounds, not letters.
-    form.set('language', ACESTEP_LANGUAGE[language] || 'en');
+    form.set('language', language || 'en');
     const res = await doFetch(`${baseUrl}/audio/transcriptions`, {
       method: 'POST',
       headers: { authorization: `Bearer ${opts.apiKey}` },

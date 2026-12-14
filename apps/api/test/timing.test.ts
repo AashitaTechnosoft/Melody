@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PitchTrack } from '../src/catalog/analysis.ts';
-import { describeLines, describeWords, heardShare, placeLines, placeWords, SongTimer, squeezedUnsung, sungPhrases, syllablePace, withWords, wordsHeardShare, WELL_SUNG_SHARE, type AlignedWord, type HeardLine, type Listener } from '../src/music/timing.ts';
+import { describeLines, describeWords, heardShare, placeLines, placeWords, SongTimer, squeezedUnsung, sungPhrases, syllablePace, unaligned, withWords, wordsHeardShare, wordsListener, WELL_SUNG_SHARE, type AlignedWord, type HeardLine, type Listener } from '../src/music/timing.ts';
 import { consonants, matchWords, type HeardWord } from '../src/music/heard-words.ts';
 import type { LyricLine } from '../src/shared.ts';
 
@@ -392,4 +392,53 @@ test('words heard: a run of left-out words counts against a take, a single mishe
   // The second line left out: its 6 words of 13 are missing.
   assert.equal(wordsHeardShare(texts, sung(texts[0].split(' '))), 7 / 13);
   assert.equal(wordsHeardShare(texts, []), undefined, 'nothing written down: no judgement');
+});
+
+test('whisper-1: lines go where their words were heard, the rest are not found and may be left out', async () => {
+  const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
+  const dir = await mkdtemp((await import('node:path')).join((await import('node:os')).tmpdir(), 'timing-test-'));
+  try {
+    const mp3 = `${dir}/vocals.mp3`;
+    await writeFile(mp3, 'mp3 bytes');
+    const asked: [string, string, string][] = [];
+    const logged: string[] = [];
+    const listen = wordsListener(async (audio, mimeType, language) => {
+      asked.push([new TextDecoder().decode(audio), mimeType, language]);
+      return SKIPPED.words;
+    }, (m) => logged.push(m));
+    const out = await listen(mp3, SKIPPED.texts, 'hi', 1000);
+    assert.deepEqual(asked, [['mp3 bytes', 'audio/mpeg', 'hi']]);
+    assert.match(logged[0], /^\[timing\] whisper-1 in \d+\.\d s heard: क्रिट्टिका@10\.82/);
+    assert.equal(out.length, SKIPPED.texts.length);
+    // The first verse and chorus were sung and heard: where Whisper heard them.
+    assert.ok(out.slice(0, 4).every((l) => l.heard && l.score > 0.35));
+    // Where the local Whisper (forced alignment and words) puts the lines it heard too.
+    const local = withWords(SKIPPED.texts, SKIPPED.heard, SKIPPED.words);
+    out.forEach((l, i) => l.heard && local[i].heard && assert.deepEqual([l.startMs, l.endMs], [local[i].startMs, local[i].endMs], `line ${i}`));
+    // And on the pitch, every line ends up where the local Whisper's would: measured on this real song.
+    const pitch = new PitchTrack(SKIPPED.f0);
+    assert.deepEqual(placeLines(SKIPPED.texts, out, pitch), placeLines(SKIPPED.texts, local, pitch));
+    // The second verse nobody sang: not found, and may be left out.
+    assert.ok(out.slice(12, 16).every((l) => l.score === 0 && l.unsung));
+    assert.equal(out.wordsHeard, wordsHeardShare(SKIPPED.texts, SKIPPED.words));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('whisper-1: the lines are placed on the singing by the words heard', async () => {
+  // Each Punjabi line sung at its phrase, a word every 350 ms.
+  const phrases = [350, 5340, 10150, 14400, 22380, 27850, 32700, 37530];
+  const words = PUNJABI.texts.flatMap((t, i) => t.split(' ').map((text, k) => ({ text, startMs: phrases[i] + k * 350, endMs: phrases[i] + k * 350 + 300 })));
+  const listen = wordsListener(async () => words);
+  const timer = makeTimer(async (path, texts, language, ms) => listen(path, texts, language, ms));
+  const out = await timer.timeTake({ lines, durationMs: 41_000 }, new Uint8Array([1]), 'pa');
+  assert.deepEqual(out.lines!.map((l) => l.startMs), phrases);
+  assert.equal(out.words, 1);
+  assert.equal(out.heard, 1);
+});
+
+test('whisper-1: lines with no forced alignment are spread over the words heard, found nowhere', () => {
+  assert.deepEqual(unaligned(['a', 'b'], said([['x', 1000, 1500], ['y', 4500, 5000]])), heard([[1000, 3000, 0], [3000, 5000, 0]]));
+  assert.deepEqual(unaligned(['a', 'b'], []), heard([[0, 0, 0], [0, 0, 0]]));
 });

@@ -26,10 +26,10 @@ import { AceStepClient, AceStepMusicProvider } from './music/acestep.ts';
 import { StemSplitClient } from './music/split.ts';
 import { StemVariants } from './music/variants.ts';
 import { GpuWatch } from './music/gpu-watch.ts';
-import { geminiCreditsProbe, LyriaClient, LyriaMusicProvider, openAiWords } from './music/lyria.ts';
+import { geminiCreditsProbe, LyriaClient, LyriaMusicProvider, openAiWords, openAiWordsIn } from './music/lyria.ts';
 import { ServiceAlerts } from './music/service-alerts.ts';
 import { RoutedMusicProvider, routedShifter } from './music/routed.ts';
-import { SongTimer, listenerFrom, whisperHear } from './music/timing.ts';
+import { SongTimer, listenerFrom, whisperHear, wordsListener } from './music/timing.ts';
 import type { MusicProvider } from './music/provider.ts';
 import { mockSongs } from './shared.ts';
 import { createStorage } from './storage/index.ts';
@@ -82,7 +82,10 @@ const aceStep = config.aceStepUrl ? new AceStepClient({ baseUrl: config.aceStepU
 const timing = loadTimingConfig();
 // One Whisper for generated and catalog songs: it runs one song at a time.
 const hear = timing.python ? whisperHear(timing.python, timing.script, timing) : undefined;
-const songTimer = hear && stemSplit ? new SongTimer(listenerFrom(hear), stemSplit) : undefined;
+// Generated songs are timed by whisper-1 (10-25 s) when there is an OpenAI key: the local Whisper
+// takes 2-2.5 min a song on the server's CPU, too slow for a song made in under 2 minutes.
+const songListener = config.openAiApiKey ? wordsListener(openAiWordsIn({ apiKey: config.openAiApiKey })) : hear ? listenerFrom(hear) : undefined;
+const songTimer = songListener && stemSplit ? new SongTimer(songListener, stemSplit) : undefined;
 
 // Phones and browsers are told when a song is ready. Keys: VAPID_* env, else made once and kept in the database.
 const push = await PushNotifier.open(repo);
@@ -109,7 +112,7 @@ const alerts =
 function makeMusicProvider(): MusicProvider {
   if (config.musicProvider === 'elevenlabs') return new ElevenLabsMusicProvider(config.elevenLabsApiKey);
   if (config.musicProvider === 'acestep') {
-    if (!songTimer) console.warn('[timing] Whisper is not set up (apps/lyrics-align/README.md): generated songs keep their planned line times.');
+    if (!songTimer) console.warn('[timing] no OPENAI_API_KEY and no local Whisper (apps/lyrics-align/README.md): generated songs keep their planned line times.');
     const gpu = new AceStepMusicProvider(aceStep!, stemSplit!, audioStorage, stemVariants, undefined, songTimer);
     if (!config.geminiApiKey || !localSplit) {
       console.warn(`[music] no ${!config.geminiApiKey ? 'GEMINI_API_KEY' : 'LOCAL_SPLIT_URL'}: songs cannot be made while the GPU box is off.`);
@@ -244,5 +247,5 @@ alerts?.start();
 
 // HOST=127.0.0.1 behind a proxy; unset: all interfaces (phones on the LAN in development).
 serve({ fetch: app.fetch, port: config.port, hostname: process.env.HOST || undefined }, (info) => {
-  console.log(`SongMate API on http://localhost:${info.port}  (AI: ${ai instanceof LiveAi ? `live/${ai.provider}` : ai.mode}, music: ${provider.name}, storage: ${storage}, audio: ${audioStorage.name}, seed: ${config.seedDemoData}, billing: ${config.billingEnabled ? 'on' : 'off (all free)'}, catalog: ${catalog ? `on (private testing${loadCatalogConfig().download === 'split' ? ', downloads on the GPU box' : ''})` : 'off'})`);
+  console.log(`SongMate API on http://localhost:${info.port}  (AI: ${ai instanceof LiveAi ? `live/${ai.provider}` : ai.mode}, music: ${provider.name}, timing: ${!songTimer ? 'planned' : config.openAiApiKey ? 'whisper-1' : 'local whisper'}, storage: ${storage}, audio: ${audioStorage.name}, seed: ${config.seedDemoData}, billing: ${config.billingEnabled ? 'on' : 'off (all free)'}, catalog: ${catalog ? `on (private testing${loadCatalogConfig().download === 'split' ? ', downloads on the GPU box' : ''})` : 'off'})`);
 });

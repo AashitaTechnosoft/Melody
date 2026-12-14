@@ -4,7 +4,9 @@
  *
  *  1. Whisper (apps/lyrics-align/whisper_align.py) places the lines: right order, roughly right place.
  *     It also writes down what it hears; lines found in those words move there, and lines that are
- *     not in them may be skipped (withWords). A skipped line takes no time.
+ *     not in them may be skipped (withWords). A skipped line takes no time. Generated songs are heard
+ *     by whisper-1 instead when there is an OpenAI key (wordsListener): only the words, no forced
+ *     alignment, in 10-25 s rather than 2-2.5 min on the server's CPU.
  *  2. The vocal pitch (f0 from the stem splitter) shows where singing starts and stops. Each line is
  *     moved to a phrase start nearby, the less sure Whisper is the further (placeLines).
  *  3. The melody notes of each line come from the same pitch.
@@ -675,6 +677,36 @@ export function listenerFrom(hear: Hear): Listener {
   return async (audioPath, texts, language, timeoutMs) => {
     const { lines, words } = await hear(audioPath, texts, language, timeoutMs);
     const heard: Heard = words.length ? [...withWords(texts, lines, words)] : [...squeezedUnsung(texts, lines)];
+    const share = wordsHeardShare(texts, words);
+    if (share !== undefined) heard.wordsHeard = share;
+    return heard;
+  };
+}
+
+/** The words sung in a whole vocal, with times; `language` is a Whisper code ("hi"). */
+export type HearWordsIn = (audio: Uint8Array, mimeType: string, language: string) => Promise<HeardWord[]>;
+
+/**
+ * Lines with no forced alignment: spread evenly over the words heard, and not found (score 0), so
+ * withWords places those it finds in the words and the pitch places the rest (placeLines).
+ */
+export function unaligned(texts: string[], words: HeardWord[]): HeardLine[] {
+  const from = words[0]?.startMs ?? 0;
+  const to = Math.max(from, words.at(-1)?.endMs ?? 0);
+  const step = (to - from) / Math.max(1, texts.length);
+  return texts.map((_, i) => ({ startMs: Math.round(from + i * step), endMs: Math.round(from + (i + 1) * step), score: 0 }));
+}
+
+/**
+ * The lines from the words a speech API heard in the whole vocal (whisper-1: 10-25 s a song), without
+ * the forced alignment of the local Whisper (2-2.5 min a song on the server's CPU).
+ */
+export function wordsListener(hearWords: HearWordsIn, log: TimingLog = toConsole): Listener {
+  return async (audioPath, texts, language) => {
+    const started = Date.now();
+    const words = await hearWords(await readFile(audioPath), 'audio/mpeg', language);
+    log(`[timing] whisper-1 in ${((Date.now() - started) / 1000).toFixed(1)} s heard: ${describeWords(words)}`);
+    const heard: Heard = [...withWords(texts, unaligned(texts, words), words)];
     const share = wordsHeardShare(texts, words);
     if (share !== undefined) heard.wordsHeard = share;
     return heard;
