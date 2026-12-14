@@ -125,9 +125,9 @@ export function songSubtitle(song: Song): string {
   return isCatalog(song) ? song.catalog?.artist || "Song" : styleLabel(song);
 }
 
-/** "Filmi ghazal", plus the rhythm when chosen and "Light" for the soft feel. */
-export function styleLabel(song: Pick<Song, "genre" | "rhythm" | "light">): string {
-  const parts = [GENRE_LABEL[song.genre] ?? song.genre];
+/** "Filmi ghazal" (or "Pop + Sufi rock" for a blend), plus the rhythm when chosen and "Light" for the soft feel. */
+export function styleLabel(song: Pick<Song, "genre" | "rhythm" | "light" | "blendGenres">): string {
+  const parts = [[song.genre, ...(song.blendGenres ?? [])].map((g) => GENRE_LABEL[g] ?? g).join(" + ")];
   if (song.rhythm && song.rhythm !== "auto") parts.push(RHYTHM_LABEL[song.rhythm]?.label ?? song.rhythm);
   if (song.light) parts.push("Light");
   return parts.join(" · ");

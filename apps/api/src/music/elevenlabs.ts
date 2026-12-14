@@ -28,7 +28,7 @@
  *  - TODO(storage): upload the instrumental + gated male/female tracks to Supabase Storage and return URLs.
  *  - TODO(licence): confirm the plan's licence allows commercial use of generated songs (PLAN.md §5).
  */
-import { cleanStyleText, songBpm } from '../shared.ts';
+import { cleanBlendGenres, cleanStyleText, songBpm } from '../shared.ts';
 import type { Song } from '../shared.ts';
 import type { GeneratedSong, GenerationProgress, MusicProvider } from './provider.ts';
 
@@ -94,6 +94,7 @@ export function buildCompositionPlan(song: Song): ElevenLabsMusicPrompt {
     positive_global_styles: [
       // filmiGhazal → "filmi ghazal"
       song.genre.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase(),
+      ...cleanBlendGenres(song.genre, song.blendGenres).map((g) => `blended with ${g.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()}`),
       song.mood,
       `${songBpm(song)} bpm`,
       `key of ${song.key}`,

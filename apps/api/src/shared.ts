@@ -20,4 +20,4 @@ export * from '@songmate/shared/src/lyrics-paste.ts';
 export { syllableCount } from '@songmate/shared/src/words.ts';
 export * from '@songmate/shared/src/tempo.ts';
 export * from '@songmate/shared/src/photos.ts';
-export { buildLines, newSong, relayoutSong, mockSongs, MOODS, GENRES, GENRE_GROUPS, LANGUAGES, RHYTHMS, INSTRUMENTS, GHAZAL_GENRES, STYLE_TEXT_MAX, cleanStyleText } from '@songmate/shared/src/mock.ts';
+export { buildLines, newSong, relayoutSong, mockSongs, MOODS, GENRES, GENRE_GROUPS, LANGUAGES, RHYTHMS, INSTRUMENTS, GHAZAL_GENRES, STYLE_TEXT_MAX, cleanStyleText, BLEND_MAX, cleanBlendGenres } from '@songmate/shared/src/mock.ts';

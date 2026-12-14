@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Pause, Play, SlidersHorizontal, Star, X } from "lucide-react";
-import type { Genre, Mood } from "@songmate/shared";
+import { BLEND_MAX, type Genre, type Mood } from "@songmate/shared";
 import { useStyleSamples } from "@/lib/data";
 import { count, LIMITS } from "@/lib/lyrics";
 import { cap, GENRE_LABEL } from "@/lib/songs";
@@ -82,25 +82,48 @@ function StyleBox({ value, onChange }: { value: string; onChange: (v: string) =>
 }
 
 /**
+ * Tapping a style adds it to the song or takes it off, up to 1 + BLEND_MAX styles: the first stays the
+ * main one (it sets the tempo, rhythm and singing), the others are mixed in. The last one can't be taken
+ * off; taking off the main one makes the next one main.
+ */
+export function pickStyle(form: Pick<CreateForm, "genre" | "blendGenres">, g: Genre): Pick<CreateForm, "genre" | "blendGenres"> | "full" | null {
+  const { genre, blendGenres: blend } = form;
+  if (g === genre) return blend.length ? { genre: blend[0], blendGenres: blend.slice(1) } : null;
+  if (blend.includes(g)) return { genre, blendGenres: blend.filter((b) => b !== g) };
+  return blend.length < BLEND_MAX ? { genre, blendGenres: [...blend, g] } : "full";
+}
+
+/** "Pop", "Pop with Sufi rock", "Pop with Sufi rock and Thumri". */
+const chosenWords = (chosen: Genre[]) =>
+  chosen.length < 2 ? GENRE_LABEL[chosen[0]] : `${GENRE_LABEL[chosen[0]]} with ${chosen.slice(1).map((g) => GENRE_LABEL[g]).join(" and ")}`;
+
+/**
  * "Style": the person's words for it, their pinned styles, and six suggested for the mood and language.
- * "All styles · customize" opens every style, to play, pin or hide.
+ * More than one can be picked (pickStyle). "All styles · customize" opens every style, to play, pin or hide.
  */
 export function StyleChooser({ form, onChange }: { form: CreateForm; onChange: (p: Partial<CreateForm>) => void }) {
   const samples = useStyleSamples().data;
   const prefs = useStylePrefs();
   const player = useSamplePlayer();
   const [open, setOpen] = useState(false);
+  const [full, setFull] = useState(false);
   const { genre, mood, language } = form;
+  const chosen = [genre, ...form.blendGenres];
   const { stop } = player;
 
   // Another mood has other samples. (Leaving the step removes the player, which stops it.)
   useEffect(() => stop, [mood, stop]);
 
   const pinned = prefs.pinned;
-  // The chosen style is always in view: first among the suggestions when it isn't pinned or suggested.
+  // The chosen styles are always in view: first among the suggestions when they aren't pinned or suggested.
   const suggested = suggestStyles(mood, language, [...pinned, ...prefs.hidden]);
-  const shown = pinned.includes(genre) || suggested.includes(genre) ? suggested : [genre, ...suggested.slice(0, SUGGESTED - 1)];
-  const pick = (g: Genre) => onChange({ genre: g });
+  const extra = chosen.filter((g) => !pinned.includes(g) && !suggested.includes(g));
+  const shown = [...extra, ...suggested.slice(0, Math.max(0, SUGGESTED - extra.length))];
+  const pick = (g: Genre) => {
+    const next = pickStyle(form, g);
+    setFull(next === "full");
+    if (next && next !== "full") onChange(next);
+  };
   const failed = player.failed && !open;
 
   return (
@@ -126,7 +149,7 @@ export function StyleChooser({ form, onChange }: { form: CreateForm; onChange: (
           <p className="mt-4 mb-2 text-[13px] text-muted">Your styles</p>
           <div role="group" aria-label="Your styles" className="flex flex-wrap gap-2">
             {pinned.map((g) => (
-              <StyleChip key={g} genre={g} on={g === genre} pinned url={samples?.[g]?.[mood]} mood={mood} player={player} onPick={() => pick(g)} />
+              <StyleChip key={g} genre={g} on={chosen.includes(g)} pinned url={samples?.[g]?.[mood]} mood={mood} player={player} onPick={() => pick(g)} />
             ))}
           </div>
         </>
@@ -136,15 +159,22 @@ export function StyleChooser({ form, onChange }: { form: CreateForm; onChange: (
       </p>
       <div role="group" aria-label="Suggested styles" className="flex flex-wrap gap-2">
         {shown.map((g) => (
-          <StyleChip key={g} genre={g} on={g === genre} url={samples?.[g]?.[mood]} mood={mood} player={player} onPick={() => pick(g)} />
+          <StyleChip key={g} genre={g} on={chosen.includes(g)} url={samples?.[g]?.[mood]} mood={mood} player={player} onPick={() => pick(g)} />
         ))}
       </div>
+      <p role="status" className={cx("mt-2.5 text-[13px]", full ? "font-semibold text-warning" : "text-muted")}>
+        {full
+          ? `Up to ${BLEND_MAX + 1} styles. Tap one to take it off first.`
+          : chosen.length > 1
+            ? `${chosenWords(chosen)}. ${GENRE_LABEL[genre]} leads.`
+            : `Tap more to mix up to ${BLEND_MAX + 1} styles.`}
+      </p>
       {failed && (
         <p role="status" className="mt-2 text-[13px] text-muted">
           That sample couldn&apos;t play. Try again soon.
         </p>
       )}
-      {open && <StyleSheet value={genre} mood={mood} samples={samples} player={player} onPick={pick} onClose={() => setOpen(false)} />}
+      {open && <StyleSheet chosen={chosen} full={full} mood={mood} samples={samples} player={player} onPick={pick} onClose={() => setOpen(false)} />}
     </section>
   );
 }

@@ -12,14 +12,15 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { MakePhotoVideoInput, Photo, PhotoVideo, PhotoVideoPlan, Song } from '../shared.ts';
+import type { MakePhotoVideoInput, Photo, PhotoVideo, PhotoVideoPlan, Song, VideoMotion, VideoTransition } from '../shared.ts';
 import type { Repo, StoredPhotoVideo } from '../repo.ts';
 import type { AudioStorage } from '../storage/storage.ts';
 import { HttpError, notFound } from '../errors.ts';
 import { ToolError, type Ffmpeg } from '../tools/audio.ts';
+import type { ClipMaker } from './clips.ts';
 import { renderMockTrack } from '../music/synth.ts';
 import { MAX_ZOOM, planVideo, type Span, type VideoPlan, type ZoomKey } from './plan.ts';
-import { lyricTrack, sparkle, titleCard, type Overlay } from './text.ts';
+import { DEDICATION_Y, dedicationCard, lyricTrack, sparkle, titleCard, type Overlay } from './text.ts';
 import { limiter, measureTouchUp, touchUpFilter, touchUpPreview } from './touchup.ts';
 
 export const VIDEO_W = 1080;
@@ -40,6 +41,10 @@ const FOCUS_Y = 0.4;
 const FLASH = '0xFFE3A8';
 const FLASH_OUT_S = 0.12;
 const FLASH_IN_S = 0.35;
+/** How long a crossfade or a slide takes (less when a photo shows for a very short time). */
+const BLEND_S = 0.7;
+/** A panning photo is shown this close, so there is room to move across it. */
+const PAN_ZOOM = 1.12;
 /** The title shows this long at the start (and, for a whole song, at the end). */
 const TITLE_S = 4;
 /** Sparkles and music bars come and go over this long. */
@@ -80,8 +85,11 @@ const spansEnvelope = (spans: Span[], v = 'T') =>
 
 /** Everything that goes into one video. */
 export interface VideoParts {
-  /** One per segment, in order; `touchUp` is touchUpFilter's fragment ('' for none). */
-  photos: { path: string; touchUp: string }[];
+  /**
+   * One per photo, in order; `touchUp` is touchUpFilter's fragment ('' for none). `clip`: the photo's AI
+   * clip made into a back-and-forth loop (pingPongArgs), shown in its place, looped for as long as it shows.
+   */
+  photos: { path: string; touchUp: string; clip?: string }[];
   plan: VideoPlan;
   out: string;
   audio?: { path: string };
@@ -90,12 +98,21 @@ export interface VideoParts {
   lyrics?: Overlay;
   /** The sparkle PNG, for choruses. */
   sparkle?: string;
+  /** Defaults to 'zoom' (the plan's zoom keys). 'animate' zooms the photos that have no clip. */
+  motion?: VideoMotion;
+  /** Defaults to 'flash'; one photo has none. */
+  transition?: VideoTransition;
+  /** One per gap between photos; overrides `transition`. */
+  transitions?: VideoTransition[];
+  /** The dedication strip (dedicationCard's PNG), at the top for the whole video. */
+  dedication?: string;
 }
 
 /**
  * ffmpeg arguments for the video. Each photo is touched up, cropped to fill 9:16 and zoomed by its
- * segment's keys toward FOCUS; one ends in a short warm flash and the next starts from it. Over the
- * photos, in order: music bars (music-only gaps), the lyrics, sparkles (choruses), the title. The song's
+ * segment's keys toward FOCUS (or panned, or still); between two photos, a short warm flash, a crossfade,
+ * a slide or a cut, each gap its own. Over the photos, in order: music bars (music-only gaps), the
+ * lyrics, the dedication, sparkles (choruses), the title. The song's
  * part plays under it; the picture and sound fade out at the end.
  */
 export function videoArgs(v: VideoParts): string[] {
@@ -109,24 +126,58 @@ export function videoArgs(v: VideoParts): string[] {
   };
 
   const last = plan.segments.length - 1;
+  const motion = v.motion === 'animate' ? 'zoom' : (v.motion ?? 'zoom');
+  // The transition into each photo after the first: its own, else the one for all, else a flash.
+  const gaps = plan.segments.slice(1).map((_, i) => v.transitions?.[i] ?? v.transition ?? 'flash');
+  const blends = (t: VideoTransition | undefined) => t === 'fade' || t === 'slide';
+  // A crossfade or slide overlaps two photos: the photo before it runs on by `xs` under the next one.
+  const xs = gaps.some(blends) ? Math.min(BLEND_S, ...plan.segments.map((s) => (s.endMs - s.startMs) / 2000)) : 0;
   const parts = plan.segments.map((s, i) => {
-    const ms = s.endMs - s.startMs;
+    const before = i > 0 ? gaps[i - 1] : undefined;
+    const after = i < last ? gaps[i] : undefined;
+    const ms = s.endMs - s.startMs + (blends(after) ? xs * 1000 : 0);
     const frames = Math.max(1, Math.round((ms / 1000) * FPS));
-    const k = input(['-protocol_whitelist', 'file', '-loop', '1', '-framerate', String(FPS), '-t', sec(ms), '-i', v.photos[s.photoIndex].path]);
-    const touch = v.photos[s.photoIndex].touchUp;
+    const own = Math.max(1, Math.round(((s.endMs - s.startMs) / 1000) * FPS));
+    const photo = v.photos[s.photoIndex];
+    const k = photo.clip
+      ? input(['-protocol_whitelist', 'file', '-stream_loop', '-1', '-t', sec(ms), '-i', photo.clip])
+      : input(['-protocol_whitelist', 'file', '-loop', '1', '-framerate', String(FPS), '-t', sec(ms), '-i', photo.path]);
+    const touch = photo.touchUp;
     const fades = [
-      i > 0 ? `fade=t=in:st=0:d=${FLASH_IN_S}:c=${FLASH}` : '',
-      i < last ? `fade=t=out:st=${(frames / FPS - FLASH_OUT_S).toFixed(3)}:d=${FLASH_OUT_S}:c=${FLASH}` : '',
+      before === 'flash' ? `fade=t=in:st=0:d=${FLASH_IN_S}:c=${FLASH}` : '',
+      after === 'flash' ? `fade=t=out:st=${(frames / FPS - FLASH_OUT_S).toFixed(3)}:d=${FLASH_OUT_S}:c=${FLASH}` : '',
     ].filter(Boolean);
-    // Scaled up 2x first so the slow zoom doesn't jitter.
-    filters.push(
-      `[${k}:v]${touch ? `${touch},` : ''}scale=${VIDEO_W * 2}:${VIDEO_H * 2}:force_original_aspect_ratio=increase,crop=${VIDEO_W * 2}:${VIDEO_H * 2},` +
-        `zoompan=z='${zoomExpr(s.zoom)}':x='(iw-iw/zoom)*${FOCUS_X}':y='(ih-ih/zoom)*${FOCUS_Y}':d=1:s=${VIDEO_W}x${VIDEO_H}:fps=${FPS},` +
-        `trim=end_frame=${frames},setsar=1${fades.map((f) => `,${f}`).join('')},scale=out_range=tv,format=yuv420p[p${i}]`,
-    );
+    // A clip moves by itself: it only fills 9:16 at the video's rate.
+    const clip = photo.clip ? `fps=${FPS},scale=${VIDEO_W}:${VIDEO_H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${VIDEO_W}:${VIDEO_H},setpts=PTS-STARTPTS,` : '';
+    const fill = `${touch ? `${touch},` : ''}scale=${VIDEO_W * 2}:${VIDEO_H * 2}:force_original_aspect_ratio=increase,crop=${VIDEO_W * 2}:${VIDEO_H * 2},`;
+    // Scaled up 2x first so the slow zoom or pan doesn't jitter. A pan goes across the photo, close enough
+    // to have room to move, one way and then the other.
+    const move =
+      motion === 'still'
+        ? `scale=${VIDEO_W}:${VIDEO_H},fps=${FPS},`
+        : motion === 'pan'
+          ? `zoompan=z='${PAN_ZOOM}':x='(iw-iw/zoom)*${i % 2 === 0 ? '' : '(1-'}min(1,on/${own})${i % 2 === 0 ? '' : ')'}':y='(ih-ih/zoom)*${FOCUS_Y}':d=1:s=${VIDEO_W}x${VIDEO_H}:fps=${FPS},`
+          : `zoompan=z='${zoomExpr(s.zoom)}':x='(iw-iw/zoom)*${FOCUS_X}':y='(ih-ih/zoom)*${FOCUS_Y}':d=1:s=${VIDEO_W}x${VIDEO_H}:fps=${FPS},`;
+    filters.push(`[${k}:v]${clip || `${fill}${move}`}trim=end_frame=${frames},setsar=1${fades.map((f) => `,${f}`).join('')},scale=out_range=tv,format=yuv420p,settb=1/${FPS}[p${i}]`);
     return `[p${i}]`;
   });
-  filters.push(`${parts.join('')}concat=n=${parts.length}:v=1:a=0[base]`);
+  if (!gaps.some(blends)) {
+    filters.push(`${parts.join('')}concat=n=${parts.length}:v=1:a=0[base]`);
+  } else {
+    // Photo by photo: a crossfade or slide starts where the plan changes photo and lasts `xs` (the photo
+    // before ran on by that much); a flash or cut joins the next photo on the end.
+    let acc = parts[0];
+    for (let i = 1; i < parts.length; i++) {
+      const out = i === last ? '[base]' : `[x${i}]`;
+      const t = gaps[i - 1];
+      filters.push(
+        blends(t)
+          ? `${acc}${parts[i]}xfade=transition=${t === 'fade' ? 'fade' : 'slideleft'}:duration=${xs.toFixed(3)}:offset=${sec(plan.segments[i - 1].endMs)}${out}`
+          : `${acc}${parts[i]}concat=n=2:v=1:a=0${out}`,
+      );
+      acc = out;
+    }
+  }
   let cur = '[base]';
   let step = 0;
   const over = (layer: string, at: string) => {
@@ -165,6 +216,12 @@ export function videoArgs(v: VideoParts): string[] {
     over('[lyrics]', `${v.lyrics.x}:${v.lyrics.y}`);
   }
 
+  if (v.dedication) {
+    const k = input(['-protocol_whitelist', 'file', '-loop', '1', '-framerate', String(FPS), '-t', sec(plan.durationMs), '-i', v.dedication]);
+    filters.push(`[${k}:v]format=rgba,fade=t=in:d=0.6:alpha=1[dedication]`);
+    over('[dedication]', `0:${DEDICATION_Y}`);
+  }
+
   if (v.sparkle && plan.chorus.length) {
     const k = input(['-protocol_whitelist', 'file', '-loop', '1', '-framerate', String(FPS), '-t', sec(plan.durationMs), '-i', v.sparkle]);
     // The sprite is tiny, so fading it by time pixel by pixel costs little.
@@ -194,10 +251,33 @@ export function videoArgs(v: VideoParts): string[] {
   return args;
 }
 
+/**
+ * ffmpeg arguments that turn a model's clip into a seamless loop: played forward, then backward, silent,
+ * at the video's rate and at most 540 px wide (the reverse holds every frame in memory).
+ */
+export function pingPongArgs(src: string, out: string): string[] {
+  return [
+    '-protocol_whitelist', 'file', '-i', src,
+    '-filter_complex', `[0:v]fps=${FPS},scale='min(540,iw)':-2,setsar=1,split[f][b];[b]reverse[r];[f][r]concat=n=2:v=1:a=0,format=yuv420p[v]`,
+    '-map', '[v]', '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-map_metadata', '-1', out,
+  ];
+}
+
+/** Where a photo's AI clip is kept: made once, used by every video of it after. */
+export const clipKey = (photoId: string) => `clips/${photoId}.mp4`;
+/** New AI clips one person can have made in an hour (each is a paid call). */
+const CLIPS_PER_HOUR = 24;
+/** Clips asked of the model at once. */
+const CLIPS_AT_ONCE = 4;
+
 export interface PhotoVideoDeps {
   repo: Repo;
   storage: AudioStorage;
   ffmpeg: Ffmpeg;
+  /** The video model for motion 'animate'; without one, those photos zoom. */
+  clips?: ClipMaker;
+  /** How long each clip is asked to be (VIDEO_CLIP_SECONDS); default 10. */
+  clipSeconds?: number;
 }
 
 const toPublic = ({ userId: _, ...v }: StoredPhotoVideo): PhotoVideo => v;
@@ -243,7 +323,7 @@ export class PhotoVideoMaker {
   async plan(userId: string, input: MakePhotoVideoInput): Promise<PhotoVideoPlan> {
     const { ids, song } = await this.sources(userId, input);
     const withMusic = !!(song?.audio?.full ?? song?.audio?.instrumental);
-    const plan = planVideo(ids.length, withMusic ? song : undefined, input.length ?? 'clip');
+    const plan = planVideo(ids.length, withMusic ? song : undefined, input.length ?? 'clip', input.range);
     return {
       startMs: plan.startMs,
       durationMs: plan.durationMs,
@@ -345,7 +425,7 @@ export class PhotoVideoMaker {
           await writeFile(audio.path, file.bytes);
         }
       }
-      const plan = planVideo(paths.length, audio ? song : undefined, input.length ?? 'clip');
+      const plan = planVideo(paths.length, audio ? song : undefined, input.length ?? 'clip', input.range);
       if (gone) return;
 
       // A photo that can't be measured is used as it is.
@@ -354,13 +434,45 @@ export class PhotoVideoMaker {
       for (const path of paths) touchUps.push(input.touchUp === false ? '' : await measureTouchUp(ffmpeg, path).then(touchUpFilter, () => ''));
       if (gone) return;
 
+      // Each photo's AI clip, as a back-and-forth loop: the one kept from before, or a new one.
+      const clips: (string | undefined)[] = [];
+      if (input.motion === 'animate') {
+        await save({ progress: 19, step: photos.length === 1 ? 'Bringing your picture to life' : 'Bringing your pictures to life' });
+        clips.push(...(await this.clips(v.userId, photos, dir, (done) => save({ progress: 19 + Math.round((done / photos.length) * 2) }))));
+      }
+      if (gone) return;
+      const still = input.motion === 'animate' && clips.some((c) => !c);
+
       // The words and title only go with the song they belong to.
-      const parts: VideoParts = { photos: paths.map((path, i) => ({ path, touchUp: touchUps[i] })), plan, out: join(dir, 'video.mp4'), audio };
+      const parts: VideoParts = {
+        photos: paths.map((path, i) => ({ path, touchUp: touchUps[i], clip: clips[i] })),
+        plan,
+        out: join(dir, 'video.mp4'),
+        audio,
+        motion: input.motion,
+        transition: input.transition,
+        transitions: input.transitions,
+      };
+      const serif = input.font === 'serif';
+      if (input.dedication) parts.dedication = await dedicationCard(input.dedication, dir, serif);
       if (audio && song) {
         await save({ progress: 22, step: input.lyrics === false ? 'Getting the title ready' : 'Writing the words on' });
         const title = song.title.trim();
         if (title) parts.title = { path: await titleCard(title, dir), again: (input.length ?? 'clip') === 'full' };
-        if (input.lyrics !== false) parts.lyrics = await lyricTrack(plan.lines, plan.durationMs, dir);
+        if (input.lyrics !== false) {
+          parts.lyrics = await lyricTrack(plan.lines, plan.durationMs, dir, {
+            font: input.font ?? 'sans',
+            color: input.textColor ?? 'gold',
+            effect: input.lyricEffect,
+            size: input.lyricSize,
+            place: input.lyricPlace,
+            back: input.lyricBack,
+            standOut: input.standOut,
+            standOutColor: input.standOutColor,
+            wordColors: input.wordColors,
+            dedication: !!parts.dedication,
+          });
+        }
         if (plan.chorus.length) parts.sparkle = await sparkle(dir);
       }
       if (gone) return;
@@ -372,7 +484,8 @@ export class PhotoVideoMaker {
 
       await save({ progress: 90, step: 'Saving the video' });
       const url = await storage.put(`videos/${v.id}.mp4`, await readFile(out), 'video/mp4', { userId: v.userId });
-      await save({ status: 'done', progress: 100, step: audio ? 'Done' : 'Done, without music', url, durationMs: plan.durationMs });
+      const step = [audio ? 'Done' : 'Done, without music', still ? (clips.some(Boolean) ? 'some pictures zoom instead of moving' : 'the pictures zoom: AI video could not be made just now') : ''].filter(Boolean).join('; ');
+      await save({ status: 'done', progress: 100, step, url, durationMs: plan.durationMs });
       // Deleted while it was saving: the file goes too.
       if (gone) await this.deleteFile(url);
     } catch (err) {
@@ -383,6 +496,48 @@ export class PhotoVideoMaker {
       clearInterval(beat);
       if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
     }
+  }
+
+  /**
+   * Each photo's clip as a back-and-forth loop in `dir`, or undefined for one without (no model, over the
+   * hourly limit, or the model failed). A clip made before is used again; a new one is kept for next time.
+   */
+  private async clips(userId: string, photos: Photo[], dir: string, onDone: (done: number) => Promise<unknown>): Promise<(string | undefined)[]> {
+    const { storage, ffmpeg, repo } = this.deps;
+    const seconds = this.deps.clipSeconds ?? 10;
+    const out: (string | undefined)[] = photos.map(() => undefined);
+    let done = 0;
+    let next = 0;
+    const one = async (i: number) => {
+      const p = photos[i];
+      try {
+        let bytes = (await storage.get(clipKey(p.id)))?.bytes;
+        if (!bytes && this.deps.clips) {
+          const used = await repo.countUse(`clips:${userId}`, 3_600_000);
+          if (used > CLIPS_PER_HOUR) return;
+          const file = await this.read(p.url);
+          if (!file) return;
+          bytes = await this.deps.clips.make({ image: file.bytes, mimeType: file.contentType, description: p.description, seconds });
+          await storage.put(clipKey(p.id), bytes, 'video/mp4', { userId });
+        }
+        if (!bytes) return;
+        const raw = join(dir, `clip-${i}.mp4`);
+        await writeFile(raw, bytes);
+        const loop = join(dir, `loop-${i}.mp4`);
+        await ffmpeg(pingPongArgs(raw, loop));
+        out[i] = loop;
+      } catch (err) {
+        console.warn(`[video] no clip for photo ${p.id}: ${err instanceof Error ? err.message : err}`);
+      } finally {
+        await onDone(++done).catch(() => {});
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(CLIPS_AT_ONCE, photos.length) }, async () => {
+        while (next < photos.length) await one(next++);
+      }),
+    );
+    return out;
   }
 
   /**

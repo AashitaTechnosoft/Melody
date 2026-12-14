@@ -1,6 +1,6 @@
 /** Test double for the AI: ready-made lyrics, no network. Never used by the server (it writes lyrics with the AI or returns an error). */
 import { firstBlock } from '../src/ai/service.ts';
-import type { AiService, CallImage, LyricsDraft, PhotoNotes, RawLine, SongVoicesGuess } from '../src/ai/service.ts';
+import type { AiService, CallImage, LyricsDraft, PhotoNotes, DesignScenesInput, RawLine, SceneDesign, SongVoicesGuess, WriteFromPhotosAiInput } from '../src/ai/service.ts';
 import type { TrickySpotInfo } from '../src/ai/prompts.ts';
 import { rulePlan } from '../src/coach.ts';
 import { buildLines, newSong, relayoutSong } from '../src/shared.ts';
@@ -99,6 +99,32 @@ export class MockAi implements AiService {
   async describePhoto(image: CallImage): Promise<string | null> {
     this.photosSeen.push(image);
     return this.photoNote;
+  }
+
+  /** What writeFromPhotos answers (tests set it), and what each call was given. */
+  photoIdea = 'Rain on the platform, chai going cold, and you waving from the window.';
+  ideasAsked: WriteFromPhotosAiInput[] = [];
+
+  async writeFromPhotos(input: WriteFromPhotosAiInput): Promise<string> {
+    this.ideasAsked.push(input);
+    return this.photoIdea;
+  }
+
+  /** The scene requests designScenes was given. */
+  scenesAsked: DesignScenesInput[] = [];
+
+  async designScenes(input: DesignScenesInput): Promise<SceneDesign[]> {
+    this.scenesAsked.push(input);
+    const motifs = ['rain', 'sea', 'city', 'moon'] as const;
+    return Array.from({ length: input.count }, (_, i) => ({
+      label: `Part ${i + 1}`,
+      caption: `Scene ${i + 1} of ${input.title}`,
+      imagePrompt: `A quiet street at dusk, scene ${i + 1}`,
+      sky: ['#1b2a4a', '#7a4b8c', '#f2a65a'],
+      glow: '#ffd27f',
+      time: i % 2 ? 'night' : 'dusk',
+      motif: motifs[i % motifs.length],
+    }));
   }
 
   /** The photo notes each lyric and shayari request came with, newest last. */

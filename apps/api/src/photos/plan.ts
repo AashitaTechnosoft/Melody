@@ -6,7 +6,7 @@
  * Song times are in ms from the song's start; everything in a VideoPlan except its startMs is in ms from
  * the clip's start ("clip time"), and zoom keys are in ms from their photo's start.
  */
-import type { LyricLine, SectionKind, Song, VideoLength } from '../shared.ts';
+import { VIDEO_RANGE_MIN_MS, type LyricLine, type SectionKind, type Song, type VideoLength, type VideoRange } from '../shared.ts';
 
 /** Each photo without a song. */
 export const PHOTO_MS = 3500;
@@ -151,11 +151,11 @@ const NAMES: Record<SectionKind, string> = { intro: 'Intro', verse: 'Verse', pre
 
 /**
  * Plans the video. Without a song (or its music) each photo shows PHOTO_MS in silence. With one, the
- * clip is the whole song ('full') or about SONG_CLIP_MS from just before the first chorus ('clip'), and
- * the photos change on the starts of the song's parts where one is near an equal share, else on a line
+ * clip is the whole song ('full'), about SONG_CLIP_MS from just before the first chorus ('clip'), or the
+ * part the person picked ('custom', `range` in song time; without one, as 'clip'), and the photos change on the starts of the song's parts where one is near an equal share, else on a line
  * start, so a photo changes with the song rather than mid-line.
  */
-export function planVideo(photos: number, song?: SongLike, length: VideoLength = 'clip'): VideoPlan {
+export function planVideo(photos: number, song?: SongLike, length: VideoLength = 'clip', range?: VideoRange): VideoPlan {
   const n = Math.max(0, Math.floor(photos));
   if (!song) {
     const segments = Array.from({ length: n }, (_, i) => {
@@ -167,7 +167,7 @@ export function planVideo(photos: number, song?: SongLike, length: VideoLength =
   }
 
   const lines = sungLines(song);
-  const { startMs, durationMs } = clipWindow(n, song, lines, length);
+  const { startMs, durationMs } = clipWindow(n, song, lines, length, range);
   const parts = songParts(song);
   const labels = partLabels(parts);
   // The parts in clip time (they may run before 0 or past the end).
@@ -204,13 +204,20 @@ export function planVideo(photos: number, song?: SongLike, length: VideoLength =
 }
 
 /**
- * The part of the song the video plays. 'full': all of it. 'clip': from just before the first chorus line
- * (else the first line), up to SONG_CLIP_MS, ending just after a line near the SONG_CLIP_MS mark when one
- * ends there. Either way, long enough to give every photo MIN_PHOTO_MS (the video runs on in silence).
+ * The part of the song the video plays. 'full': all of it. 'custom': the picked range, kept inside the song
+ * and at least VIDEO_RANGE_MIN_MS. 'clip': from just before the first chorus line (else the first line), up
+ * to SONG_CLIP_MS, ending just after a line near the SONG_CLIP_MS mark when one ends there. Whichever,
+ * long enough to give every photo MIN_PHOTO_MS (the video runs on in silence).
  */
-function clipWindow(photos: number, song: SongLike, lines: LyricLine[], length: VideoLength) {
+function clipWindow(photos: number, song: SongLike, lines: LyricLine[], length: VideoLength, range?: VideoRange) {
   const least = photos * MIN_PHOTO_MS;
   if (length === 'full') return { startMs: 0, durationMs: Math.max(least, song.durationMs) };
+  if (length === 'custom' && range) {
+    const shortest = Math.min(VIDEO_RANGE_MIN_MS, song.durationMs);
+    const startMs = Math.round(clamp(range.startMs, 0, song.durationMs - shortest));
+    const endMs = Math.round(clamp(range.endMs, startMs + shortest, song.durationMs));
+    return { startMs, durationMs: Math.max(least, endMs - startMs) };
+  }
   const first = lines.find((l) => l.section === 'chorus') ?? lines[0];
   const startMs = Math.max(0, Math.min(song.durationMs, (first?.startMs ?? 0) - LEAD_MS));
   const left = song.durationMs - startMs;

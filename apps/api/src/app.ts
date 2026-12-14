@@ -4,7 +4,7 @@ import type { Context } from 'hono';
 import { cors } from 'hono/cors';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
-import { bestTranspose, buildLines, fitLyrics, HISTORY_PAGE_SIZE, keptWords, lyricsPlainText, newSong, relayoutSong, scoreTake, SHAYARI_LIMITS, songBpm, tidyLyrics, transposeKey } from './shared.ts';
+import { bestTranspose, buildLines, cleanBlendGenres, fitLyrics, HISTORY_PAGE_SIZE, keptWords, lyricsPlainText, newSong, relayoutSong, scoreTake, SHAYARI_LIMITS, songBpm, tidyLyrics, transposeKey } from './shared.ts';
 import type { CreateSongInput, Exercise, Generation, GenerationKind, Photo, ProgressPoint, Song, SongPhotos, VoiceKind, VoiceProfile } from './shared.ts';
 import { PHOTO_LIMITS } from './shared.ts';
 import type { Config } from './config.ts';
@@ -40,7 +40,8 @@ import type { CatalogService } from './catalog/service.ts';
 import { toolRoutes } from './tools/routes.ts';
 import type { ToolRunner } from './tools/runner.ts';
 import { listVoices } from './tools/voices.ts';
-import { photoRoutes } from './photos/routes.ts';
+import { MAX_PHOTOS_PER_USER, photoRoutes } from './photos/routes.ts';
+import { makePictures, type Painter } from './photos/pictures.ts';
 import type { PhotoVideoMaker } from './photos/videos.ts';
 import {
   ArchiveBodySchema,
@@ -72,6 +73,8 @@ import {
   PasskeyVerifyBodySchema,
   SongPartsBodySchema,
   SongPhotosBodySchema,
+  AddSongPhotosBodySchema,
+  SongPicturesBodySchema,
   SongPictureBodySchema,
   SuggestLyricsBodySchema,
   TidyLyricsBodySchema,
@@ -124,6 +127,8 @@ export interface AppDeps {
   passkeyOrigins?: string[];
   /** Slideshow videos from photos (ffmpeg). Unset: POST /api/photo-videos answers 503. */
   photoVideos?: PhotoVideoMaker;
+  /** Paints the pictures made from a song's lyrics (an image model). Unset: they are drawn from the AI's design. */
+  painter?: Painter;
   /** Sends sign-in codes by email (email-code.ts loadMailer). Unset: no email codes, and their routes answer 404. */
   mailer?: Mailer;
 }
@@ -144,6 +149,8 @@ const MAX_BODY_BYTES = 5 * 1024 * 1024;
 const MAX_IDEA_BYTES = 256 * 1024;
 /** A song picture's design draft, as JSON (photos stay on the device). */
 const MAX_SONG_PICTURE_BYTES = 16 * 1024;
+/** Times one person can have pictures made from lyrics in an hour (each makes up to PHOTO_LIMITS.picturesMax). */
+const PICTURES_PER_HOUR = 10;
 /** POST /api/coach/plan: many small objects cost far more memory parsed than sent, and a real plan request is small. */
 const MAX_PLAN_BODY_BYTES = 512 * 1024;
 const COACH_PLAN_PATH = /^\/api\/coach\/plan\/?$/;
@@ -1057,6 +1064,11 @@ export function createApp(deps: AppDeps) {
     }
     const { lines, ...fields } = patch;
     let next: Song = { ...song, ...fields };
+    // A new main style that was mixed in stops being mixed in.
+    if (next.blendGenres?.length) {
+      const blend = cleanBlendGenres(next.genre, next.blendGenres);
+      next = blend.length ? { ...next, blendGenres: blend } : (({ blendGenres: _, ...rest }) => rest)(next);
+    }
     // A new tempo or genre keeps the song inside the genre's tempo range (catalog songs keep their own).
     // Only on a real change: clients send the whole song back, and an older song saved out of range
     // must not lose its audio to a rename.
@@ -1132,6 +1144,61 @@ export function createApp(deps: AppDeps) {
     const saved = await repo.setSongPhotos(uid(c), song.id, { ...song.photos, background });
     if (!saved) throw notFound('Song', song.id);
     return c.json(await jobs.settle(uid(c), saved));
+  });
+
+  // Photos added to a song after it was made, for its video: the person's own, at the end of the list.
+  app.post('/api/songs/:id/photos', async (c) => {
+    sharedGuestSongs(c);
+    const { photoIds } = await body(c, AddSongPhotosBodySchema);
+    const song = await getSongOr404(c, c.req.param('id'));
+    const list = song.photos?.list ?? [];
+    const fresh = photoIds.filter((id) => !list.some((p) => p.id === id));
+    const found = await repo.getPhotos(uid(c), fresh);
+    if (found.length !== fresh.length) throw new HttpError(404, 'not_found', 'One of these photos was deleted. Add it again.');
+    if (list.length + found.length > PHOTO_LIMITS.videoMax) {
+      throw new HttpError(409, 'too_many_photos', `A song keeps at most ${PHOTO_LIMITS.videoMax} photos. Remove some first.`);
+    }
+    const added = fresh.map((id) => found.find((p) => p.id === id)!).map(({ id, url, width, height }) => ({ id, url, width, height }));
+    const saved = await repo.setSongPhotos(uid(c), song.id, { list: [...list, ...added], background: song.photos?.background ?? null });
+    if (!saved) throw notFound('Song', song.id);
+    return c.json(await jobs.settle(uid(c), saved));
+  });
+
+  // A photo taken off the song (and from behind its lyrics). The photo itself stays among the person's photos.
+  app.delete('/api/songs/:id/photos/:photoId', async (c) => {
+    sharedGuestSongs(c);
+    const song = await getSongOr404(c, c.req.param('id'));
+    const photoId = c.req.param('photoId');
+    const list = song.photos?.list ?? [];
+    if (!list.some((p) => p.id === photoId)) throw notFound('Photo', photoId);
+    const background = song.photos?.background === photoId ? null : (song.photos?.background ?? null);
+    const saved = await repo.setSongPhotos(uid(c), song.id, { list: list.filter((p) => p.id !== photoId), background });
+    if (!saved) throw notFound('Song', song.id);
+    return c.json(await jobs.settle(uid(c), saved));
+  });
+
+  // Pictures made from the song's lyrics (pictures.ts), added to its photos: for a video of a song made without any.
+  app.post('/api/songs/:id/pictures', async (c) => {
+    sharedGuestSongs(c);
+    const { count } = await body(c, SongPicturesBodySchema);
+    const song = await getSongOr404(c, c.req.param('id'));
+    if (!song.lines.some((l) => l.text.trim())) throw new HttpError(409, 'no_lyrics', 'This song has no lyrics to make pictures from.');
+    const room = PHOTO_LIMITS.videoMax - (song.photos?.list.length ?? 0);
+    if (room <= 0) throw new HttpError(409, 'too_many_photos', `A song keeps at most ${PHOTO_LIMITS.videoMax} photos. Remove some first.`);
+    const n = Math.min(count ?? 3, PHOTO_LIMITS.picturesMax, room);
+    if ((await repo.countPhotos(uid(c))) + n > MAX_PHOTOS_PER_USER) {
+      throw new HttpError(409, 'too_many_photos', `You have ${MAX_PHOTOS_PER_USER} photos, the most we keep. Delete some you no longer need.`);
+    }
+    const used = await repo.countUse(`pictures:${createHash('sha256').update(uid(c)).digest('hex')}`, 3_600_000);
+    if (used > PICTURES_PER_HOUR) throw new HttpError(429, 'too_many_requests', 'You made a lot of pictures in the last hour. Please try again a little later.');
+
+    const made = await makePictures({ ai, painter: deps.painter, store: storeAudio, savePhoto: (u, p) => repo.savePhoto(u, p) }, uid(c), song, n);
+    // Read again: the song may have changed while the pictures were made.
+    const now = (await repo.getSong(uid(c), song.id)) ?? song;
+    const list = [...(now.photos?.list ?? []), ...made.added].slice(0, PHOTO_LIMITS.videoMax);
+    const saved = await repo.setSongPhotos(uid(c), song.id, { list, background: now.photos?.background ?? null });
+    if (!saved) throw notFound('Song', song.id);
+    return c.json({ song: await jobs.settle(uid(c), saved), added: made.added, painted: made.painted });
   });
 
   app.post('/api/songs/:id/regenerate-section', async (c) => {

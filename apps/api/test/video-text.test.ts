@@ -1,12 +1,12 @@
 /** The text drawn for photo videos (src/photos/text.ts): the title card, the sparkle and the lyric track. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
-import { LYRIC_H, LYRIC_W, LEAD_MS, HOLD_MS, lyricTrack, scriptOf, sparkle, titleCard } from '../src/photos/text.ts';
-import type { LyricLine } from '../src/shared.ts';
+import { DEDICATION_H, DEDICATION_Y, LYRIC_H, LYRIC_W, LYRIC_Y, LEAD_MS, HOLD_MS, dedicationCard, dedicationLine, lyricTrack, lyricY, scriptOf, sparkle, titleCard, type LyricStyle } from '../src/photos/text.ts';
+import { wordKey, type LyricLine } from '../src/shared.ts';
 
 const withDir = async (run: (dir: string) => Promise<void>) => {
   const dir = mkdtempSync(join(tmpdir(), 'video-text-'));
@@ -202,5 +202,182 @@ test('a long line wraps and stays inside the frame', async () => {
     assert.equal(edge, 0);
     const rows = Array.from({ length: p.h }, (_, y) => count(p, isWhite, y, y + 1) > 0);
     assert.equal(rows.filter((on, y) => on && !rows[y - 1]).length, 2);
+  });
+});
+
+const isSky = (d: Uint8ClampedArray, k: number) => d[k + 3] > 200 && d[k + 2] > 200 && d[k + 2] - d[k] > 40;
+
+test('sung words take the chosen colour instead of gold', async () => {
+  await withDir(async (dir) => {
+    const o = await lyricTrack([line('hold me close tonight', 1000, 5000)], 6000, dir, { font: 'sans', color: 'sky' });
+    const stills = readTrack(o!.inputArgs[o!.inputArgs.indexOf('-i') + 1]).filter((t) => !t.file.endsWith('lyric-blank.png'));
+    const last = await pixels(stills.at(-1)!.file);
+    assert.ok(count(last, isSky) > 500, `${count(last, isSky)} sky pixels`);
+    assert.equal(count(last, isGold), 0);
+  });
+});
+
+test('white lyrics: the words still to come are dimmed, so the singing shows', async () => {
+  await withDir(async (dir) => {
+    const o = await lyricTrack([line('hold me close tonight', 1000, 5000)], 6000, dir, { font: 'sans', color: 'white' });
+    const stills = readTrack(o!.inputArgs[o!.inputArgs.indexOf('-i') + 1]).filter((t) => !t.file.endsWith('lyric-blank.png'));
+    const first = await pixels(stills[0].file);
+    const last = await pixels(stills.at(-1)!.file);
+    assert.ok(count(last, isWhite) > count(first, isWhite) * 2, `${count(first, isWhite)} → ${count(last, isWhite)} white`);
+  });
+});
+
+test('the serif face draws the lyrics differently from the sans', async () => {
+  await withDir(async (dir) => {
+    const shapes: number[] = [];
+    for (const font of ['sans', 'serif'] as const) {
+      const sub = join(dir, font);
+      mkdirSync(sub);
+      const o = await lyricTrack([line('Evening drives by the sea', 1000, 5000)], 6000, sub, { font, color: 'gold' });
+      const stills = readTrack(o!.inputArgs[o!.inputArgs.indexOf('-i') + 1]).filter((t) => !t.file.endsWith('lyric-blank.png'));
+      shapes.push(count(await pixels(stills[0].file), isWhite));
+    }
+    assert.notEqual(shapes[0], shapes[1]);
+  });
+});
+
+/** The stills of one line drawn with `style`, in order (blanks left out). */
+async function stillsOf(l: LyricLine, style: Partial<LyricStyle>, dir: string, total = 6000) {
+  const o = await lyricTrack([l], total, dir, { font: 'sans', color: 'gold', ...style });
+  return readTrack(o!.inputArgs[o!.inputArgs.indexOf('-i') + 1]).filter((t) => !t.file.endsWith('lyric-blank.png'));
+}
+const isRose = (d: Uint8ClampedArray, k: number) => d[k + 3] > 200 && d[k] > 220 && d[k + 1] < 200 && d[k + 2] > 130 && d[k] - d[k + 1] > 50;
+/** The band: dark, see-through. */
+const isBand = (d: Uint8ClampedArray, k: number) => d[k + 3] > 80 && d[k + 3] < 130 && d[k] < 30 && d[k + 1] < 30 && d[k + 2] < 30;
+/** Rows [first, last] that have a pixel passing `is`. */
+function rowsOf(p: Px, is: (d: Uint8ClampedArray, k: number) => boolean): [number, number] {
+  let first = -1;
+  let last = -1;
+  for (let y = 0; y < p.h; y++) if (count(p, is, y, y + 1)) [first, last] = [first < 0 ? y : first, y];
+  return [first, last];
+}
+
+test('the lyrics go at the bottom, in the middle, or at the top below a dedication', async () => {
+  assert.equal(lyricY('bottom'), LYRIC_Y);
+  assert.equal(lyricY('middle'), (1920 - LYRIC_H) / 2);
+  assert.ok(lyricY('top') < lyricY('middle'));
+  assert.ok(lyricY('top', true) >= DEDICATION_Y + DEDICATION_H - 40);
+  await withDir(async (dir) => {
+    const o = await lyricTrack([line('hold me close', 1000, 3000)], 4000, dir, { font: 'sans', color: 'gold', place: 'middle' });
+    assert.equal(o!.y, lyricY('middle'));
+  });
+});
+
+test('appear: words show only as they are sung', async () => {
+  await withDir(async (dir) => {
+    const stills = await stillsOf(line('hold me close tonight', 1000, 5000), { effect: 'reveal' }, dir);
+    assert.equal(stills.length, 5);
+    const ps = await Promise.all(stills.map((s) => pixels(s.file)));
+    assert.equal(count(ps[0], isWhite) + count(ps[0], isGold), 0, 'nothing before the first word');
+    for (const p of ps) assert.equal(count(p, isWhite), 0, 'no word waits in white');
+    for (let i = 1; i < ps.length; i++) assert.ok(count(ps[i], isGold) > count(ps[i - 1], isGold));
+  });
+});
+
+test('whole line: one still, every word in the sung colour', async () => {
+  await withDir(async (dir) => {
+    const stills = await stillsOf(line('hold me close tonight', 1000, 5000), { effect: 'line' }, dir);
+    assert.equal(stills.length, 1);
+    const p = await pixels(stills[0].file);
+    assert.equal(count(p, isWhite), 0);
+    assert.ok(count(p, isGold) > 1000);
+  });
+});
+
+test('pop: the word being sung is larger, and settles when the line ends', async () => {
+  await withDir(async (dir) => {
+    const stills = await stillsOf(line('hold me close tonight', 1000, 5000), { effect: 'pop' }, dir);
+    // None sung, then each word popped as it is sung, then all sung and none popped after the line.
+    assert.equal(stills.length, 6);
+    const [popped, settled] = await Promise.all([pixels(stills[4].file), pixels(stills[5].file)]);
+    assert.ok(count(popped, isGold) > count(settled, isGold) * 1.05, `${count(popped, isGold)} vs ${count(settled, isGold)}`);
+    const [a, b] = [rowsOf(popped, isGold), rowsOf(settled, isGold)];
+    assert.ok(a[1] - a[0] > b[1] - b[0], 'the popped word is taller');
+  });
+});
+
+test('size: large lyrics are bigger than small ones', async () => {
+  await withDir(async (dir) => {
+    const ink: number[] = [];
+    for (const size of ['small', 'large'] as const) {
+      const sub = join(dir, size);
+      mkdirSync(sub);
+      const stills = await stillsOf(line('hold me', 1000, 3000), { size }, sub);
+      ink.push(count(await pixels(stills[0].file), isWhite));
+    }
+    assert.ok(ink[1] > ink[0] * 1.8, ink.join(' vs '));
+  });
+});
+
+test('shadow only: no dark band behind the words', async () => {
+  await withDir(async (dir) => {
+    const band: number[] = [];
+    for (const back of ['band', 'shadow'] as const) {
+      const sub = join(dir, back);
+      mkdirSync(sub);
+      const stills = await stillsOf(line('hold me close tonight', 1000, 5000), { back }, sub);
+      const p = await pixels(stills[0].file);
+      band.push(count(p, isBand));
+      assert.ok(count(p, isWhite) > 500, `${back}: the words are drawn`);
+    }
+    assert.ok(band[0] > 20_000 && band[1] < band[0] / 10, band.join(' vs '));
+  });
+});
+
+test('a part that stands out: larger, sung in its own colour', async () => {
+  await withDir(async (dir) => {
+    const plain = line('hold me close', 1000, 3000);
+    const out = line('hold me close', 5000, 7000);
+    const o = await lyricTrack([plain, out], 9000, dir, { font: 'sans', color: 'gold', standOut: [out.id], standOutColor: 'rose' });
+    const stills = readTrack(o!.inputArgs[o!.inputArgs.indexOf('-i') + 1]).filter((t) => !t.file.endsWith('lyric-blank.png'));
+    // Three words each: stills 0..3 are the plain line, 4..7 the one that stands out.
+    assert.equal(stills.length, 8);
+    const [first, firstAll, second, secondAll] = await Promise.all([0, 3, 4, 7].map((i) => pixels(stills[i].file)));
+    // Gold has little blue; rose has much.
+    const isDeepGold = (d: Uint8ClampedArray, k: number) => isGold(d, k) && d[k + 2] < 150;
+    assert.ok(count(firstAll, isDeepGold) > 500 && count(firstAll, isRose) === 0, `${count(firstAll, isDeepGold)} gold, ${count(firstAll, isRose)} rose`);
+    assert.ok(count(secondAll, isRose) > 500 && count(secondAll, isDeepGold) === 0, `${count(secondAll, isRose)} rose, ${count(secondAll, isDeepGold)} gold`);
+    assert.ok(count(second, isWhite) > count(first, isWhite) * 1.25, 'larger');
+  });
+});
+
+test('a coloured word shows in its colour before and as it is sung', async () => {
+  await withDir(async (dir) => {
+    const l = line('hold me close tonight', 1000, 5000);
+    const stills = await stillsOf(l, { wordColors: { [wordKey(l.id, 2)]: 'sky' }, color: 'gold' }, dir);
+    const [before, after] = await Promise.all([pixels(stills[0].file), pixels(stills.at(-1)!.file)]);
+    assert.ok(count(before, isSky) > 300, 'sky before it is sung');
+    assert.equal(count(before, isGold), 0);
+    assert.ok(count(after, isSky) > 300, 'still sky once sung');
+    // Other words are not touched.
+    const sub = join(dir, 'other');
+    mkdirSync(sub);
+    const other = await stillsOf({ ...l, id: 'other' }, { wordColors: { [wordKey(l.id, 2)]: 'sky' } }, sub);
+    assert.equal(count(await pixels(other[0].file), isSky), 0);
+  });
+});
+
+test('the dedication line: For and From, either alone, or nothing', () => {
+  assert.equal(dedicationLine({ to: 'Maa', from: 'Kirtika' }), 'For Maa · from Kirtika');
+  assert.equal(dedicationLine({ to: ' Maa ' }), 'For Maa');
+  assert.equal(dedicationLine({ from: 'Kirtika' }), 'From Kirtika');
+  assert.equal(dedicationLine({ to: ' ', from: '' }), '');
+});
+
+test('the dedication card: words across the top strip, on a clear frame; none when empty', async () => {
+  await withDir(async (dir) => {
+    assert.equal(await dedicationCard({ to: '', message: '  ' }, dir), undefined);
+    const path = await dedicationCard({ to: 'माँ', from: 'Kirtika', message: 'Happy birthday, with all my love' }, dir);
+    const p = await pixels(path!);
+    assert.deepEqual([p.w, p.h], [LYRIC_W, DEDICATION_H]);
+    assert.ok(count(p, (d, k) => d[k + 3] > 200 && d[k] > 200) > 1000, 'the words are drawn');
+    // Clear at the corners, so the photo shows around the words.
+    assert.equal(alphaAt(p, 2, 2), 0);
+    assert.equal(alphaAt(p, p.w - 3, p.h - 3), 0);
   });
 });

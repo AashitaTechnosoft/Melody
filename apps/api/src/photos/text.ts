@@ -12,16 +12,38 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCanvas, GlobalFonts, type Canvas, type SKRSContext2D } from '@napi-rs/canvas';
 import { wordTimings } from '@songmate/shared/src/words.ts';
-import type { LyricLine } from '../shared.ts';
+import {
+  dedicationLine,
+  LYRIC_POP_SCALE,
+  LYRIC_SIZE_SCALE,
+  LYRIC_STAND_OUT,
+  VIDEO_TEXT_COLORS,
+  wordKey,
+  type LyricBack,
+  type LyricEffect,
+  type LyricLine,
+  type LyricPlace,
+  type LyricSize,
+  type VideoDedication,
+  type VideoFont,
+  type VideoTextColor,
+} from '../shared.ts';
 
 const W = 1080;
 const H = 1920;
 
-/** The lyric band image: a lower third of the frame, with room around the text for its soft edges. */
+/** The lyric band image: a strip across the frame, with room around the text for its soft edges. */
 export const LYRIC_W = W;
 export const LYRIC_H = 360;
 export const LYRIC_X = 0;
 export const LYRIC_Y = H - LYRIC_H - 180;
+
+/** Where the lyric band goes for each place: at the top it stays below the dedication when there is one. */
+export function lyricY(place: LyricPlace = 'bottom', dedication = false): number {
+  if (place === 'middle') return Math.round((H - LYRIC_H) / 2);
+  if (place === 'top') return dedication ? DEDICATION_Y + DEDICATION_H - 40 : 170;
+  return LYRIC_Y;
+}
 
 /** A line shows this long before it is sung, and stays this long after (unless the next one comes first). */
 export const LEAD_MS = 250;
@@ -209,11 +231,11 @@ export async function sparkle(dir: string): Promise<string> {
 
 // ---- Lyrics ----
 
-/** A line laid out in the band: each word's place, in the order they are sung. */
+/** A line laid out in the band: each word's place and width, in the order they are sung. */
 interface Layout {
   px: number;
   font: string;
-  words: { text: string; x: number; baseline: number; rtl: boolean }[];
+  words: { text: string; x: number; w: number; baseline: number; rtl: boolean }[];
   band: { x: number; y: number; w: number; h: number };
 }
 
@@ -233,12 +255,18 @@ function visualOrder(rtlFlags: boolean[], rtlRow: boolean): number[] {
   return (rtlRow ? runs.reverse() : runs).flatMap((r) => (rtlRow ? r : [...r].reverse()));
 }
 
-function layoutLine(g: SKRSContext2D, text: string, words: string[]): Layout {
+/**
+ * The line's words in rows in the band. `scale` sizes the text against medium; `pop` leaves room for the
+ * word being sung to grow.
+ */
+function layoutLine(g: SKRSContext2D, text: string, words: string[], serif = false, scale = 1, pop = false): Layout {
   const rtlLine = isRtl(text);
-  const font = (px: number) => fontFor(text, px);
-  const { px, rows } = fit(g, words, TEXT_MAX_W, { max: 60, oneMin: 50, min: 40 }, font);
+  const font = (px: number) => fontFor(text, px, serif);
+  // With 'pop' each word keeps room on both sides to grow into, so a grown word never touches the next.
+  const maxW = pop ? TEXT_MAX_W / LYRIC_POP_SCALE : TEXT_MAX_W;
+  const { px, rows } = fit(g, words, maxW, { max: 60 * scale, oneMin: 50 * scale, min: 40 * scale }, font);
   g.font = font(px);
-  const space = g.measureText(' ').width;
+  const space = g.measureText(' ').width * (pop ? 1.2 : 1);
   const lineH = px * 1.5;
   const blockH = rows.length * lineH;
   const top = (LYRIC_H - blockH) / 2;
@@ -246,50 +274,130 @@ function layoutLine(g: SKRSContext2D, text: string, words: string[]): Layout {
   let maxRow = 0;
   rows.forEach((row, r) => {
     const widths = row.map((w) => g.measureText(w).width);
-    const rowW = widths.reduce((a, b) => a + b, 0) + space * (row.length - 1);
+    const grow = widths.map((w) => (pop ? (w * (LYRIC_POP_SCALE - 1)) / 2 : 0));
+    const rowW = widths.reduce((a, b, i) => a + b + 2 * grow[i], 0) + space * (row.length - 1);
     maxRow = Math.max(maxRow, rowW);
     // A word without letters (a dash, a number) goes with the line.
     const flags = row.map((w) => (/\p{L}/u.test(w) ? isRtl(w) : rtlLine));
     let x = (W - rowW) / 2;
     const at: number[] = [];
     for (const i of visualOrder(flags, rtlLine)) {
-      at[i] = x;
-      x += widths[i] + space;
+      at[i] = x + grow[i];
+      x += widths[i] + 2 * grow[i] + space;
     }
     const baseline = top + r * lineH + px * 1.08;
-    row.forEach((w, i) => placed.push({ text: w, x: at[i], baseline, rtl: flags[i] }));
+    row.forEach((w, i) => placed.push({ text: w, x: at[i], w: widths[i], baseline, rtl: flags[i] }));
   });
   const bw = maxRow + 2 * PAD_X;
   const bh = blockH + 2 * PAD_Y - px * 0.2;
   return { px, font: g.font, words: placed, band: { x: (W - bw) / 2, y: (LYRIC_H - bh) / 2, w: bw, h: bh } };
 }
 
-/** One still of a line: its band, the first `gold` words in gold, the rest in white. */
-function drawLine(g: SKRSContext2D, l: Layout, gold: number): void {
+/** The look of the lyrics, as the person set it in the studio. */
+export interface LyricStyle {
+  font: VideoFont;
+  /** The colour a word turns as it is sung. */
+  color: VideoTextColor;
+  effect?: LyricEffect;
+  size?: LyricSize;
+  place?: LyricPlace;
+  back?: LyricBack;
+  /** Lines (by id) that stand out: larger, sung in `standOutColor`, glowing. */
+  standOut?: readonly string[];
+  standOutColor?: VideoTextColor;
+  /** Words with their own colour, by wordKey(line id, word index). */
+  wordColors?: Readonly<Record<string, VideoTextColor>>;
+  /** A dedication is at the top (lyrics placed at the top go below it). */
+  dedication?: boolean;
+}
+const DEFAULT_STYLE: LyricStyle = { font: 'sans', color: 'gold' };
+
+/** How one line is drawn: its effect, sung colour, glow, behind, and each word's own colour if it has one. */
+interface Look {
+  effect: LyricEffect;
+  color: VideoTextColor;
+  back: LyricBack;
+  /** A line that stands out: its sung words glow in their colour. */
+  glow: boolean;
+  /** By word index. */
+  marks: (VideoTextColor | undefined)[];
+}
+
+const rgba = (hex: string, a: number) => {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+};
+
+/**
+ * One still of a line: its band (or none), the first `sung` words sung (all of them with the 'line'
+ * effect), the rest white (dimmed when the sung colour is white itself, so the singing still shows; not
+ * drawn yet with 'reveal'). A word with its own colour always shows in it. `popped`: the word being sung,
+ * drawn larger; -1 for none.
+ */
+function drawLine(g: SKRSContext2D, l: Layout, look: Look, sung: number, popped = -1): void {
   g.clearRect(0, 0, LYRIC_W, LYRIC_H);
   const { x, y, w, h } = l.band;
-  g.save();
-  g.shadowColor = 'rgba(8, 6, 14, 0.42)';
-  g.shadowBlur = 26;
-  g.fillStyle = 'rgba(8, 6, 14, 0.42)';
-  g.beginPath();
-  g.roundRect(x, y, w, h, Math.min(30, h / 2));
-  g.fill();
-  g.restore();
+  if (look.back === 'band') {
+    g.save();
+    g.shadowColor = 'rgba(8, 6, 14, 0.42)';
+    g.shadowBlur = 26;
+    g.fillStyle = 'rgba(8, 6, 14, 0.42)';
+    g.beginPath();
+    g.roundRect(x, y, w, h, Math.min(30, h / 2));
+    g.fill();
+    g.restore();
+  }
 
   g.font = l.font;
   g.textAlign = 'left';
   g.textBaseline = 'alphabetic';
-  const grad = g.createLinearGradient(0, y, 0, y + h);
-  grad.addColorStop(0, GOLD_TOP);
-  grad.addColorStop(1, GOLD_BOTTOM);
+  const gradient = (c: VideoTextColor) => {
+    const tone = VIDEO_TEXT_COLORS[c];
+    const grad = g.createLinearGradient(0, y, 0, y + h);
+    grad.addColorStop(0, tone.top);
+    grad.addColorStop(1, tone.bottom);
+    return grad;
+  };
+  const sungFill = gradient(look.color);
+  const rest = look.color === 'white' ? 'rgba(255, 255, 255, 0.55)' : '#FFFFFF';
   l.words.forEach((word, i) => {
+    const isSung = look.effect === 'line' || i < sung;
+    if (look.effect === 'reveal' && !isSung) return;
+    const mark = look.marks[i];
+    const fill = mark ? gradient(mark) : isSung ? sungFill : rest;
     g.save();
     g.direction = word.rtl ? 'rtl' : 'ltr';
-    g.shadowColor = 'rgba(0, 0, 0, 0.55)';
-    g.shadowBlur = 6;
-    g.shadowOffsetY = 2;
-    g.fillStyle = i < gold ? grad : '#FFFFFF';
+    if (i === popped) {
+      // Grow from the middle of the word, a little above its baseline.
+      const cx = word.x + word.w / 2;
+      const cy = word.baseline - l.px * 0.35;
+      g.translate(cx, cy);
+      g.scale(LYRIC_POP_SCALE, LYRIC_POP_SCALE);
+      g.translate(-cx, -cy);
+    }
+    if (look.back === 'shadow') {
+      // No band: a dark edge and a wider shadow keep the words readable on a bright photo.
+      g.save();
+      g.lineJoin = 'round';
+      g.lineWidth = Math.max(3, l.px * 0.09);
+      g.strokeStyle = 'rgba(10, 8, 16, 0.6)';
+      g.shadowColor = 'rgba(0, 0, 0, 0.7)';
+      g.shadowBlur = 14;
+      g.shadowOffsetY = 2;
+      g.strokeText(word.text, word.x, word.baseline);
+      g.restore();
+    }
+    const glowing = isSung && (look.glow || !!mark);
+    if (glowing) {
+      g.shadowColor = rgba(VIDEO_TEXT_COLORS[mark ?? look.color].bottom, 0.85);
+      g.shadowBlur = 22;
+      g.shadowOffsetY = 0;
+    } else {
+      g.shadowColor = 'rgba(0, 0, 0, 0.55)';
+      g.shadowBlur = 6;
+      g.shadowOffsetY = 2;
+    }
+    g.fillStyle = fill;
     g.fillText(word.text, word.x, word.baseline);
     g.restore();
   });
@@ -302,11 +410,12 @@ const quote = (p: string) => `'${p.replace(/'/g, `'\\''`)}'`;
 /**
  * The lyrics as one ffmpeg input: PNG stills (LYRIC_W x LYRIC_H, overlaid at LYRIC_X, LYRIC_Y) played by
  * the concat demuxer over exactly [0, durationMs]. Each line shows from LEAD_MS before it is sung until
- * the next line shows or HOLD_MS after it ends; while it shows, its words turn gold as they are sung
- * (one still per number of gold words). A transparent still fills the time between lines.
+ * the next line shows or HOLD_MS after it ends; while it shows, its words turn the sung colour as they
+ * are sung (one still per number of sung words; with 'pop' the word being sung is larger, with 'line'
+ * one still for the line), drawn as `style` says. A transparent still fills the time between lines.
  * Undefined when no line has words.
  */
-export async function lyricTrack(lines: LyricLine[], durationMs: number, dir: string): Promise<Overlay | undefined> {
+export async function lyricTrack(lines: LyricLine[], durationMs: number, dir: string, style: LyricStyle = DEFAULT_STYLE): Promise<Overlay | undefined> {
   const total = Math.max(1, Math.round(durationMs));
   const sung = lines
     .map((l) => ({ ...l, text: l.text.normalize('NFC').replace(/\s+/g, ' ').trim() }))
@@ -335,19 +444,44 @@ export async function lyricTrack(lines: LyricLine[], durationMs: number, dir: st
     cursor = end;
   };
 
+  const standOut = new Set(style.standOut ?? []);
+  const scale = LYRIC_SIZE_SCALE[style.size ?? 'medium'];
   for (const [i, line] of sung.entries()) {
     const next = sung[i + 1];
     const show = Math.max(cursor, clamp(line.startMs - LEAD_MS));
     const hide = Math.min(clamp(line.endMs + HOLD_MS), next ? clamp(next.startMs - LEAD_MS) : total);
     if (hide <= show) continue;
     await add(show);
-    const layout = layoutLine(g, line.text, line.text.split(' '));
+    const words = line.text.split(' ');
+    const out = standOut.has(line.id);
     // wordTimings splits the text the same way; without times (none measured or estimated) the line stays white.
     const times = wordTimings(line);
-    const starts = times.length === layout.words.length ? times.map((t) => clamp(t.startMs)) : [];
+    const starts = times.length === words.length ? times.map((t) => clamp(t.startMs)) : [];
+    // Without times there is no singing to follow: every word shows.
+    const effect = style.effect === 'reveal' && !starts.length ? 'colour' : (style.effect ?? 'colour');
+    const look: Look = {
+      effect,
+      color: out ? (style.standOutColor ?? 'rose') : style.color,
+      back: style.back ?? 'band',
+      glow: out,
+      marks: words.map((_, k) => style.wordColors?.[wordKey(line.id, k)]),
+    };
+    const layout = layoutLine(g, line.text, words, style.font === 'serif', scale * (out ? LYRIC_STAND_OUT : 1), effect === 'pop');
+    if (effect === 'line') {
+      await add(hide, () => drawLine(g, layout, look, words.length));
+      continue;
+    }
     for (let k = 0; k <= starts.length; k++) {
       const end = k < starts.length ? Math.min(hide, Math.max(show, starts[k])) : hide;
-      await add(end, () => drawLine(g, layout, k));
+      if (effect === 'pop' && k > 0) {
+        // The word being sung is larger until the next one starts; the last one until the line ends.
+        if (k === starts.length) await add(Math.min(end, Math.max(cursor, clamp(line.endMs))), () => drawLine(g, layout, look, k, k - 1));
+        else {
+          await add(end, () => drawLine(g, layout, look, k, k - 1));
+          continue;
+        }
+      }
+      await add(end, () => drawLine(g, layout, look, k));
     }
   }
   await add(total);
@@ -356,5 +490,63 @@ export async function lyricTrack(lines: LyricLine[], durationMs: number, dir: st
   const body = track.map((t, i) => `file ${quote(t.file)}\nduration ${sec(t.end - (track[i - 1]?.end ?? 0))}\n`).join('');
   const list = join(dir, 'lyrics.ffconcat');
   await writeFile(list, `ffconcat version 1.0\n${body}file ${quote(track[track.length - 1].file)}\n`);
-  return { inputArgs: ['-protocol_whitelist', 'file', '-f', 'concat', '-safe', '0', '-i', list], x: LYRIC_X, y: LYRIC_Y };
+  return { inputArgs: ['-protocol_whitelist', 'file', '-f', 'concat', '-safe', '0', '-i', list], x: LYRIC_X, y: lyricY(style.place, style.dedication) };
+}
+
+// ---- Dedication ----
+
+/** The dedication strip: across the top of the frame, below where phones put their own buttons. */
+export const DEDICATION_H = 300;
+export const DEDICATION_Y = 150;
+export { dedicationLine };
+
+/**
+ * Who the video is for, as a transparent 1080xDEDICATION_H PNG shown for the whole video: the For / From
+ * line, then the message in up to two smaller lines, centred on a soft dark glow. Undefined when there is
+ * nothing to say.
+ */
+export async function dedicationCard(d: VideoDedication, dir: string, serif = false): Promise<string | undefined> {
+  const line = dedicationLine(d).normalize('NFC').replace(/\s+/g, ' ');
+  const message = (d.message ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
+  if (!line && !message) return undefined;
+  registerFonts();
+  const canvas = createCanvas(W, DEDICATION_H);
+  const g = canvas.getContext('2d');
+  g.textAlign = 'center';
+  g.textBaseline = 'alphabetic';
+
+  /** Rows of text, top down: each with its font, size and colour. */
+  const rows: { text: string; font: string; px: number; color: string; rtl: boolean }[] = [];
+  if (line) {
+    const font = (px: number) => fontFor(line, px, serif);
+    const { px, rows: r } = fit(g, line.split(' '), W - 200, { max: 46, oneMin: 34, min: 30 }, font);
+    for (const words of r) rows.push({ text: words.join(' '), font: font(px), px, color: 'rgba(255, 255, 255, 0.95)', rtl: isRtl(line) });
+  }
+  if (message) {
+    const font = (px: number) => fontFor(message, px, serif);
+    const { px, rows: r } = fit(g, message.split(' '), W - 220, { max: 40, oneMin: 34, min: 28 }, font);
+    for (const words of r) rows.push({ text: words.join(' '), font: font(px), px, color: 'rgba(255, 255, 255, 0.8)', rtl: isRtl(message) });
+  }
+
+  const gap = 12;
+  const heights = rows.map((r) => r.px * 1.35);
+  const total = heights.reduce((a, b) => a + b, 0) + gap * (rows.length - 1);
+  let y = Math.max(0, (DEDICATION_H - total) / 2);
+  for (const [i, r] of rows.entries()) {
+    const baseline = y + r.px * 1.05;
+    g.font = r.font;
+    g.direction = r.rtl ? 'rtl' : 'ltr';
+    // Glow first, so the words read on a bright photo.
+    g.save();
+    g.shadowColor = 'rgba(8, 6, 14, 0.75)';
+    g.shadowBlur = 22;
+    g.shadowOffsetY = 2;
+    g.fillStyle = 'rgba(8, 6, 14, 0.5)';
+    g.fillText(r.text, W / 2, baseline);
+    g.restore();
+    g.fillStyle = r.color;
+    g.fillText(r.text, W / 2, baseline);
+    y += heights[i] + gap;
+  }
+  return savePng(canvas, join(dir, 'dedication.png'));
 }

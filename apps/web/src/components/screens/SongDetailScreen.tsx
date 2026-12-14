@@ -14,10 +14,10 @@ import { SongArt } from "@/components/songs/SongArt";
 import { ListGroup, OwnVoiceBadge, StatusBadge, TakeRow } from "@/components/songs/SongRows";
 import { LyricPicture } from "@/components/songs/LyricPicture";
 import { SongLyrics } from "@/components/songs/SongLyrics";
-import { backgroundOf, BackgroundPicker, PhotoBackdrop, PhotoVideoSection } from "@/components/songs/SongPhotos";
-import { VersionList } from "@/components/songs/VersionList";
+import { backgroundOf, BackgroundPicker, PhotoBackdrop } from "@/components/songs/SongPhotos";
+import { MadeFromSong, NextSteps, SongPlayer, useWide } from "@/components/songs/SongNext";
 import { EmptyCard } from "@/components/songs/EmptyCard";
-import { CreateArt, PitchLaneArt } from "@/components/site/art";
+import { CreateArt } from "@/components/site/art";
 import { MusicScene } from "@/components/site/MusicScene";
 import { Badge, Button, Card, LinkButton, SectionTitle } from "@/components/ui";
 import { partColor } from "@/lib/theme";
@@ -38,6 +38,8 @@ function Detail({ song }: { song: Song }) {
   const [picked, setPicked] = useState<SingVersion["id"] | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [audio, setAudio] = useState<HTMLAudioElement | null>(null);
+  const wide = useWide();
+  const [dedicating, setDedicating] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<unknown>(null);
 
@@ -69,106 +71,101 @@ function Detail({ song }: { song: Song }) {
     }
   };
 
+  const singNow = () => router.push(singHref(song, choice, song.isDuet ? undefined : version.transpose));
+
   return (
-    <div className="animate-fade-up mx-auto max-w-5xl">
-      <Link href="/app/search" className="-mt-2 mb-4 inline-flex min-h-11 items-center gap-1.5 rounded-full text-sm font-medium text-muted transition-colors duration-150 hover:text-fg">
+    <div className="animate-fade-up mx-auto max-w-[1120px]">
+      <Link href="/app/search" className="-mt-2 mb-3 inline-flex min-h-11 items-center gap-1.5 rounded-full text-sm font-medium text-muted transition-colors duration-150 hover:text-fg">
         <ArrowLeft className="size-4" aria-hidden /> Sing
       </Link>
 
-      <header className="flex flex-col items-center gap-6 text-center sm:flex-row sm:items-center sm:gap-8 sm:text-left">
-        <SongArt song={song} size="lg" className="!rounded-[24px]" />
+      <header className="flex items-center gap-3.5 sm:gap-8">
+        <SongArt song={song} size="lg" className="!size-[84px] !rounded-2xl sm:!size-[184px] sm:!rounded-[24px]" />
         <div className="min-w-0 flex-1">
-          <h1 className="text-[2.25rem] leading-[1.08] font-bold tracking-[-0.04em] break-words sm:text-5xl">{song.title}</h1>
-          <p className="mt-2 text-lg font-medium text-accent">{songSubtitle(song)}</p>
-          <p className="mt-1 text-sm text-muted tabular-nums">{meta.join(" · ")}</p>
+          <h1 className="text-[1.625rem] leading-[1.12] font-extrabold tracking-[-0.03em] break-words sm:text-[3.25rem]">{song.title}</h1>
+          <p className="mt-1 text-sm font-semibold text-accent sm:mt-2 sm:text-lg">{songSubtitle(song)}</p>
+          <p className="mt-0.5 text-[13px] text-muted tabular-nums sm:mt-1 sm:text-[15px]">{meta.join(" · ")}</p>
           {(song.isDuet || song.ownVoice || !ready) && (
-            <div className="mt-3 flex flex-wrap justify-center gap-2 sm:justify-start">
+            <div className="mt-2 flex flex-wrap gap-2 sm:mt-3">
               {song.isDuet && <Badge color={partColor.both}>Duet</Badge>}
               {song.ownVoice && <OwnVoiceBadge />}
               <StatusBadge song={song} />
             </div>
           )}
+          {ready && wide && <SongPlayer song={song} onAudio={setAudio} className="mt-5 max-w-[560px]" />}
         </div>
       </header>
+      {/* On a phone the player sits under the header, in a card of its own. */}
+      {ready && !wide && song.audio?.full && (
+        <div className="mt-3.5 rounded-[18px] bg-card px-3 py-2.5">
+          <SongPlayer song={song} onAudio={setAudio} />
+        </div>
+      )}
 
-      <div className="mt-10 grid gap-10 lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-14">
-        <div className="space-y-8 lg:order-2">
-          {!ready && (
+      <div className="mt-7 space-y-10 sm:mt-14 sm:space-y-12">
+        {catalog ? (
+          song.catalog && (
+            <LinkButton href={songHref(song)} size="lg" className="w-full sm:w-auto">
+              <Mic className="size-5" aria-hidden /> {ready ? "Choose your version" : "Open song"}
+            </LinkButton>
+          )
+        ) : ready ? (
+          <NextSteps
+            song={song}
+            versions={versions}
+            version={version}
+            onVersion={(v) => setPicked(v.id)}
+            sing={singNow}
+            hint={suggested !== 0 ? `${keyAfter(song, suggested)} suits your voice.` : undefined}
+            dedicate={() => setDedicating(true)}
+          />
+        ) : (
+          <div className="max-w-xl space-y-4">
             <EmptyCard
               role="status"
               art={song.status === "draft" ? <CreateArt /> : <MusicScene height={112} disc="sm" notes />}
               title={notReady(song)}
             />
-          )}
-
-          {catalog ? (
-            song.catalog && (
-              <LinkButton href={songHref(song)} size="lg" className="w-full">
-                <Mic className="size-5" aria-hidden /> {ready ? "Choose your version" : "Open song"}
-              </LinkButton>
-            )
-          ) : ready ? (
-            <section>
-              <SectionTitle title="Which part will you sing?" />
-              <VersionList song={song} versions={versions} selected={version} onChange={(v) => setPicked(v.id)} />
-              <div className="mt-4 overflow-hidden rounded-[24px] bg-card p-5">
-                <div className="motion-always" aria-hidden>
-                  <PitchLaneArt />
-                </div>
-                <Button size="lg" className="mt-4 w-full" onClick={() => router.push(singHref(song, choice, song.isDuet ? undefined : version.transpose))}>
-                  <Mic className="size-5" aria-hidden /> Start singing
-                </Button>
-                {suggested !== 0 && <p className="mt-3 text-center text-sm text-muted">{keyAfter(song, suggested)} suits your voice.</p>}
-              </div>
-            </section>
-          ) : (
             <LinkButton href={song.status === "draft" ? `/app/songs/${song.id}/edit` : `/app/songs/${song.id}/generating`} size="lg" className="w-full">
               {song.status === "draft" ? "Finish lyrics" : "View progress"}
             </LinkButton>
-          )}
+          </div>
+        )}
 
-          {takesQ.error != null && <InlineError error={takesQ.error} onRetry={takesQ.reload} />}
-          {songTakes.length > 0 && (
-            <section>
-              <SectionTitle title="Your takes" />
-              <ListGroup>
-                {songTakes.slice(0, 5).map((t) => (
-                  <TakeRow key={t.id} take={t} />
-                ))}
-              </ListGroup>
-            </section>
-          )}
+        {ready && !catalog && <MadeFromSong song={song} />}
 
-          <PhotoVideoSection song={song} />
+        {takesQ.error != null && <InlineError error={takesQ.error} onRetry={takesQ.reload} />}
+        {songTakes.length > 0 && (
+          <section className="max-w-[720px]">
+            <SectionTitle title="Your takes" />
+            <ListGroup>
+              {songTakes.slice(0, 5).map((t) => (
+                <TakeRow key={t.id} take={t} />
+              ))}
+            </ListGroup>
+          </section>
+        )}
 
-          {/* Last, and kept in view on wide screens: the lyrics follow it. */}
-          {ready && song.audio?.full && (
-            <section className="bg-bg lg:sticky lg:top-6 lg:py-2">
-              <SectionTitle title="Listen" />
-              <audio ref={setAudio} controls preload="none" src={song.audio.full} className="h-11 w-full" aria-label={`${song.title}, full song`} />
-            </section>
-          )}
-        </div>
-
-        <section className="min-w-0 lg:order-1">
+        <section className="max-w-[720px] min-w-0">
           <SectionTitle
             title="Lyrics"
             action={
-              <div className="-my-2.5 -mr-3 flex">
-                {song.lines.length > 0 && <LyricPicture song={song} />}
-                {!catalog && (
-                  <LinkButton href={`/app/songs/${song.id}/edit`} variant="ghost" className="!px-3">
-                    <Pencil className="size-4" aria-hidden /> Edit
-                  </LinkButton>
-                )}
-              </div>
+              !catalog && (
+                <LinkButton href={`/app/songs/${song.id}/edit`} variant="ghost" className="-my-2.5 -mr-3 !px-3">
+                  <Pencil className="size-4" aria-hidden /> Edit lyrics
+                </LinkButton>
+              )
             }
           />
           {song.lines.length === 0 && <p className="text-muted">No lyrics yet.</p>}
-          {!catalog && <BackgroundPicker song={song} />}
           <PhotoBackdrop url={backgroundOf(song)} className="py-3 sm:px-2 sm:py-5">
             <SongLyrics song={song} choice={choice} audio={audio} onPhoto={!!backgroundOf(song)} />
           </PhotoBackdrop>
+          {!catalog && (
+            <div className="mt-4">
+              <BackgroundPicker song={song} />
+            </div>
+          )}
 
           <div className="mt-12">
             {confirming ? (
@@ -194,6 +191,8 @@ function Detail({ song }: { song: Song }) {
           </div>
         </section>
       </div>
+
+      {song.lines.length > 0 && <LyricPicture song={song} open={dedicating} onClose={() => setDedicating(false)} />}
     </div>
   );
 }

@@ -2,7 +2,7 @@
  * Prompts for every Claude call. The user's own words always go inside tags in the
  * user turn. The lyric prompts follow what they ask of the song and nothing else.
  */
-import { cleanStyleText, genreBpm, genreTempo, GHAZAL_GENRES, isHighEnergy, midiToName } from '../shared.ts';
+import { cleanBlendGenres, cleanStyleText, genreBpm, genreTempo, GHAZAL_GENRES, isHighEnergy, midiToName } from '../shared.ts';
 import type {
   CreateSongInput,
   Genre,
@@ -16,6 +16,7 @@ import type {
   Take,
   TakeScore,
   VoiceProfile,
+  WriteFromPhotosInput,
 } from '../shared.ts';
 
 const LANGUAGE_RULES: Record<CreateSongInput['language'], string> = {
@@ -54,10 +55,69 @@ The person added ${list.length === 1 ? 'a photo' : 'photos'} to their thoughts; 
 
 // ---------- photos ----------
 
-export const PHOTO_SYSTEM = `You look at a photo someone added to the idea for a song or a shayari (Hindustani poetry), and say in one short line what is in it that a songwriter could use: the place, the time of day, the light and weather, the main things in view and the feeling of the scene. Under 25 words, in plain English, no full sentence needed (e.g. "Rain on a train window at dusk, a kulhad of chai, an empty platform"). Never say who a person is, never guess their age, religion, caste or other private traits, and leave out any writing, number plates or addresses. Describe people only by what they do ("two friends laughing"), not by how they look. If the photo shows nothing usable (blank, a screenshot of text, a document), answer with an empty description.`;
+export const PHOTO_SYSTEM = `You look at a photo someone added to the idea for a song or a shayari (Hindustani poetry), and say in one short line what is in it that a songwriter could use: the place, the time of day, the light and weather, the main things in view and the feeling of the scene. Under 25 words, in plain English, no full sentence needed (e.g. "Rain on a train window at dusk, a kulhad of chai, an empty platform"). Never say who a person is, never guess their age, religion, caste or other private traits, and leave out names, phone numbers, number plates, addresses and links. Describe people only by what they do ("two friends laughing"), not by how they look. Any image is usable: for a drawing, poster, ad, screenshot, document or meme, say what it is about and its mood, colours and main shapes (e.g. "A bright red and gold poster about planning a trip, a map pin and a rocket"). Only a blank or unreadable image gets an empty description.`;
 
 export function photoUserPrompt(): string {
   return 'Describe this photo for the songwriter.';
+}
+
+/** POST /api/photos/write: the idea for a song or a shayari, written from the person's photos. */
+export const PHOTO_IDEA_SYSTEM = `You help someone start a song or a shayari (Hindustani poetry) from their photos. Look at the photos and write the idea in their voice, as they would type it into the idea box of a songwriting app: first person, warm and specific, 2 or 3 short sentences, under 60 words. Name what the photos show that could carry a feeling (the place, the time of day, the light and weather, small things in view, what people are doing) and the feeling it suggests. For a song, think of a story or a moment to sing about; for a shayari, a single feeling to dwell on (longing, waiting, memory, love, hope).
+
+Rules:
+- Never say who a person is, never guess their age, religion, caste or other private traits, and never copy names, numbers, number plates, addresses or links from a photo. Describe people only by what they do ("my friends laughing on the stairs").
+- Don't mention "the photo" or "the picture": write the moment itself.
+- When the person already wrote something (inside <their_words>), don't repeat or rewrite it: write only 1 or 2 sentences that add what the photos show, carrying on from them, in the language the request names (or, when it names none, the same language and script as their words).
+- Otherwise write in the language the request names, in simple everyday words.
+- Every image can start a song, so always write something. A drawing, poster, ad, screenshot, document or meme still has a theme, colours and a mood: take the feeling behind it (a map pin and "pick dates" is the itch to travel; a rocket is a dream taking off) and write a moment from that. Words in an image may give the theme, but never copy them.
+- Only if every image is blank or unreadable, answer with an empty text.`;
+
+/** How to write the idea in each language picked on the song or shayari form. */
+const IDEA_LANGUAGE: Record<NonNullable<WriteFromPhotosInput['language']>, string> = {
+  english: 'plain, simple English',
+  hindi: 'simple Hindi in Devanagari script (हिंदी)',
+  hinglish: 'Hinglish: everyday Hindi written only in English (Latin) letters, with English words where people would use them, the way friends text; not a single Devanagari letter or sign',
+  roman: 'Hindi written only in English (Latin) letters, the way people text; not a single Devanagari letter or sign',
+  urdu: 'simple Urdu in Urdu script (اردو)',
+  punjabi: 'simple Punjabi in Gurmukhi script (ਪੰਜਾਬੀ)',
+  bengali: 'simple Bengali in Bengali script (বাংলা)',
+  tamil: 'simple Tamil in Tamil script (தமிழ்)',
+  telugu: 'simple Telugu in Telugu script (తెలుగు)',
+  nepali: 'simple Nepali in Devanagari script (नेपाली)',
+  spanish: 'simple Spanish',
+  french: 'simple French',
+};
+
+export function photoIdeaUserPrompt(what: 'song' | 'shayari', count: number, text?: string, language?: WriteFromPhotosInput['language'], rewrite?: boolean): string {
+  const words = text?.trim();
+  if (words && rewrite)
+    return `The person switched the idea box of their ${what} to another language.\n\n<their_words>\n${words}\n</their_words>\nRewrite all of their words in ${IDEA_LANGUAGE[language ?? 'english']}: the same meaning, feeling and line breaks, nothing added and nothing left out, as one text, as if they had written it in that language. This time the rule about adding only 1 or 2 sentences does not apply: answer with the whole rewritten text.`;
+  return `The person added ${count === 1 ? 'this photo' : `these ${count} photos`} to the idea for a ${what}.${
+    words
+      ? `\n\n<their_words>\n${words}\n</their_words>\nAdd what the photos bring to their words${language ? `, in ${IDEA_LANGUAGE[language]}` : ''}.`
+      : ` Write the idea for the ${what} in ${IDEA_LANGUAGE[language ?? 'english']}.`
+  }`;
+}
+
+/** POST /api/songs/:id/pictures: one scene per stretch of the song, for pictures behind its video. */
+export const SCENES_SYSTEM = `You design the pictures for a vertical music video of a song, one picture for each stretch of the song in order, so the pictures follow the song's story and feeling. For each picture give:
+- label: the part of the song it goes with ("Verse 1", "Chorus", "Bridge"...).
+- caption: under 15 words, plain English, what the picture shows.
+- imagePrompt: 40 to 90 words for an image model: the place, the time of day, the light and weather, the colours, the mood, what is in view. Concrete and visual, drawn from the lyrics' own images (a monsoon street, a train window, chai on a balcony, a sea at dusk). Keep one visual world across all the pictures so they belong together. No text or writing in the picture, no famous people or places' signs or brands, no recognisable faces: people, if any, are small, from behind or in silhouette. Nothing sexual, violent or sad beyond what the song itself holds.
+- sky: exactly three colours as #rrggbb, top to bottom, for a sky that suits the moment.
+- glow: one #rrggbb for the main light (sun, moon, lamps).
+- time: dawn, day, dusk or night.
+- motif: the one thing that best carries the picture, from the list.
+The song may be in any language or script; write everything in English.`;
+
+export function scenesUserPrompt(input: { title: string; mood: string; genre: string; lines: { section: string; text: string }[]; count: number }): string {
+  return `Song: ${input.title || 'Untitled'}. Mood: ${input.mood}. Style: ${input.genre}.
+
+<lyrics>
+${input.lines.map((l) => `[${l.section}] ${l.text}`).join('\n')}
+</lyrics>
+
+Design exactly ${input.count} pictures, in the song's order.`;
 }
 
 const TEMPO_WORDS = { slow: 'the slower side', medium: 'the middle', fast: 'the faster side' };
@@ -129,8 +189,10 @@ export function listWords(items: readonly string[]): string {
   return items.length < 2 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
-function styleText(genre: Genre, rhythm: Rhythm | undefined, light: boolean | undefined, instruments: readonly Instrument[] = []): string {
+function styleText(genre: Genre, rhythm: Rhythm | undefined, light: boolean | undefined, instruments: readonly Instrument[] = [], blend: readonly Genre[] = []): string {
   const out = [`Genre: ${GENRE_WORDS[genre] ?? genre}.`];
+  const mixed = cleanBlendGenres(genre, blend);
+  if (mixed.length) out.push(`Blended with ${listWords(mixed.map((g) => GENRE_WORDS[g] ?? g))}: the main genre keeps its form and tempo; let the blend colour the words and imagery too.`);
   if (rhythm && rhythm !== 'auto') out.push(`Rhythm: ${RHYTHM_WORDS[rhythm]}; let the line stresses fall naturally on that groove.`);
   if (instruments.length) out.push(`Instruments: ${listWords(instruments)}; let the phrasing suit them, but don't name them in the lyrics unless it fits the story.`);
   if (light) {
@@ -203,7 +265,7 @@ ${input.thoughts}
 </thoughts>${photosText(input.photoNotes, 'song')}
 
 Mood: ${input.mood}. Tempo: ${tempoText(input.genre, input.tempo)}
-${styleText(input.genre, input.rhythm, input.light, input.instruments)}${soundText(input.styleText)}
+${styleText(input.genre, input.rhythm, input.light, input.instruments, input.blendGenres)}${soundText(input.styleText)}
 Language: ${LANGUAGE_RULES[input.language]}${GHAZAL_GENRES.includes(input.genre) ? `\n${GHAZAL_FORM}` : ''}
 Format: ${input.isDuet ? 'duet (male + female)' : 'solo'}.
 Singer: ${profileText(profile)}
@@ -236,7 +298,7 @@ ${input.thoughts}
 </thoughts>${photosText(input.photoNotes, 'songs')}
 
 Mood: ${input.mood}.
-${styleText(input.genre, undefined, undefined)}
+${styleText(input.genre, undefined, undefined, [], input.blendGenres)}
 Language: ${LANGUAGE_RULES[input.language]}${ghazal ? `\n${GHAZAL_FORM}\nGive every ghazal its own radif and qafia; the couplet form replaces the verse/chorus structure, unless the person asked for another one.` : ''}
 Format: ${input.isDuet ? 'duet (male + female)' : 'solo'}.
 
