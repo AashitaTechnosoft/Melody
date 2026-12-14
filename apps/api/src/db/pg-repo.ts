@@ -88,6 +88,7 @@ function toSong(r: Row, lines: Row[]): Song {
     instruments: r.instruments ?? [],
     ownVoice: r.own_voice ?? false,
     ...(r.style_text ? { styleText: r.style_text } : {}),
+    ...(r.blend_genres?.length ? { blendGenres: r.blend_genres } : {}),
     createdAt: iso(r.created_at),
     coverGradient: [r.cover_gradient[0], r.cover_gradient[1]],
     status: r.status,
@@ -556,8 +557,8 @@ export class PgRepo implements Repo {
     const { rowCount } = await c.query(
       `insert into songs (id, user_id, title, thoughts, mood, genre, language, bpm, key, duration_ms, is_duet, status, cover_gradient,
                           audio_instrumental, audio_male_vocal, audio_female_vocal, audio_full, created_at, rhythm, light,
-                          source, catalog, instruments, own_voice, archived, picture, style_text, photos)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)
+                          source, catalog, instruments, own_voice, archived, picture, style_text, photos, blend_genres)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)
        on conflict (id) do update set
          title = excluded.title, thoughts = excluded.thoughts, mood = excluded.mood, genre = excluded.genre,
          language = excluded.language, bpm = excluded.bpm, key = excluded.key, duration_ms = excluded.duration_ms,
@@ -565,7 +566,8 @@ export class PgRepo implements Repo {
          audio_instrumental = excluded.audio_instrumental, audio_male_vocal = excluded.audio_male_vocal,
          audio_female_vocal = excluded.audio_female_vocal, audio_full = excluded.audio_full,
          rhythm = excluded.rhythm, light = excluded.light, source = excluded.source, catalog = excluded.catalog,
-         instruments = excluded.instruments, own_voice = excluded.own_voice, style_text = excluded.style_text
+         instruments = excluded.instruments, own_voice = excluded.own_voice, style_text = excluded.style_text,
+         blend_genres = excluded.blend_genres
        -- archived and picture keep what is stored: only setSongArchived / setSongPicture change them.
        -- photos are only set when the song is made.
        where songs.user_id = excluded.user_id`,
@@ -598,6 +600,7 @@ export class PgRepo implements Repo {
         song.picture ? JSON.stringify(song.picture) : null,
         song.styleText || null,
         song.photos ? JSON.stringify(song.photos) : null,
+        song.blendGenres?.length ? song.blendGenres : null,
       ],
     );
     if (!rowCount) throw new Error(`Song ${song.id} belongs to another user.`);

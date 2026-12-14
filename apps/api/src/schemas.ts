@@ -1,7 +1,9 @@
 /** Zod request schemas. Shapes mirror the @songmate/shared types so clients can send them as-is. */
 import { z } from 'zod';
-import { cleanStyleText, GENRES, INSTRUMENTS, LANGUAGES, MOODS, PASTE_LIMITS, PHOTO_LIMITS, RHYTHMS, SHAYARI_LANGUAGES, SHAYARI_LIMITS, SHAYARI_STYLES, SHAYARI_THEMES, STYLE_TEXT_MAX } from './shared.ts';
-import type { ArchivedFilter, CreateSongInput, MakePhotoVideoInput, PitchSample, SaveShayariInput, SongLyrics, SuggestLyricsInput, SuggestShayariInput, VoiceProfile } from './shared.ts';
+import { BLEND_MAX, cleanStyleText, DEDICATION_LIMITS, LYRIC_BACKS, LYRIC_EFFECTS, LYRIC_MARK_LIMITS, LYRIC_PLACES, LYRIC_SIZES, VIDEO_TEXT_COLOR_KEYS, GENRES, INSTRUMENTS, LANGUAGES, MOODS, PASTE_LIMITS, PHOTO_LIMITS, RHYTHMS, SHAYARI_LANGUAGES, SHAYARI_LIMITS, SHAYARI_STYLES, SHAYARI_THEMES, STYLE_TEXT_MAX } from './shared.ts';
+import type { AddSongPhotosInput, ArchivedFilter, CreateSongInput, MakePhotoVideoInput, PitchSample, SaveShayariInput, SongLyrics, SuggestLyricsInput, SuggestShayariInput, VideoTextColor, VoiceProfile, WriteFromPhotosInput } from './shared.ts';
+
+type WriteFromPhotosLanguage = NonNullable<WriteFromPhotosInput['language']>;
 import { isPushEndpoint } from './notify.ts';
 
 export const PartSchema = z.enum(['male', 'female', 'both']);
@@ -46,10 +48,14 @@ export const TidyLyricsBodySchema = z.object({
   isDuet: z.boolean(),
 });
 
+/** Styles mixed in with the main one; cleaned against the main genre where the song is made (cleanBlendGenres). */
+const blendGenres = z.array(z.enum(GENRES)).max(BLEND_MAX, `Mix in at most ${BLEND_MAX} more styles.`).optional();
+
 export const CreateSongInputSchema = z.object({
   thoughts: z.string().trim().min(3, 'Tell us a little more (at least 3 characters).').max(2000),
   mood: z.enum(MOODS),
   genre: z.enum(GENRES),
+  blendGenres,
   language: z.enum(LANGUAGES),
   isDuet: z.boolean(),
   tempo: z.enum(['slow', 'medium', 'fast']),
@@ -73,6 +79,7 @@ export const SuggestLyricsBodySchema = z.object({
   thoughts: z.string().trim().min(3, 'Tell us a little more (at least 3 characters).').max(2000),
   mood: z.enum(MOODS),
   genre: z.enum(GENRES),
+  blendGenres,
   language: z.enum(LANGUAGES),
   isDuet: z.boolean(),
   count: z.number().int().min(2).max(5).default(4),
@@ -123,17 +130,78 @@ export const SuggestShayariBodySchema = z.object({
 /** PATCH /api/photos/:id: the description the person edited; empty to leave it out of the idea. */
 export const UpdatePhotoBodySchema = z.object({ description: z.string().max(PHOTO_LIMITS.descriptionMax * 2) });
 
+/** POST /api/photos/write */
+export const WriteFromPhotosBodySchema = z.object({
+  photoIds: z
+    .array(PhotoIdSchema)
+    .min(1, 'Add a photo first.')
+    .max(PHOTO_LIMITS.perIdea, `At most ${PHOTO_LIMITS.perIdea} photos.`)
+    .refine((ids) => new Set(ids).size === ids.length, 'Each photo once.'),
+  for: z.enum(['song', 'shayari']),
+  text: z.string().max(4000).optional(),
+  rewrite: z.boolean().optional(),
+  language: z.enum([...LANGUAGES, ...SHAYARI_LANGUAGES.filter((l) => !(LANGUAGES as readonly string[]).includes(l))] as [WriteFromPhotosLanguage, ...WriteFromPhotosLanguage[]]).optional(),
+}) satisfies z.ZodType<WriteFromPhotosInput>;
+
+/** No song is longer than this (a picked part is also kept inside its own song). */
+const MAX_RANGE_MS = 60 * 60_000;
+
 /** POST /api/photo-videos */
+const TextColorSchema = z.enum(VIDEO_TEXT_COLOR_KEYS as [VideoTextColor, ...VideoTextColor[]]);
+const LineIdSchema = z.string().regex(/^[\w-]{1,100}$/);
+
 export const MakePhotoVideoBodySchema = z.object({
   photoIds: z
     .array(PhotoIdSchema)
-    .min(PHOTO_LIMITS.videoMin, `A video needs at least ${PHOTO_LIMITS.videoMin} photos.`)
+    .min(
+      PHOTO_LIMITS.videoMin,
+      PHOTO_LIMITS.videoMin === 1 ? 'A video needs a photo.' : `A video needs at least ${PHOTO_LIMITS.videoMin} photos.`,
+    )
     .max(PHOTO_LIMITS.videoMax, `A video takes at most ${PHOTO_LIMITS.videoMax} photos.`),
   songId: z.string().regex(/^[\w-]{1,100}$/).nullish(),
-  length: z.enum(['clip', 'full']).optional(),
+  length: z.enum(['clip', 'full', 'custom']).optional(),
+  range: z
+    .object({ startMs: z.number().int().min(0).max(MAX_RANGE_MS), endMs: z.number().int().min(0).max(MAX_RANGE_MS) })
+    .refine((r) => r.endMs > r.startMs, 'The part must end after it starts.')
+    .optional(),
   lyrics: z.boolean().optional(),
   touchUp: z.boolean().optional(),
-}) satisfies z.ZodType<MakePhotoVideoInput>;
+  motion: z.enum(['zoom', 'pan', 'still', 'animate']).optional(),
+  transition: z.enum(['flash', 'fade', 'slide', 'cut']).optional(),
+  transitions: z.array(z.enum(['flash', 'fade', 'slide', 'cut'])).max(PHOTO_LIMITS.videoMax - 1).optional(),
+  font: z.enum(['sans', 'serif']).optional(),
+  textColor: TextColorSchema.optional(),
+  lyricEffect: z.enum(LYRIC_EFFECTS).optional(),
+  lyricSize: z.enum(LYRIC_SIZES).optional(),
+  lyricPlace: z.enum(LYRIC_PLACES).optional(),
+  lyricBack: z.enum(LYRIC_BACKS).optional(),
+  standOut: z.array(LineIdSchema).max(LYRIC_MARK_LIMITS.lines).optional(),
+  standOutColor: TextColorSchema.optional(),
+  wordColors: z
+    .record(z.string().regex(/^[\w-]{1,100}:\d{1,3}$/), TextColorSchema)
+    .refine((r) => Object.keys(r).length <= LYRIC_MARK_LIMITS.words, `At most ${LYRIC_MARK_LIMITS.words} coloured words.`)
+    .optional(),
+  dedication: z
+    .object({
+      to: z.string().trim().max(DEDICATION_LIMITS.name).optional(),
+      from: z.string().trim().max(DEDICATION_LIMITS.name).optional(),
+      message: z.string().trim().max(DEDICATION_LIMITS.message).optional(),
+    })
+    .optional(),
+})
+  .refine((v) => v.length !== 'custom' || v.range, { message: 'Pick where the video starts and ends.', path: ['range'] }) satisfies z.ZodType<MakePhotoVideoInput>;
+
+/** POST /api/songs/:id/pictures */
+export const SongPicturesBodySchema = z.object({ count: z.number().int().min(1).max(PHOTO_LIMITS.picturesMax).optional() });
+
+/** POST /api/songs/:id/photos */
+export const AddSongPhotosBodySchema = z.object({
+  photoIds: z
+    .array(PhotoIdSchema)
+    .min(1)
+    .max(PHOTO_LIMITS.videoMax, `A song keeps at most ${PHOTO_LIMITS.videoMax} photos.`)
+    .refine((ids) => new Set(ids).size === ids.length, 'Each photo once.'),
+}) satisfies z.ZodType<AddSongPhotosInput>;
 
 /** A shayari's id, made by the client. Lower case, as Postgres returns it. */
 export const ShayariIdSchema = z.uuid().transform((id) => id.toLowerCase());

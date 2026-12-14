@@ -1,12 +1,42 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ImagePlus, Loader2, Pencil, X } from "lucide-react";
-import { PHOTO_LIMITS, type Photo } from "@songmate/shared";
-import { api, ApiError, isApiError } from "@/lib/api";
+import { useEffect, useRef, useState } from "react";
+import { ImagePlus, Loader2, Sparkles, Undo2, X } from "lucide-react";
+import { isHindi, PHOTO_LIMITS, type Photo, type WriteFromPhotosInput } from "@songmate/shared";
+
+type WriteLanguage = NonNullable<WriteFromPhotosInput["language"]>;
+/** The languages Write from photos always offers; the form's own language joins them when it is another. */
+const WRITE_IN: WriteLanguage[] = ["english", "hindi", "hinglish"];
+const WRITE_IN_LABEL: Partial<Record<WriteLanguage, string>> = { english: "English", hindi: "हिंदी", hinglish: "Hinglish", urdu: "اردو" };
+
+/** The language Write starts on: the box's own (Hindi letters, or Hindi in English letters), else the form's. */
+function startingLanguage(text: string, form: WriteLanguage | undefined): WriteLanguage {
+  if (text.trim()) {
+    if (/\p{Script=Devanagari}/u.test(text)) return "hindi";
+    if (/\p{Script=Arabic}/u.test(text)) return "urdu";
+    return isHindi(text) ? "hinglish" : "english";
+  }
+  return form === "roman" ? "hinglish" : (form ?? "english");
+}
+import { api, ApiError, errorMessage, isApiError } from "@/lib/api";
 import { cx } from "@/components/ui";
 
 /** The photos of an idea and the one behind the words, as the song and shayari forms keep them. */
+/** What the AI last wrote into the box, for this tab (it outlives a reload, as the saved form does). */
+const WRITTEN_KEY = "songmate:photo-written";
+const lastWritten = () => {
+  try {
+    return sessionStorage.getItem(WRITTEN_KEY)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+};
+const rememberWritten = (text: string) => {
+  try {
+    sessionStorage.setItem(WRITTEN_KEY, text);
+  } catch {}
+};
+
 export interface IdeaPhotoState {
   photos: Photo[];
   backgroundPhotoId: string | null;
@@ -38,7 +68,7 @@ export async function scalePhoto(file: Blob): Promise<Blob> {
 }
 
 /** What went wrong with one photo, in plain words. */
-function photoError(err: unknown): string {
+export function photoError(err: unknown): string {
   if (isApiError(err, "too_many_photos")) return "You have too many photos saved. Remove some from older ideas and try again.";
   if (isApiError(err, "sign_in_required")) return "Sign in to add photos.";
   if (err instanceof ApiError && err.status === 413) return "That photo is too big to send.";
@@ -56,24 +86,52 @@ interface Uploading {
 let nextKey = 0;
 
 /**
- * Photos for an idea: a button to add them (beside Speak), thumbnails inside the idea box, and under it
- * what the AI saw in them, which photo sits behind the words, and a word about the video. Up to
- * PHOTO_LIMITS.perIdea; each is scaled down here and described by the server.
+ * Photos for an idea, all inside the idea box: a button to add them and one to have the AI write the idea
+ * from them (beside Speak), and their thumbnails under the text. Tapping a thumbnail puts it behind the
+ * lyrics (or shayari), or takes it away. Up to PHOTO_LIMITS.perIdea; each is scaled down here first.
+ *
+ * `text` is what the box holds now and `setText` changes it from what it is when the answer comes.
  */
-export function useIdeaPhotos({ state, update, what }: { state: IdeaPhotoState; update: UpdatePhotos; what: "song" | "shayari" }) {
+export function useIdeaPhotos({
+  state,
+  update,
+  what,
+  text,
+  setText,
+  max,
+  language,
+}: {
+  state: IdeaPhotoState;
+  update: UpdatePhotos;
+  what: "song" | "shayari";
+  text: string;
+  setText: (fn: (now: string) => string) => void;
+  /** Most characters the box takes. */
+  max: number;
+  /** The language picked on the form: Write starts on it when the box is empty. */
+  language?: WriteFromPhotosInput["language"];
+}) {
   const input = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState<Uploading[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
+  const [writing, setWriting] = useState(false);
+  /** The box before and after the AI wrote in it, while it still holds what was written: for Undo. */
+  const [written, setWritten] = useState<{ before: string; after: string } | null>(null);
+  const writeCtrl = useRef<AbortController | null>(null);
+  /** The language the person tapped for Write; until then it follows the box and the form. */
+  const [picked, setPicked] = useState<WriteLanguage | null>(null);
+  const writeIn = picked ?? startingLanguage(text, language);
+  const languages = WRITE_IN.includes(writeIn) ? WRITE_IN : [...WRITE_IN, writeIn];
   const { photos, backgroundPhotoId } = state;
   const room = PHOTO_LIMITS.perIdea - photos.length - uploading.length;
 
-  // Local previews are let go when they are no longer shown.
+  // Local previews are let go when they are no longer shown; a write still on its way is dropped.
   const previews = useRef(new Set<string>());
   useEffect(() => {
     const all = previews.current;
     return () => {
       for (const url of all) URL.revokeObjectURL(url);
+      writeCtrl.current?.abort();
     };
   }, []);
 
@@ -115,206 +173,193 @@ export function useIdeaPhotos({ state, update, what }: { state: IdeaPhotoState; 
     void api.deletePhoto(id).catch(() => {});
   };
 
-  const describe = (id: string, description: string) => update((now) => ({ photos: now.photos.map((p) => (p.id === id ? { ...p, description } : p)) }));
+  /**
+   * The AI reads the photos and writes the idea: into an empty box, or after what the person wrote. What the
+   * AI wrote last, still unedited, is written over: pressing Write again gives a new idea, not one more. `rewrite`: the
+   * person switched language, so all of the box is written again in it, in one go.
+   */
+  const write = async ({ language: lang = writeIn, rewrite = false }: { language?: WriteLanguage; rewrite?: boolean } = {}) => {
+    if (!photos.length || writing) return;
+    writeCtrl.current?.abort();
+    const ctrl = new AbortController();
+    writeCtrl.current = ctrl;
+    setWriting(true);
+    setError(null);
+    const ours = !rewrite && text.trim() !== "" && text.trim() === lastWritten();
+    const typed = ours ? "" : text.trim();
+    try {
+      const { text: idea } = await api.writeFromPhotos({ photoIds: photos.map((p) => p.id), for: what, ...(typed ? { text: typed } : {}), language: lang, ...(rewrite && typed ? { rewrite: true } : {}) }, ctrl.signal);
+      if (ctrl.signal.aborted) return;
+      if (!idea.trim()) {
+        setError(`Couldn't find anything in ${photos.length === 1 ? "this photo" : "these photos"} to write about. Say what ${photos.length === 1 ? "it shows" : "they show"} in your own words.`);
+        return;
+      }
+      setText((now) => {
+        const base = ours && now.trim() === lastWritten() ? "" : now.trimEnd();
+        const after = (base && !rewrite ? `${base}\n${idea.trim()}` : idea.trim()).slice(0, max);
+        setWritten({ before: now, after });
+        rememberWritten(after);
+        return after;
+      });
+    } catch (err) {
+      if (!ctrl.signal.aborted) setError(isApiError(err, "sign_in_required") ? "Sign in to use photos." : errorMessage(err));
+    } finally {
+      if (writeCtrl.current === ctrl) {
+        writeCtrl.current = null;
+        setWriting(false);
+      }
+    }
+  };
 
-  const button =
-    photos.length + uploading.length < PHOTO_LIMITS.perIdea ? (
-      <>
-        <input
-          ref={input}
-          type="file"
-          accept="image/*"
-          multiple
-          hidden
-          onChange={(e) => {
-            const files = [...(e.target.files ?? [])];
-            e.target.value = "";
-            void add(files);
-          }}
-        />
+  const undo = () => {
+    if (!written) return;
+    const { before, after } = written;
+    setText((now) => (now === after ? before : now));
+    setWritten(null);
+  };
+  // Undo is offered only while the box still holds what the AI wrote.
+  const canUndo = !!written && written.after === text;
+
+  const many = photos.length > 1;
+  const button = (
+    <>
+      {photos.length + uploading.length < PHOTO_LIMITS.perIdea && (
+        <>
+          <input
+            ref={input}
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            onChange={(e) => {
+              const files = [...(e.target.files ?? [])];
+              e.target.value = "";
+              void add(files);
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => input.current?.click()}
+            aria-label="Add photos"
+            title="Add photos"
+            className={cx(TOOL, "bg-fg/[0.06] text-fg hover:bg-fg/[0.1]", photos.length > 0 && "max-sm:w-11 max-sm:justify-center max-sm:px-0")}
+          >
+            <ImagePlus className="size-[18px] shrink-0" aria-hidden />
+            <span className={cx(photos.length > 0 && "max-sm:sr-only")}>Photos</span>
+          </button>
+        </>
+      )}
+      {photos.length > 0 && (
         <button
           type="button"
-          onClick={() => input.current?.click()}
-          className="inline-flex min-h-11 items-center gap-2 rounded-full bg-fg/[0.06] px-4 text-[15px] font-semibold text-fg transition-colors duration-150 hover:bg-fg/[0.1] active:scale-[0.98]"
+          onClick={() => void write()}
+          disabled={writing || uploading.length > 0}
+          aria-busy={writing}
+          title={`The AI looks at your photo${many ? "s" : ""} and writes the idea for your ${what}`}
+          className={cx(TOOL, "bg-accent/12 text-accent hover:bg-accent/20 disabled:opacity-60")}
         >
-          <ImagePlus className="size-[18px]" aria-hidden />
-          Photos
+          {writing ? <Loader2 className="size-[18px] shrink-0 animate-spin" aria-hidden /> : <Sparkles className="size-[18px] shrink-0" aria-hidden />}
+          {writing ? `Reading your photo${many ? "s" : ""}…` : `Write from photo${many ? "s" : ""}`}
         </button>
-      </>
-    ) : null;
+      )}
+    </>
+  );
 
+  const behind = what === "song" ? "lyrics" : "shayari";
   const strip =
-    photos.length || uploading.length ? (
-      <ul aria-label="Photos added" className="flex flex-wrap gap-2.5 px-5 pb-3 sm:px-6">
-        {photos.map((p, i) => (
-          <li key={p.id} className="relative">
-            {/* eslint-disable-next-line @next/next/no-img-element -- a stored photo, shown as it is */}
-            <img src={p.url} alt={p.description || `Photo ${i + 1}`} className="size-20 rounded-xl object-cover sm:size-[84px]" />
-            <button
-              type="button"
-              onClick={() => remove(p.id)}
-              aria-label={`Remove photo ${i + 1}`}
-              className="absolute -top-2 -right-2 grid size-7 place-items-center rounded-full bg-fg text-bg shadow-card ring-2 ring-card hover:bg-fg/85"
-            >
-              <X className="size-3.5" strokeWidth={2.5} />
-            </button>
-          </li>
-        ))}
-        {uploading.map((u) => (
-          <li key={u.key} className="relative">
-            {/* eslint-disable-next-line @next/next/no-img-element -- a local preview */}
-            <img src={u.preview} alt="" className="size-20 rounded-xl object-cover opacity-45 sm:size-[84px]" />
-            <span role="status" className="absolute inset-0 grid place-items-center">
-              <Loader2 className="size-5 animate-spin text-fg" aria-hidden />
-              <span className="sr-only">Adding a photo</span>
-            </span>
-          </li>
-        ))}
-      </ul>
-    ) : null;
-
-  // One sentence: a later one that starts with "A", "The" and so on goes on in lower case (names keep their capital).
-  const seen = photos
-    .map((p) => p.description.trim())
-    .filter(Boolean)
-    .map((d, i) => (i > 0 && /^(A|An|The|Two|Three|Some)\s/.test(d) ? d[0].toLowerCase() + d.slice(1) : d));
-  const behind = what === "song" ? "Photo behind the lyrics" : "Photo behind the shayari";
-
-  const notes =
-    error || photos.length ? (
-      <div className="mt-3 space-y-3">
+    photos.length || uploading.length || error || canUndo ? (
+      <div className="px-5 pb-1 sm:px-6">
+        {(photos.length > 0 || uploading.length > 0) && (
+          <ul aria-label="Photos added" className="flex flex-wrap gap-2.5 pt-1">
+            {photos.map((p, i) => {
+              const on = backgroundPhotoId === p.id;
+              return (
+                <li key={p.id} className="relative">
+                  <button
+                    type="button"
+                    aria-pressed={on}
+                    aria-label={`Photo ${i + 1}: ${on ? `behind the ${behind}. Tap to take it away` : `tap to put it behind the ${behind}`}`}
+                    title={on ? `Behind the ${behind}` : `Put behind the ${behind}`}
+                    onClick={() => update((now) => ({ backgroundPhotoId: now.backgroundPhotoId === p.id ? null : p.id }))}
+                    className={cx(
+                      "relative block size-20 overflow-hidden rounded-xl ring-offset-2 ring-offset-card transition-shadow duration-150 sm:size-[84px]",
+                      on ? "ring-2 ring-accent" : "hover:ring-2 hover:ring-fg/20",
+                    )}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element -- a stored photo, shown as it is */}
+                    <img src={p.url} alt="" className="size-full object-cover" />
+                    {on && (
+                      <span aria-hidden className="absolute inset-x-1 bottom-1 truncate rounded-md bg-black/65 px-1 py-0.5 text-center text-[10px] font-semibold text-white">
+                        Behind {behind}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => remove(p.id)}
+                    aria-label={`Remove photo ${i + 1}`}
+                    className="absolute -top-2 -right-2 grid size-7 place-items-center rounded-full bg-fg text-bg shadow-card ring-2 ring-card hover:bg-fg/85"
+                  >
+                    <X className="size-3.5" strokeWidth={2.5} />
+                  </button>
+                </li>
+              );
+            })}
+            {uploading.map((u) => (
+              <li key={u.key} className="relative">
+                {/* eslint-disable-next-line @next/next/no-img-element -- a local preview */}
+                <img src={u.preview} alt="" className="size-20 rounded-xl object-cover opacity-45 sm:size-[84px]" />
+                <span role="status" className="absolute inset-0 grid place-items-center">
+                  <Loader2 className="size-5 animate-spin text-fg" aria-hidden />
+                  <span className="sr-only">Adding a photo</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {photos.length > 0 && (
+          <div role="radiogroup" aria-label="Write in" className="flex flex-wrap items-center gap-1.5 pt-2.5 text-[13px]">
+            <span className="mr-0.5 text-muted">Write in</span>
+            {languages.map((l) => (
+              <button
+                key={l}
+                type="button"
+                role="radio"
+                aria-checked={writeIn === l}
+                onClick={() => {
+                  setPicked(l);
+                  // Words already in the box change language with it.
+                  if (l !== writeIn && text.trim()) void write({ language: l, rewrite: true });
+                }}
+                disabled={writing}
+                className={cx(
+                  "min-h-8 rounded-full px-3 font-semibold transition-colors duration-150",
+                  writeIn === l ? "bg-fg text-bg" : "bg-fg/[0.06] text-fg hover:bg-fg/[0.1]",
+                )}
+              >
+                {WRITE_IN_LABEL[l] ?? l[0].toUpperCase() + l.slice(1)}
+              </button>
+            ))}
+          </div>
+        )}
         {error && (
-          <p role="alert" className="px-1 text-[13px] text-warning">
+          <p role="alert" className="pt-2 text-[13px] text-warning">
             {error}
           </p>
         )}
-        {photos.length > 0 && (
-          <div className="rounded-[20px] border border-line bg-card/60 p-4">
-            {editing ? (
-              <ul className="space-y-2.5">
-                {photos.map((p, i) => (
-                  <DescriptionRow key={p.id} photo={p} n={i + 1} onSaved={(d) => describe(p.id, d)} />
-                ))}
-              </ul>
-            ) : (
-              <p className="text-[15px] leading-relaxed">
-                {seen.length ? (
-                  <>
-                    <span className="font-semibold">Seen in your photo{photos.length === 1 ? "" : "s"}:</span> {seen.map((d) => d.replace(/[.!?]$/, "")).join(". ")}.{" "}
-                    <span className="text-muted">Added to your idea.</span>
-                  </>
-                ) : (
-                  <span className="text-muted">Nothing from your photo{photos.length === 1 ? "" : "s"} is added to your idea yet. Say what&apos;s in them, if you like.</span>
-                )}
-              </p>
-            )}
-            <button
-              type="button"
-              onClick={() => setEditing((e) => !e)}
-              className="-ml-2 mt-1 inline-flex min-h-11 items-center gap-1.5 rounded-full px-2 text-sm font-semibold text-accent hover:bg-fg/[0.05]"
-            >
-              {editing ? <Check className="size-4" aria-hidden /> : <Pencil className="size-4" aria-hidden />}
-              {editing ? "Done" : seen.length ? "Change what's added" : "Describe them"}
+        {canUndo && (
+          <p role="status" className="flex items-center gap-2 pt-2 text-[13px] text-muted">
+            Written from your photo{many ? "s" : ""}.
+            <button type="button" onClick={undo} className="-my-2 inline-flex min-h-11 items-center gap-1 rounded-full px-2 font-semibold text-fg hover:bg-fg/[0.05]">
+              <Undo2 className="size-3.5" aria-hidden /> Undo
             </button>
-            <div className="mt-3 border-t border-line pt-3">
-              <p id={`${what}-behind`} className="mb-2 text-[13px] font-semibold text-muted">
-                {behind}
-              </p>
-              <div role="radiogroup" aria-labelledby={`${what}-behind`} className="flex flex-wrap gap-2">
-                <BehindChoice on={!backgroundPhotoId} label="None" onPick={() => update(() => ({ backgroundPhotoId: null }))}>
-                  <span className="text-[13px] font-semibold">None</span>
-                </BehindChoice>
-                {photos.map((p, i) => (
-                  <BehindChoice key={p.id} on={backgroundPhotoId === p.id} label={`Photo ${i + 1}`} onPick={() => update(() => ({ backgroundPhotoId: p.id }))}>
-                    {/* eslint-disable-next-line @next/next/no-img-element -- a stored photo, shown as it is */}
-                    <img src={p.url} alt="" className="size-full rounded-[10px] object-cover" />
-                  </BehindChoice>
-                ))}
-              </div>
-              {what === "song" && photos.length >= PHOTO_LIMITS.videoMin && (
-                <p className="mt-3 text-[13px] text-muted">Once the song is ready, you can make a short video from these {photos.length} photos on its page.</p>
-              )}
-            </div>
-          </div>
+          </p>
         )}
       </div>
     ) : null;
 
-  return { button, strip, notes, busy: uploading.length > 0 };
+  return { button, strip, busy: uploading.length > 0 || writing };
 }
 
-function BehindChoice({ on, label, onPick, children }: { on: boolean; label: string; onPick: () => void; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={on}
-      aria-label={label}
-      onClick={onPick}
-      className={cx(
-        // One fixed cell, so a tall photo fills the square instead of growing the row past it.
-        "grid size-14 shrink-0 grid-cols-1 grid-rows-1 place-items-center overflow-hidden rounded-xl p-0.5 transition-colors duration-150",
-        on ? "bg-accent text-accent-ink" : "bg-fg/[0.06] text-muted hover:bg-fg/[0.1] hover:text-fg",
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
-/** One photo's words, edited in place and saved when the box is left. */
-function DescriptionRow({ photo, n, onSaved }: { photo: Photo; n: number; onSaved: (d: string) => void }) {
-  const [value, setValue] = useState(photo.description);
-  const [state, setState] = useState<"idle" | "saving" | "failed">("idle");
-  const save = async (next: string) => {
-    const clean = next.replace(/\s+/g, " ").trim().slice(0, PHOTO_LIMITS.descriptionMax);
-    if (clean === photo.description) return;
-    setState("saving");
-    try {
-      const saved = await api.updatePhoto(photo.id, clean);
-      onSaved(saved.description);
-      setValue(saved.description);
-      setState("idle");
-    } catch {
-      setState("failed");
-    }
-  };
-  return (
-    <li className="flex items-start gap-3">
-      {/* eslint-disable-next-line @next/next/no-img-element -- a stored photo, shown as it is */}
-      <img src={photo.url} alt="" className="mt-0.5 size-12 shrink-0 rounded-lg object-cover" />
-      <div className="min-w-0 flex-1">
-        <div className="relative">
-          <input
-            value={value}
-            maxLength={PHOTO_LIMITS.descriptionMax}
-            onChange={(e) => setValue(e.target.value)}
-            onBlur={(e) => void save(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-            aria-label={`What photo ${n} shows`}
-            placeholder="What's in it, e.g. rain on a train window"
-            enterKeyHint="done"
-            className={cx("block h-12 w-full rounded-xl bg-bg pl-3 text-[15px] placeholder:text-faint", value ? "pr-11" : "pr-3")}
-          />
-          {value && (
-            <button
-              type="button"
-              aria-label={`Leave photo ${n} out of the idea`}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                setValue("");
-                void save("");
-              }}
-              className="absolute top-1/2 right-0.5 grid size-11 -translate-y-1/2 place-items-center rounded-full text-muted hover:text-fg"
-            >
-              <X className="size-4" />
-            </button>
-          )}
-        </div>
-        <p className="mt-1 px-1 text-[12px] text-muted" role={state === "failed" ? "alert" : undefined}>
-          {state === "saving" ? "Saving…" : state === "failed" ? "Not saved. Check your connection and try again." : value ? "Added to your idea." : "Left out of your idea."}
-        </p>
-      </div>
-    </li>
-  );
-}
+/** A pill in the idea box's bar, as tall as the mic. */
+const TOOL = "inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-[15px] font-semibold transition-colors duration-150 active:scale-[0.98]";

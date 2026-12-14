@@ -284,6 +284,13 @@ export const STYLE_TEXT_MAX = 200;
 export const cleanStyleText = (text: string | undefined): string =>
   (text ?? '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, STYLE_TEXT_MAX).trim();
 
+/** The most styles mixed in with the main one (CreateSongInput.blendGenres): three styles in all. */
+export const BLEND_MAX = 2;
+
+/** The styles to mix in: known, each once, never the main style, at most BLEND_MAX. */
+export const cleanBlendGenres = (genre: Genre, blend: readonly Genre[] | undefined): Genre[] =>
+  [...new Set(blend ?? [])].filter((g) => g !== genre && (GENRES as readonly string[]).includes(g)).slice(0, BLEND_MAX);
+
 /** A new draft song with the user's choices and no lyrics yet: the AI or the user writes the title and lines. */
 export function newSong(input: CreateSongInput): Song {
   const id = `song-${Date.now()}`;
@@ -305,6 +312,7 @@ export function newSong(input: CreateSongInput): Song {
     instruments: input.instruments ?? [],
     ownVoice: input.ownVoice ?? false,
     ...(cleanStyleText(input.styleText) ? { styleText: cleanStyleText(input.styleText) } : {}),
+    ...(cleanBlendGenres(input.genre, input.blendGenres).length ? { blendGenres: cleanBlendGenres(input.genre, input.blendGenres) } : {}),
     createdAt: new Date().toISOString(),
     coverGradient: GRADIENTS[hash(id) % GRADIENTS.length],
     lines: [],

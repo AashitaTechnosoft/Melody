@@ -13,7 +13,7 @@
  *  - LoRAs are loaded for the whole server, not per task: see style-lora.ts.
  */
 import { randomInt } from 'node:crypto';
-import { cleanStyleText, isHighEnergy, relayoutSong, songBpm, syllableCount } from '../shared.ts';
+import { cleanBlendGenres, cleanStyleText, isHighEnergy, relayoutSong, songBpm, syllableCount } from '../shared.ts';
 import type { Genre, Instrument, Language, Mood, Rhythm, Song } from '../shared.ts';
 import type { AudioStorage } from '../storage/storage.ts';
 import type { GenerateOptions, GeneratedAudio, GeneratedSong, GenerationProgress, MusicProvider } from './provider.ts';
@@ -364,8 +364,11 @@ export function caption(song: Song): string {
   const driving = isHighEnergy(song.genre);
   const lang = song.language === 'english' ? '' : `, ${song.language === 'hinglish' ? 'Hindi and English' : song.language[0].toUpperCase() + song.language.slice(1)} lyrics`;
   const rhythm = songRhythm(song);
+  const blend = cleanBlendGenres(song.genre, song.blendGenres);
   const parts = [
     genreCaption(song),
+    // Only each style's name ("sufi rock", not its energy words): the main genre's energy wins.
+    blend.length && `blended with ${listWords(blend.map((g) => genreWords(g).style.split(',')[0]))}`,
     rhythm && RHYTHM_STYLE[rhythm].caption,
     song.light && (driving ? LIGHT_DRIVING_CAPTION : LIGHT_CAPTION),
     genreWords(song.genre).vocal,

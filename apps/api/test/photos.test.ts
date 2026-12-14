@@ -9,6 +9,7 @@ import { draftInput, makeApp } from './helpers.ts';
 import { MockAi } from './mock-ai.ts';
 import { Accounts } from '../src/accounts.ts';
 import { imageInfo } from '../src/photos/image.ts';
+import { PainterUnavailable, type Painter } from '../src/photos/pictures.ts';
 import { ffmpegTool, type Ffmpeg } from '../src/tools/audio.ts';
 import { mockSongs, PHOTO_LIMITS } from '../src/shared.ts';
 import type { LyricLine, Song } from '../src/shared.ts';
@@ -32,9 +33,9 @@ function jpeg(dir: string, name: string, color: string, size = '640x480'): Uint8
   return readFileSync(path);
 }
 
-async function setup(opts: { ffmpeg?: Ffmpeg; ai?: MockAi } = {}) {
+async function setup(opts: { ffmpeg?: Ffmpeg; ai?: MockAi; painter?: Painter } = {}) {
   const ai = opts.ai ?? new MockAi();
-  const ctx = makeApp({ ai, ffmpeg: opts.ffmpeg });
+  const ctx = makeApp({ ai, ffmpeg: opts.ffmpeg, painter: opts.painter });
   const signUp = async (email: string) => {
     const r = await ctx.call('POST', '/api/auth/signup', { email, password: 'correct horse' });
     const headers = { Authorization: `Bearer ${r.json.token}` };
@@ -125,6 +126,45 @@ test("someone else's photo can't be seen, edited, deleted or used", async () => 
   assert.deepEqual(ai.photoNotes.at(-1), []);
 });
 
+test('the AI writes the idea from the photos: alone, or adding to what was typed; never from another person\'s photos', async () => {
+  const { signUp, ai } = await setup();
+  const a = await signUp('a@example.test');
+  const b = await signUp('b@example.test');
+  const one = (await a.upload(png(800, 600))).json;
+  const two = (await a.upload(png(600, 800))).json;
+
+  const r = await a.call('POST', '/api/photos/write', { photoIds: [two.id, one.id], for: 'song' });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.text, ai.photoIdea);
+  assert.equal(ai.ideasAsked.at(-1)!.what, 'song');
+  assert.equal(ai.ideasAsked.at(-1)!.images.length, 2);
+  assert.equal(ai.ideasAsked.at(-1)!.text, undefined);
+
+  await a.call('POST', '/api/photos/write', { photoIds: [one.id], for: 'shayari', text: 'Har shaam tera intezaar' });
+  assert.equal(ai.ideasAsked.at(-1)!.what, 'shayari');
+  assert.equal(ai.ideasAsked.at(-1)!.text, 'Har shaam tera intezaar');
+
+  // In the language picked on the form: a song's (Hinglish) or a shayari's (Roman); anything else is refused.
+  await a.call('POST', '/api/photos/write', { photoIds: [one.id], for: 'song', language: 'hinglish' });
+  assert.equal(ai.ideasAsked.at(-1)!.language, 'hinglish');
+  await a.call('POST', '/api/photos/write', { photoIds: [one.id], for: 'shayari', language: 'roman' });
+  assert.equal(ai.ideasAsked.at(-1)!.language, 'roman');
+  assert.equal((await a.call('POST', '/api/photos/write', { photoIds: [one.id], for: 'song', language: 'klingon' })).status, 400);
+
+  // Long answers are cut after a sentence; quotes round it go.
+  ai.photoIdea = `"${'A long evening by the sea. '.repeat(40)}"`;
+  const long = await a.call('POST', '/api/photos/write', { photoIds: [one.id], for: 'song' });
+  assert.ok(long.json.text.length <= PHOTO_LIMITS.ideaMax);
+  assert.match(long.json.text, /^A long evening by the sea\..*sea\.$/);
+
+  const asked = ai.ideasAsked.length;
+  assert.equal((await b.call('POST', '/api/photos/write', { photoIds: [one.id], for: 'song' })).status, 404);
+  assert.equal((await a.call('POST', '/api/photos/write', { photoIds: [], for: 'song' })).status, 400);
+  assert.equal((await a.call('POST', '/api/photos/write', { photoIds: [one.id], for: 'poem' })).status, 400);
+  assert.equal((await a.call('POST', '/api/photos/write', { photoIds: [one.id, one.id], for: 'song' })).status, 400);
+  assert.equal(ai.ideasAsked.length, asked);
+});
+
 test("the photos' descriptions go to the lyric, suggestion and shayari writers; empty ones are left out", async () => {
   const { signUp, ai } = await setup();
   const a = await signUp('a@example.test');
@@ -183,6 +223,113 @@ test("the photo behind a song's lyrics can be changed or taken away", async () =
 
   const plain = (await a.call('POST', '/api/songs/draft', draftInput)).json;
   assert.equal((await a.call('PUT', `/api/songs/${plain.id}/photos`, { background: null })).json.error.code, 'no_photos');
+});
+
+test('photos can be added to a song after it was made, up to the most a video takes', async () => {
+  const { signUp } = await setup();
+  const a = await signUp('a@example.test');
+  const b = await signUp('b@example.test');
+  const plain = (await a.call('POST', '/api/songs/draft', draftInput)).json;
+  const p1 = (await a.upload(png(100, 100))).json;
+  const p2 = (await a.upload(png(100, 100))).json;
+
+  const r = await a.call('POST', `/api/songs/${plain.id}/photos`, { photoIds: [p1.id, p2.id] });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.photos.list.map((p: any) => p.id), [p1.id, p2.id]);
+  assert.equal(r.json.photos.background, null);
+  // Again: nothing changes.
+  assert.equal((await a.call('POST', `/api/songs/${plain.id}/photos`, { photoIds: [p2.id] })).json.photos.list.length, 2);
+
+  const theirs = (await b.upload(png(100, 100))).json;
+  assert.equal((await a.call('POST', `/api/songs/${plain.id}/photos`, { photoIds: [theirs.id] })).status, 404);
+  assert.equal((await b.call('POST', `/api/songs/${plain.id}/photos`, { photoIds: [theirs.id] })).status, 404);
+
+  const more = [];
+  for (let i = 0; i < PHOTO_LIMITS.videoMax - 1; i++) more.push((await a.upload(png(100, 100))).json.id);
+  assert.equal((await a.call('POST', `/api/songs/${plain.id}/photos`, { photoIds: more })).json.error.code, 'too_many_photos');
+});
+
+test("a photo can be taken off a song, from behind its lyrics too; it stays among the person's photos", async () => {
+  const { signUp } = await setup();
+  const a = await signUp('a@example.test');
+  const b = await signUp('b@example.test');
+  const p1 = (await a.upload(png(100, 100))).json;
+  const p2 = (await a.upload(png(100, 100))).json;
+  const song = (await a.call('POST', '/api/songs/draft', { ...draftInput, photoIds: [p1.id, p2.id], backgroundPhotoId: p1.id })).json;
+
+  const r = await a.call('DELETE', `/api/songs/${song.id}/photos/${p1.id}`);
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.photos, { list: [{ id: p2.id, url: p2.url, width: 100, height: 100 }], background: null });
+  assert.ok((await a.call('GET', '/api/photos')).json.some((p: any) => p.id === p1.id), 'still among the photos');
+  // Not on the song (any more), or someone else's song: not found.
+  assert.equal((await a.call('DELETE', `/api/songs/${song.id}/photos/${p1.id}`)).status, 404);
+  assert.equal((await b.call('DELETE', `/api/songs/${song.id}/photos/${p2.id}`)).status, 404);
+  // The last one: the song has none.
+  assert.deepEqual((await a.call('DELETE', `/api/songs/${song.id}/photos/${p2.id}`)).json.photos.list, []);
+  // And it can be added back.
+  assert.equal((await a.call('POST', `/api/songs/${song.id}/photos`, { photoIds: [p1.id] })).json.photos.list[0].id, p1.id);
+});
+
+test('pictures from the lyrics: drawn from the AI\'s design without an image model, added to the song', async () => {
+  const { signUp, ai, storage } = await setup();
+  const a = await signUp('a@example.test');
+  const song = (await a.call('POST', '/api/songs/draft', draftInput)).json;
+  const r = await a.call('POST', `/api/songs/${song.id}/pictures`, { count: 3 });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.painted, false);
+  assert.equal(r.json.added.length, 3);
+  assert.deepEqual(r.json.song.photos.list.map((p: any) => p.id), r.json.added.map((p: any) => p.id));
+  assert.equal(ai.scenesAsked.at(-1)!.count, 3);
+  assert.ok(ai.scenesAsked.at(-1)!.lines.length > 0);
+  const file = await storage.get(storage.keyForUrl(r.json.added[0].url)!);
+  assert.equal(file?.contentType, 'image/jpeg');
+  assert.deepEqual(imageInfo(file!.bytes), { type: 'jpeg', width: 1080, height: 1920 });
+  // They are the person's photos too, described by their scene.
+  const mine = (await a.call('GET', '/api/photos')).json;
+  assert.equal(mine.find((p: any) => p.id === r.json.added[0].id).description, `Scene 1 of ${song.title}`);
+
+  // Only as many as the song has room for.
+  const rest = await a.call('POST', `/api/songs/${song.id}/pictures`, { count: 4 });
+  assert.equal(rest.json.added.length, 4);
+  const full = await a.call('POST', `/api/songs/${song.id}/pictures`, {});
+  assert.equal(full.json.added.length, PHOTO_LIMITS.videoMax - 7);
+  assert.equal((await a.call('POST', `/api/songs/${song.id}/pictures`, {})).json.error.code, 'too_many_photos');
+  assert.equal((await a.call('POST', `/api/songs/${song.id}/pictures`, { count: 9 })).status, 400);
+});
+
+test('pictures from the lyrics: painted when the image model can, drawn when it fails', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'paint-test-'));
+  try {
+    const painted = jpeg(dir, 'p.jpg', 'orange', '1024x1536');
+    const prompts: string[] = [];
+    let fail: Error | null = null;
+    const painter: Painter = async (prompt) => {
+      prompts.push(prompt);
+      if (fail) throw fail;
+      return painted;
+    };
+    const { signUp, storage } = await setup({ painter });
+    const a = await signUp('a@example.test');
+    const song = (await a.call('POST', '/api/songs/draft', draftInput)).json;
+    const r = await a.call('POST', `/api/songs/${song.id}/pictures`, { count: 2 });
+    assert.equal(r.json.painted, true);
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[0], /^A quiet street at dusk, scene 1/);
+    assert.match(prompts[0], /No text/);
+    assert.ok(Buffer.from((await storage.get(storage.keyForUrl(r.json.added[0].url)!))!.bytes).equals(painted));
+
+    // A passing failure draws that picture; a key without the model is not asked again for a while.
+    fail = new Error('busy');
+    const drawn = await a.call('POST', `/api/songs/${song.id}/pictures`, { count: 1 });
+    assert.equal(drawn.json.painted, false);
+    assert.equal(prompts.length, 3);
+    fail = new PainterUnavailable('no access');
+    await a.call('POST', `/api/songs/${song.id}/pictures`, { count: 1 });
+    await a.call('POST', `/api/songs/${song.id}/pictures`, { count: 1 });
+    assert.equal(prompts.length, 4);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a song keeps showing a deleted photo; the file goes when the song goes too", async () => {
@@ -248,7 +395,7 @@ test('a video: one at a time per person, with its progress, then listed and dele
   const p1 = (await a.upload(png(100, 100))).json;
   const p2 = (await a.upload(png(100, 100))).json;
 
-  assert.equal((await a.call('POST', '/api/photo-videos', { photoIds: [p1.id] })).status, 400);
+  assert.equal((await a.call('POST', '/api/photo-videos', { photoIds: [] })).status, 400);
   const started = await a.call('POST', '/api/photo-videos', { photoIds: [p1.id, p2.id] });
   assert.equal(started.status, 202);
   assert.equal(started.json.status, 'queued');
@@ -390,6 +537,48 @@ test('with the real ffmpeg: a 9:16 H.264 video with the song from its first chor
   }
 });
 
+test('with the real ffmpeg: each gap its own transition, lyrics in serif and sky blue, and a dedication', { timeout: 120_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'photos-video-'));
+  try {
+    const ctx = await setup({ ffmpeg: ffmpegTool() });
+    const a = await ctx.signUp('a@example.test');
+    const ids: string[] = [];
+    for (const [i, color] of ['navy', 'orange', 'teal'].entries()) ids.push((await a.upload(jpeg(dir, `${i}.jpg`, color, '900x1600'), 'image/jpeg')).json.id);
+    const wav = join(dir, 'song.wav');
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=440:duration=12', '-ac', '2', wav]);
+    const song = await readySong(ctx, a.id, wav, 12_000, [
+      ['verse', 'Evening drives by the sea', 500, 3500],
+      ['chorus', 'Orange into purple', 4000, 7000],
+      ['chorus', 'You make quiet feel alive', 7500, 10_500],
+    ]);
+
+    // More transitions than gaps is refused.
+    const tooMany = await a.call('POST', '/api/photo-videos', { photoIds: ids, songId: song.id, transitions: Array(8).fill('cut') });
+    assert.equal(tooMany.status, 400);
+
+    const body = { photoIds: ids, songId: song.id, length: 'full', transitions: ['fade', 'flash'], font: 'serif', textColor: 'sky', dedication: { to: 'Maa', from: 'Kirtika', message: 'For every evening' } };
+    const v = (await a.call('POST', '/api/photo-videos', body)).json;
+    await ctx.photoVideos!.idle();
+    const done = (await a.call('GET', `/api/photo-videos/${v.id}`)).json;
+    assert.equal(done.status, 'done', done.error);
+
+    const out = join(dir, 'out.mp4');
+    writeFileSync(out, (await ctx.storage.get(ctx.storage.keyForUrl(done.url)!))!.bytes);
+    const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_format', '-of', 'json', out]).toString());
+    assert.ok(Math.abs(Number(probe.format.duration) - done.durationMs / 1000) < 0.3, `${probe.format.duration} vs ${done.durationMs}`);
+
+    // A frame near the start (the dark photo): only the dedication's words are light in the top strip.
+    const frame = join(dir, 'frame.png');
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-ss', '1.5', '-i', out, '-frames:v', '1', '-vf', 'crop=1080:300:0:150,format=gray', '-f', 'rawvideo', frame]);
+    const gray = readFileSync(frame);
+    let light = 0;
+    for (const v of gray) if (v > 200) light++;
+    assert.ok(light > 1000, `${light} light pixels where the dedication is`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 /** A ready song with a stored music file: lines of [section, text, startMs, endMs], timed word by word (even split). */
 async function readySong(ctx: Awaited<ReturnType<typeof setup>>, userId: string, wav: string, durationMs: number, lines: [LyricLine['section'], string, number, number][]): Promise<Song> {
   const full = await ctx.storage.put(`songs/${userId}/full.wav`, readFileSync(wav), 'audio/wav');
@@ -449,6 +638,12 @@ test('the plan says which photo shows when, on which part, before anything is ma
     assert.equal(clip.startMs, 22_000);
     assert.equal(clip.segments[0].label, 'Chorus');
     assert.ok(clip.durationMs <= 30_000);
+    // A part the person picked.
+    const custom = (await a.call('POST', '/api/photo-videos/plan', { photoIds: ids, songId: song.id, length: 'custom', range: { startMs: 14_000, endMs: 40_000 } })).json;
+    assert.deepEqual([custom.startMs, custom.durationMs], [14_000, 26_000]);
+    assert.equal(custom.segments.at(-1).endMs, 26_000);
+    assert.equal((await a.call('POST', '/api/photo-videos/plan', { photoIds: ids, songId: song.id, length: 'custom' })).status, 400);
+    assert.equal((await a.call('POST', '/api/photo-videos/plan', { photoIds: ids, songId: song.id, length: 'custom', range: { startMs: 9000, endMs: 9000 } })).status, 400);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import {
+  cleanBlendGenres,
   cleanStyleText,
   GENRES,
   GHAZAL_GENRES,
@@ -55,6 +56,8 @@ export interface CreateForm {
   readAs: "auto" | PasteKind;
   mood: Mood;
   genre: Genre;
+  /** More styles mixed in with `genre`, in the order picked (CreateSongInput.blendGenres). */
+  blendGenres: Genre[];
   /** The style in the person's own words, as typed (CreateSongInput.styleText). */
   styleText: string;
   language: Language;
@@ -93,6 +96,7 @@ export const EMPTY_FORM: CreateForm = {
   readAs: "auto",
   mood: "romantic",
   genre: "pop",
+  blendGenres: [],
   styleText: "",
   language: "hindi",
   languagePicked: false,
@@ -143,8 +147,11 @@ export const withThoughts = (f: CreateForm, thoughts: string): Partial<CreateFor
 /** The photos to send: left out when there are none, so a body without photos stays as it was. */
 const photoIdsOf = (f: Pick<CreateForm, "photos">) => (f.photos.length ? { photoIds: f.photos.map((p) => p.id) } : {});
 
+/** The styles mixed in: left out when there are none, so a body with one style stays as it was. */
+const blendOf = (f: Pick<CreateForm, "genre" | "blendGenres">) => (cleanBlendGenres(f.genre, f.blendGenres).length ? { blendGenres: cleanBlendGenres(f.genre, f.blendGenres) } : {});
+
 /** The inputs the suggestions depend on. */
-export const suggestInput = (f: CreateForm) => ({ thoughts: f.thoughts.trim(), mood: f.mood, genre: f.genre, language: f.language, isDuet: f.isDuet, ...photoIdsOf(f) });
+export const suggestInput = (f: CreateForm) => ({ thoughts: f.thoughts.trim(), mood: f.mood, genre: f.genre, ...blendOf(f), language: f.language, isDuet: f.isDuet, ...photoIdsOf(f) });
 export const suggestKey = (f: CreateForm) => JSON.stringify(suggestInput(f));
 
 /** What tidied lyrics depend on: the box's text, and duet or solo (who sings each line). */
@@ -170,6 +177,7 @@ export function toInput(f: CreateForm, lyrics: SongLyrics, ownVoiceAllowed: bool
     thoughts: thoughtsFor(f.thoughts, clean),
     mood: f.mood,
     genre: f.genre,
+    ...blendOf(f),
     language: f.language,
     isDuet: f.isDuet,
     tempo: f.tempo,
@@ -257,6 +265,7 @@ export function parseForm(raw: Record<string, unknown>): CreateForm {
     readAs: oneOf(["auto", "thought", "lyrics"], raw.readAs, "auto"),
     mood: oneOf(MOODS, raw.mood, EMPTY_FORM.mood),
     genre: oneOf(GENRES, raw.genre, EMPTY_FORM.genre),
+    blendGenres: Array.isArray(raw.blendGenres) ? cleanBlendGenres(oneOf(GENRES, raw.genre, EMPTY_FORM.genre), raw.blendGenres.filter((g): g is Genre => GENRES.includes(g as Genre))) : [],
     styleText: text(raw.styleText, LIMITS.styleMax),
     language: oneOf(LANGUAGES, raw.language, EMPTY_FORM.language),
     // It was seen with this language, so the text doesn't change it any more.

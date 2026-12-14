@@ -82,7 +82,8 @@ export function IdeaInput({
             onChange(e.target.value.slice(0, max));
           }}
           id={id}
-          rows={rows}
+          // The photo strip takes the room of two lines, so the box's bar stays clear of the sticky button below.
+          rows={children ? Math.max(3, rows - 2) : rows}
           aria-label={label}
           placeholder={placeholder}
           className="block w-full resize-y rounded-[24px] bg-transparent focus-visible:outline-none! p-5 pb-2 text-lg leading-relaxed placeholder:text-faint sm:p-6 sm:pb-2 sm:text-xl"

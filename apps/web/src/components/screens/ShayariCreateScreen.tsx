@@ -177,7 +177,15 @@ export function ShayariCreateScreen() {
   const hydrated = useHydrated();
   const [draft, setDraft] = useState<Draft>(() => (typeof window === "undefined" ? fresh({ id: "" }) : readDraft()));
   const patch = (p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p }));
-  const photos = useIdeaPhotos({ state: draft, update: (fn) => setDraft((d) => ({ ...d, ...fn(d) })), what: "shayari" });
+  const photos = useIdeaPhotos({
+    state: draft,
+    update: (fn) => setDraft((d) => ({ ...d, ...fn(d) })),
+    what: "shayari",
+    text: draft.thoughts,
+    setText: (fn) => setDraft((d) => ({ ...d, thoughts: fn(d.thoughts) })),
+    max: SHAYARI_LIMITS.thoughtsMax,
+    language: draft.language,
+  });
   useEffect(() => {
     try {
       sessionStorage.setItem(STORE, JSON.stringify(draft));
@@ -483,7 +491,6 @@ export function ShayariCreateScreen() {
               {draft.thoughts.length}/{SHAYARI_LIMITS.thoughtsMax}
             </p>
           )}
-          {photos.notes}
           {!draft.thoughts.trim() && (
             <div role="group" aria-label="Examples" className="scrollbar-none -mx-4 mt-2 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:flex-wrap sm:px-0">
               {EXAMPLES.map((t) => (

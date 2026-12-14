@@ -11,7 +11,7 @@ import type { SamplePlayer } from "./useSamplePlayer";
 
 const ICON = "inline-flex size-11 shrink-0 items-center justify-center rounded-full transition-colors duration-150";
 
-/** One style: tap the name to choose it, then play, pin and hide. */
+/** One style: tap the name to add it or take it off, then play, pin and hide. */
 function StyleRow({ genre, on, url, mood, player, pinned, hidden, onPick }: { genre: Genre; on: boolean; url?: string; mood: Mood; player: SamplePlayer; pinned: boolean; hidden: boolean; onPick: () => void }) {
   const label = GENRE_LABEL[genre];
   return (
@@ -44,16 +44,20 @@ function StyleRow({ genre, on, url, mood, player, pinned, hidden, onPick }: { ge
   );
 }
 
-/** Every style, grouped by music type: search, choose, play, pin (shown first on Create) and hide (never suggested). */
+/** Every style, grouped by music type: search, pick (more than one), play, pin (shown first on Create) and hide (never suggested). */
 export function StyleSheet({
-  value,
+  chosen,
+  full,
   mood,
   samples,
   player,
   onPick,
   onClose,
 }: {
-  value: Genre;
+  /** The styles picked, the main one first. */
+  chosen: Genre[];
+  /** The last pick was one too many. */
+  full: boolean;
   mood: Mood;
   samples?: StyleSamples;
   player: SamplePlayer;
@@ -123,7 +127,7 @@ export function StyleSheet({
                   <StyleRow
                     key={genre}
                     genre={genre}
-                    on={genre === value}
+                    on={chosen.includes(genre)}
                     url={samples?.[genre]?.[mood]}
                     mood={mood}
                     player={player}
@@ -147,8 +151,8 @@ export function StyleSheet({
           )}
         </div>
         <div className="flex items-center justify-between gap-3 border-t border-line px-4 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:px-5">
-          <span className="text-sm text-muted">
-            {prefs.pinned.length} pinned · {prefs.hidden.length} hidden
+          <span role="status" className={cx("text-sm", full ? "font-semibold text-warning" : "text-muted")}>
+            {full ? `Up to ${chosen.length} styles: take one off first.` : `${chosen.length} picked · ${prefs.pinned.length} pinned · ${prefs.hidden.length} hidden`}
           </span>
           <Button onClick={close}>Done</Button>
         </div>

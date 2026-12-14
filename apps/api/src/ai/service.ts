@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { PHOTO_LIMITS } from '../shared.ts';
-import type { CreateSongInput, Exercise, LyricLine, Part, SectionKind, ShayariText, Song, SongLyrics, SuggestLyricsInput, SuggestShayariInput, Take, TakeScore, VoiceKind, VoiceProfile } from '../shared.ts';
+import type { CreateSongInput, Exercise, WriteFromPhotosInput, LyricLine, Part, SectionKind, ShayariText, Song, SongLyrics, SuggestLyricsInput, SuggestShayariInput, Take, TakeScore, VoiceKind, VoiceProfile } from '../shared.ts';
 import { HttpError } from '../errors.ts';
 import { PartSchema, SectionKindSchema } from '../schemas.ts';
 import { notesFor, rulePlan } from '../coach.ts';
@@ -65,6 +65,10 @@ export interface AiService {
   suggestShayari(input: SuggestShayariInput & PhotoNotes & { count: number }): Promise<ShayariText[]>;
   /** One short line on what a photo shows, for the lyric writer (POST /api/photos). Null without an AI, or when it can't say. Never throws. */
   describePhoto(image: CallImage): Promise<string | null>;
+  /** The idea for a song or a shayari from the person's photos, for the idea box (POST /api/photos/write); '' when they show nothing usable. */
+  writeFromPhotos(input: WriteFromPhotosAiInput): Promise<string>;
+  /** `input.count` pictures for a song's video, designed from its lyrics, in the song's order (POST /api/songs/:id/pictures). */
+  designScenes(input: DesignScenesInput): Promise<SceneDesign[]>;
   /** New lines for the first block of `section` in the song. */
   rewriteSection(song: Song, section: SectionKind, instruction?: string): Promise<Omit<RawLine, 'section'>[]>;
   /** Personalised tips for a take, or null to keep the rule-based tips from scoreTake. */
@@ -76,6 +80,39 @@ export interface AiService {
   duetLines(input: DuetLinesInput): Promise<Part[] | null>;
   /** The person's own lyrics in lines and sections, their words kept (POST /api/lyrics/tidy checks that). */
   tidyLyrics(input: TidyLyricsInput): Promise<SongLyrics>;
+}
+
+export interface WriteFromPhotosAiInput {
+  images: CallImage[];
+  what: 'song' | 'shayari';
+  /** What the person already wrote: the answer then only adds to it. */
+  text?: string;
+  /** The language to write in; absent, English for an empty box, or the language of `text`. */
+  language?: WriteFromPhotosInput['language'];
+  /** Rewrite all of `text` in `language` instead of adding to it. */
+  rewrite?: boolean;
+}
+
+export const SCENE_MOTIFS = ['moon', 'sun', 'stars', 'rain', 'sea', 'hills', 'city', 'petals', 'lanterns', 'candles', 'clouds', 'road'] as const;
+
+/** One picture for a song's video, as the AI designs it. */
+export interface SceneDesign {
+  label: string;
+  caption: string;
+  imagePrompt: string;
+  /** Three #rrggbb colours, top to bottom. */
+  sky: string[];
+  glow: string;
+  time: 'dawn' | 'day' | 'dusk' | 'night';
+  motif: (typeof SCENE_MOTIFS)[number];
+}
+
+export interface DesignScenesInput {
+  title: string;
+  mood: string;
+  genre: string;
+  lines: { section: string; text: string }[];
+  count: number;
 }
 
 export interface TidyLyricsInput {
@@ -132,6 +169,14 @@ export class OffAi implements AiService {
 
   async describePhoto(): Promise<string | null> {
     return null;
+  }
+
+  async writeFromPhotos(): Promise<string> {
+    throw new HttpError(503, 'ai_not_configured', 'Writing from photos is not set up on this server yet: it needs an AI key. You can still describe them yourself.');
+  }
+
+  async designScenes(): Promise<SceneDesign[]> {
+    throw new HttpError(503, 'ai_not_configured', 'Making pictures from the lyrics is not set up on this server yet: it needs an AI key. You can add your own photos instead.');
   }
 }
 
@@ -207,7 +252,36 @@ const TidySchema = z.object({
   lines: z.array(z.object({ section: SectionKindSchema, part: PartSchema, text: z.string().describe("One sung line, in the person's own words.") })),
 });
 
+const PhotoIdeaSchema = z.object({ text: z.string().describe('The idea, or what the photos add to the person\'s words; empty only when every image is blank or unreadable.') });
+
+const ScenesSchema = z.object({
+  scenes: z.array(
+    z.object({
+      label: z.string(),
+      caption: z.string(),
+      imagePrompt: z.string(),
+      sky: z.array(z.string()).describe('Exactly three #rrggbb colours, top to bottom.'),
+      glow: z.string().describe('#rrggbb'),
+      time: z.enum(['dawn', 'day', 'dusk', 'night']),
+      motif: z.enum(SCENE_MOTIFS),
+    }),
+  ),
+});
+
 const PhotoSchema = z.object({ description: z.string().describe('One short line, under 25 words; empty when nothing in the photo is usable.') });
+
+/** The longest box a rewrite into another language gives back (what POST /api/photos/write takes). */
+export const REWRITE_MAX = 4000;
+
+/** An idea written from photos: no wrapping quotes, at most `max` characters (cut after a sentence when it can be). One paragraph, except a rewrite keeps its lines. */
+export function cleanIdea(t: string, max: number = PHOTO_LIMITS.ideaMax): string {
+  const lines = max > PHOTO_LIMITS.ideaMax;
+  const one = (lines ? t.replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n') : t.replace(/\s+/g, ' ')).trim().replace(/^["'“‘]+|["'”’]+$/g, '').trim();
+  if (one.length <= max) return one;
+  const cut = one.slice(0, max);
+  const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '), cut.lastIndexOf('। '));
+  return (end > max / 2 ? cut.slice(0, end + 1) : cut).trim();
+}
 
 const KEY_RE = /^([A-G](?:#|b)?) (major|minor)$/;
 
@@ -375,6 +449,27 @@ export class LiveAi implements AiService {
       console.warn('[ai] photo:', err instanceof Error ? err.message : err);
       return null;
     }
+  }
+
+  async writeFromPhotos(input: WriteFromPhotosAiInput): Promise<string> {
+    const out = await this.call({
+      label: 'photo-idea',
+      system: P.PHOTO_IDEA_SYSTEM,
+      user: P.photoIdeaUserPrompt(input.what, input.images.length, input.text, input.language, input.rewrite),
+      images: input.images,
+      schema: PhotoIdeaSchema,
+      effort: 'low',
+      maxTokens: input.rewrite ? 6000 : 3000,
+    });
+    return cleanIdea(out.text, input.rewrite ? REWRITE_MAX : undefined);
+  }
+
+  async designScenes(input: DesignScenesInput): Promise<SceneDesign[]> {
+    const out = await this.call({ label: 'scenes', system: P.SCENES_SYSTEM, user: P.scenesUserPrompt(input), schema: ScenesSchema, effort: 'low', maxTokens: 6000 });
+    const scenes = out.scenes.filter((s) => s.imagePrompt.trim());
+    if (!scenes.length) throw new HttpError(502, 'ai_bad_output', "The AI couldn't design pictures for this song. Please try again.");
+    // Fewer than asked: the last ones are used again, so each stretch still has a picture.
+    return Array.from({ length: input.count }, (_, i) => scenes[Math.min(i, scenes.length - 1)]);
   }
 
   async tidyLyrics(input: TidyLyricsInput): Promise<SongLyrics> {

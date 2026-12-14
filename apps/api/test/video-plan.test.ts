@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MAX_ZOOM, MIN_PHOTO_MS, MUSIC_MIN_MS, PHOTO_MS, SONG_CLIP_MS, planVideo, songParts, type VideoPlan } from '../src/photos/plan.ts';
-import type { LyricLine, SectionKind } from '../src/shared.ts';
+import { VIDEO_RANGE_MIN_MS, type LyricLine, type SectionKind } from '../src/shared.ts';
 
 let ids = 0;
 const line = (section: SectionKind, startMs: number, endMs: number, more: Partial<LyricLine> = {}): LyricLine => ({
@@ -160,7 +160,25 @@ test('every plan keeps its segments back to back and its zoom within bounds, for
     for (const length of ['clip', 'full'] as const) {
       for (let photos = 0; photos <= 20; photos++) assertWellFormed(planVideo(photos, s, length), photos);
     }
+    for (const range of [{ startMs: 3000, endMs: 9000 }, { startMs: 0, endMs: 1 }, { startMs: 500_000, endMs: 600_000 }]) {
+      for (let photos = 0; photos <= 20; photos++) assertWellFormed(planVideo(photos, s, 'custom', range), photos);
+    }
   }
+});
+
+test('a custom part plays the picked range, kept inside the song and at least VIDEO_RANGE_MIN_MS', () => {
+  const picked = planVideo(3, song(), 'custom', { startMs: 12_000, endMs: 41_000 });
+  assert.deepEqual([picked.startMs, picked.durationMs], [12_000, 29_000]);
+  assert.equal(picked.segments.at(-1)!.endMs, 29_000);
+  assert.ok(picked.lines.every((l) => l.startMs >= 0 && l.endMs <= 29_000));
+  // Too short: stretched to the least; past the end: pulled back inside the song.
+  const short = planVideo(1, song(), 'custom', { startMs: 20_000, endMs: 21_000 });
+  assert.deepEqual([short.startMs, short.durationMs], [20_000, VIDEO_RANGE_MIN_MS]);
+  const s = song();
+  const late = planVideo(1, s, 'custom', { startMs: s.durationMs - 1000, endMs: s.durationMs + 50_000 });
+  assert.deepEqual([late.startMs, late.durationMs], [s.durationMs - VIDEO_RANGE_MIN_MS, VIDEO_RANGE_MIN_MS]);
+  // Without a range, as the clip.
+  assert.deepEqual(planVideo(3, s, 'custom'), planVideo(3, s, 'clip'));
 });
 
 test('a chorus after a sung verse eases back to the whole photo before pushing in again', () => {

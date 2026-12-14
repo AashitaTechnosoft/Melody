@@ -13,7 +13,7 @@ import { handToShayari, shayariLanguageFor, shayariThought } from "@/lib/shayari
 import { invalidate } from "@/lib/query";
 import { ErrorState, InlineError } from "@/components/ApiState";
 import { EarlierLyrics } from "@/components/create/EarlierLyrics";
-import { IdeaBar, SaveNote } from "@/components/create/IdeaBar";
+import { IdeaActions, SaveNote } from "@/components/create/IdeaBar";
 import { IdeaStep } from "@/components/create/IdeaStep";
 import { LyricLinesEditor } from "@/components/create/LyricLinesEditor";
 import { ActionBar, CreateKindSwitch, StepHeader } from "@/components/create/parts";
@@ -410,13 +410,18 @@ export function CreateScreen() {
   if (form.step === "style" && lyrics) {
     return (
       <Page>
-        <StepHeader titleRef={title} step={3} title="How should it sound?" onBack={busy ? undefined : back} />
+        <StepHeader titleRef={title} step={3} title="Ready to make your song" onBack={busy ? undefined : back} />
         <fieldset disabled={busy} className="min-w-0">
           <StyleStep
             form={form}
             lyrics={lyrics}
             onChange={patch}
             onEditLyrics={() => form.picked && edit(form.picked)}
+            onEditStyle={() => {
+              patch({ step: "idea" });
+              // After the step's own scroll to the top: straight to the style section.
+              setTimeout(() => document.getElementById("style-title")?.scrollIntoView({ block: "center", behavior: "instant" }), 60);
+            }}
             ownVoice={{ available: hasRecording, loading: accountLoading }}
           />
         </fieldset>
@@ -445,8 +450,8 @@ export function CreateScreen() {
       <StepHeader
         titleRef={title}
         step={1}
-        title="What's on your mind?"
-        sub="A feeling, a memory, a story. Or your own lyrics."
+        compact
+        title="Write a prompt, or give your own lyrics."
         badge={
           billingEnabled && billing && !outOfCredits ? (
             <p className="text-[13px] text-muted">
@@ -456,8 +461,13 @@ export function CreateScreen() {
         }
       />
       {creditsNotice && <div className="mb-6">{creditsNotice}</div>}
-      <IdeaBar id={ideaId} canStartNew={!dictating} onNew={startNew} />
-      <IdeaStep form={form} onChange={patch} onDictating={setDictating} />
+      <IdeaStep
+        form={form}
+        onChange={patch}
+        onDictating={setDictating}
+        actions={<IdeaActions id={ideaId} canStartNew={!dictating} onNew={startNew} />}
+        saveNote={<SaveNote id={ideaId} className="mt-2 px-1" />}
+      />
       {kind === "lyrics" ? (
         <ActionBar>
           {tidyError != null && <InlineError error={tidyError} />}

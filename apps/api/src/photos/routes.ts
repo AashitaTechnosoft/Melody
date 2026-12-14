@@ -7,22 +7,24 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import type { Env } from '../app.ts';
 import type { AiService } from '../ai/service.ts';
-import { cleanPhotoNote } from '../ai/service.ts';
+import { cleanIdea, cleanPhotoNote, REWRITE_MAX } from '../ai/service.ts';
 import { HttpError, notFound } from '../errors.ts';
 import { GUEST_USER_ID } from '../repo.ts';
 import type { Repo } from '../repo.ts';
-import { MakePhotoVideoBodySchema, PhotoIdSchema, UpdatePhotoBodySchema } from '../schemas.ts';
+import { MakePhotoVideoBodySchema, PhotoIdSchema, UpdatePhotoBodySchema, WriteFromPhotosBodySchema } from '../schemas.ts';
 import { PHOTO_LIMITS } from '../shared.ts';
 import type { Photo } from '../shared.ts';
 import type { AudioStorage, PutOptions } from '../storage/storage.ts';
 import { baseContentType } from '../storage/storage.ts';
 import { IMAGE_EXT, IMAGE_MIME, imageInfo } from './image.ts';
-import type { PhotoVideoMaker } from './videos.ts';
+import { clipKey, type PhotoVideoMaker } from './videos.ts';
 
 /** The most photos one person keeps (each idea takes up to PHOTO_LIMITS.perIdea). */
 export const MAX_PHOTOS_PER_USER = 200;
 /** Photos one person can add in an hour: each one is an AI call. */
 const PHOTOS_PER_HOUR = 60;
+/** Ideas one person can have written from photos in an hour. */
+const WRITES_PER_HOUR = 40;
 const PHOTO_TYPES = new Set(Object.values(IMAGE_MIME));
 
 export interface PhotoRoutesDeps {
@@ -95,6 +97,29 @@ export function photoRoutes(deps: PhotoRoutesDeps) {
     return c.json(photo, 201);
   });
 
+  // The idea for a song or a shayari, written by the AI from these photos (to go in the idea box).
+  photos.post('/write', async (c) => {
+    signedIn(c);
+    const input = WriteFromPhotosBodySchema.parse(await jsonBody(c));
+    const found = await repo.getPhotos(uid(c), input.photoIds);
+    const list = input.photoIds.map((id) => found.find((p) => p.id === id)).filter((p): p is Photo => !!p);
+    if (!list.length) throw new HttpError(404, 'not_found', 'These photos were deleted. Add them again.');
+    const used = await repo.countUse(`photo-write:${createHash('sha256').update(uid(c)).digest('hex')}`, 3_600_000);
+    if (used > WRITES_PER_HOUR) throw new HttpError(429, 'too_many_requests', 'You asked for a lot of ideas in the last hour. Please try again a little later.');
+    const images = [];
+    for (const p of list) {
+      const key = photoKey(storage, p.url);
+      const file = key ? await storage.get(key) : undefined;
+      const type = file && baseContentType(file.contentType);
+      if (file && PHOTO_TYPES.has(type as never)) images.push({ mediaType: type as (typeof IMAGE_MIME)[keyof typeof IMAGE_MIME], base64: Buffer.from(file.bytes).toString('base64') });
+    }
+    if (!images.length) throw new HttpError(404, 'not_found', "These photos couldn't be read. Add them again.");
+    const rewrite = !!(input.rewrite && input.text?.trim());
+    const text = cleanIdea(await ai.writeFromPhotos({ images, what: input.for, text: input.text, language: input.language, rewrite }), rewrite ? REWRITE_MAX : undefined);
+    // A box of one paragraph stays one paragraph in the new language.
+    return c.json({ text: rewrite && !input.text!.trim().includes('\n') ? text.replace(/\s*\n\s*/g, ' ') : text });
+  });
+
   // The description, as the person edited it; empty to leave the photo out of the idea's words.
   photos.patch('/:id', async (c) => {
     signedIn(c);
@@ -127,6 +152,8 @@ export function photoRoutes(deps: PhotoRoutesDeps) {
     await repo.deletePhoto(uid(c), photo.id);
     const key = photoKey(storage, photo.url);
     if (key && !inSong) await storage.delete(key).catch((err) => console.warn(`[photos] could not delete ${key}:`, err instanceof Error ? err.message : err));
+    // Its AI clip (videos.ts) goes with it, unless a song still shows the photo.
+    if (!inSong) await storage.delete(clipKey(photo.id)).catch(() => {});
     return c.body(null, 204);
   });
 
@@ -170,5 +197,8 @@ export async function userPhotoKeys(repo: Repo, storage: AudioStorage, userId: s
     ...(await repo.listPhotos(userId, 100_000)).map((p) => p.url),
     ...(await repo.listSongs(userId)).flatMap((s) => s.photos?.list.map((p) => p.url) ?? []),
   ];
-  return [...new Set(urls.map((u) => photoKey(storage, u)).filter((k): k is string => !!k))];
+  const keys = urls.map((u) => photoKey(storage, u)).filter((k): k is string => !!k);
+  // Each photo's AI clip, if it has one (deleting a key that isn't there is fine).
+  const clips = keys.map((k) => clipKey(k.slice('photos/'.length).replace(/\.[a-z]+$/, '')));
+  return [...new Set([...keys, ...clips])];
 }

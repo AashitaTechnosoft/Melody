@@ -23,6 +23,9 @@ import type {
   Photo,
   PhotoVideo,
   PhotoVideoPlan,
+  SongPicturesResult,
+  WriteFromPhotosInput,
+  WriteFromPhotosResult,
   PitchSample,
   ProgressPoint,
   SaveShayariInput,
@@ -621,9 +624,18 @@ export const api = {
   /** The description the person edited; "" leaves the photo out of the idea's words. */
   updatePhoto: (id: string, description: string) => request<Photo>("PATCH", `/api/photos/${enc(id)}`, { description }).then(withMediaUrl),
   deletePhoto: (id: string) => request<void>("DELETE", `/api/photos/${enc(id)}`),
+  /** The AI looks at the photos and writes the idea for a song or a shayari ("" when they show nothing it can use). */
+  writeFromPhotos: (input: WriteFromPhotosInput, signal?: AbortSignal) => request<WriteFromPhotosResult>("POST", "/api/photos/write", input, { signal }),
   /** The photo behind a song's lyrics: one of `song.photos.list`, or null for none. */
   setSongBackground: (songId: string, background: string | null) => request<Song>("PUT", `/api/songs/${enc(songId)}/photos`, { background }),
-  /** Starts a 9:16 video of the photos (2–8), with the song's music when it is ready. Poll `getPhotoVideo`. */
+  /** Photos added to a song after it was made, for its video (at most PHOTO_LIMITS.videoMax in all). */
+  addSongPhotos: (songId: string, photoIds: string[]) => request<Song>("POST", `/api/songs/${enc(songId)}/photos`, { photoIds }),
+  /** Takes a photo off a song (and from behind its lyrics); the photo stays among the person's photos. */
+  removeSongPhoto: (songId: string, photoId: string) => request<Song>("DELETE", `/api/songs/${enc(songId)}/photos/${enc(photoId)}`),
+  /** Pictures made from the song's lyrics and added to its photos (painted by an image model, or drawn from the AI's design). Takes up to a minute. */
+  songPictures: (songId: string, count?: number) =>
+    request<SongPicturesResult>("POST", `/api/songs/${enc(songId)}/pictures`, count ? { count } : {}),
+  /** Starts a 9:16 video of the photos (1–8), with the song's music when it is ready. Poll `getPhotoVideo`. */
   makePhotoVideo: (input: MakePhotoVideoInput) => request<PhotoVideo>("POST", "/api/photo-videos", input).then(withVideoUrl),
   /** What `makePhotoVideo` would make with the same body: which photo shows when, on which part of the song. 404/405 on servers without it. */
   planPhotoVideo: (input: MakePhotoVideoInput, signal?: AbortSignal) => request<PhotoVideoPlan>("POST", "/api/photo-videos/plan", input, { signal }),

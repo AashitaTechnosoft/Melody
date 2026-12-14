@@ -40,7 +40,8 @@ export function describePrompt(kind: PromptKind, prompt: unknown): { thoughts: s
     const genre = oneOf(GENRES, p.genre);
     const language = oneOf(LANGUAGES, p.language);
     if (mood) options.push(cap(mood));
-    if (genre) options.push(GENRE_LABEL[genre]);
+    const blend = Array.isArray(p.blendGenres) ? p.blendGenres.flatMap((g) => oneOf(GENRES, g) ?? []) : [];
+    if (genre) options.push([genre, ...blend].map((g) => GENRE_LABEL[g]).join(" + "));
     if (language) options.push(cap(language));
     if (typeof p.isDuet === "boolean") options.push(p.isDuet ? "Duet" : "Solo");
   } else {

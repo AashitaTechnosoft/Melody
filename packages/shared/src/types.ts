@@ -141,6 +141,8 @@ export interface SuggestLyricsInput {
   thoughts: string;
   mood: Mood;
   genre: Genre;
+  /** Styles mixed in with `genre` (CreateSongInput.blendGenres). */
+  blendGenres?: Genre[];
   language: Language;
   isDuet: boolean;
   /** 4 or 5; defaults to 4. */
@@ -211,6 +213,8 @@ export interface Song {
   ownVoice: boolean;
   /** The style in the person's own words (CreateSongInput.styleText). Absent when none was given. */
   styleText?: string;
+  /** Styles mixed in with `genre` (CreateSongInput.blendGenres). Absent when none were picked. */
+  blendGenres?: Genre[];
   createdAt: string;
   coverGradient: [string, string];
   lines: LyricLine[];
@@ -258,6 +262,11 @@ export interface CreateSongInput {
    * STYLE_TEXT_MAX characters. Added to the music prompt after the genre's own words.
    */
   styleText?: string;
+  /**
+   * More styles mixed in with `genre`, at most BLEND_MAX, never `genre` itself. `genre` stays the main
+   * style: it sets the tempo, rhythm, singing and style LoRA; these add their sound to the prompts.
+   */
+  blendGenres?: Genre[];
   /** The person's photos (POST /api/photos), kept with the song; what the AI saw in them goes into the lyrics. */
   photoIds?: string[];
   /** One of `photoIds`, behind the lyric picture. */

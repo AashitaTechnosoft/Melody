@@ -20,6 +20,7 @@ import { PushNotifier } from './push.ts';
 import { LiveAi, OffAi } from './ai/service.ts';
 import { openAiCaller } from './ai/openai.ts';
 import { openAiTranscriber } from './ai/transcribe.ts';
+import { openAiPainter } from './photos/pictures.ts';
 import { MockMusicProvider, mockAudioUrls } from './music/mock.ts';
 import { ElevenLabsMusicProvider } from './music/elevenlabs.ts';
 import { AceStepClient, AceStepMusicProvider } from './music/acestep.ts';
@@ -41,6 +42,7 @@ import { Accounts } from './accounts.ts';
 import { GoogleVerifier } from './google.ts';
 import { loadMailer } from './email-code.ts';
 import { PhotoVideoMaker } from './photos/videos.ts';
+import { clipMakerFromEnv } from './photos/clips.ts';
 
 try {
   process.loadEnvFile('.env');
@@ -150,6 +152,12 @@ const ai = makeAi();
 // Speech to text always uses OpenAI (Claude takes no audio), whichever AI writes the lyrics.
 const transcribe =
   config.aiMode === 'live' && config.openAiApiKey ? openAiTranscriber({ apiKey: config.openAiApiKey, model: config.openAiTranscribeModel }) : undefined;
+// Pictures from a song's lyrics are painted by OpenAI's image model when there is a key (OPENAI_IMAGE_MODEL,
+// default gpt-image-1); without one, or when the key may not use it, they are drawn from the AI's design.
+const painter =
+  config.aiMode === 'live' && config.openAiApiKey && process.env.OPENAI_IMAGE_MODEL !== 'off'
+    ? openAiPainter({ apiKey: config.openAiApiKey, model: process.env.OPENAI_IMAGE_MODEL || undefined })
+    : undefined;
 
 const jobs = new JobRunner(repo, provider, undefined, undefined, push);
 
@@ -201,7 +209,11 @@ const catalog = makeCatalog();
 const tools = new ToolRunner({ repo, storage: audioStorage, ffmpeg: ffmpegTool() }, allTools({ repo, storage: audioStorage, aceStep, splitter: stemSplit, timer: songTimer }));
 // Slideshow videos from an idea's photos (POST /api/photo-videos), one ffmpeg at a time. A whole song
 // with its words takes minutes, so it gets 15 before it is given up.
-const photoVideos = new PhotoVideoMaker({ repo, storage: audioStorage, ffmpeg: ffmpegTool(undefined, 900_000) });
+// AI clips for videos with motion 'animate' (Gemini Omni Flash, then Veo on Google Cloud, as set up).
+const clips = clipMakerFromEnv();
+console.log(clips ? `[clips] AI video: ${clips.name}` : '[clips] AI video is off (no GEMINI_API_KEY or VEO_PROJECT); animated pictures zoom instead.');
+const clipSeconds = Number(process.env.VIDEO_CLIP_SECONDS) > 0 ? Number(process.env.VIDEO_CLIP_SECONDS) : undefined;
+const photoVideos = new PhotoVideoMaker({ repo, storage: audioStorage, ffmpeg: ffmpegTool(undefined, 900_000), clips, clipSeconds });
 
 // Sign-in codes by email: SMTP_URL or RESEND_API_KEY; with neither, a local server prints them to this log.
 // A public server (PUBLIC_SERVER=1) or NODE_ENV=production never does: email codes are off there instead.
@@ -222,6 +234,7 @@ const app = createApp({
   stemVariants,
   tools,
   photoVideos,
+  painter,
   canSplitFour: stemSplit ? () => stemSplit.canSplitFour() : undefined,
   push,
   google: config.googleClientId ? new GoogleVerifier(config.googleClientId) : undefined,

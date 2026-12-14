@@ -27,22 +27,19 @@ export function SaveNote({ id, className }: { id: string; className?: string }) 
   );
 }
 
-/** Above the idea: is it saved, the history, and starting over. */
-export function IdeaBar({ id, canStartNew, onNew }: { id: string; canStartNew: boolean; onNew: () => void }) {
+/** Beside Idea / Lyrics: starting over, and the history. Icons only on a phone. */
+export function IdeaActions({ id, canStartNew, onNew }: { id: string; canStartNew: boolean; onNew: () => void }) {
   const started = useSaveStatus(id) !== null;
   return (
-    <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-      <SaveNote id={id} />
-      <div className="-mr-3 ml-auto flex">
-        {started && (
-          <Button variant="ghost" className="px-3!" disabled={!canStartNew} onClick={onNew}>
-            <Plus className="size-4" aria-hidden /> New idea
-          </Button>
-        )}
-        <LinkButton href="/app/create/history" variant="ghost" className="px-3!">
-          <History className="size-4" aria-hidden /> History
-        </LinkButton>
-      </div>
+    <div className="-mr-3 flex shrink-0">
+      {started && (
+        <Button variant="ghost" className="px-3!" disabled={!canStartNew} onClick={onNew} aria-label="New idea" title="New idea">
+          <Plus className="size-4" aria-hidden /> <span className="max-sm:hidden">New idea</span>
+        </Button>
+      )}
+      <LinkButton href="/app/create/history" variant="ghost" className="px-3!" aria-label="History" title="History">
+        <History className="size-4" aria-hidden /> <span className="max-sm:hidden">History</span>
+      </LinkButton>
     </div>
   );
 }

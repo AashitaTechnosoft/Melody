@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Lightbulb, ListMusic } from "lucide-react";
 import { LANGUAGES, MOODS, tidyLyrics, type PasteKind } from "@songmate/shared";
 import { count, LIMITS } from "@/lib/lyrics";
@@ -15,8 +15,6 @@ import { readsAs, setForm, withThoughts, type CreateForm } from "./useCreateForm
 
 const EXAMPLES = [
   "Missing my best friend who moved to another city",
-  "Late-night drives with you and old songs on the radio",
-  "Monsoon evening, chai, and the first time we met",
   "Finally believing in myself after a hard year",
 ];
 
@@ -65,7 +63,7 @@ function useBoxInfo(form: CreateForm, kind: PasteKind) {
   return { text, lines: (tidy?.lyrics.lines.length ?? 0) + cut, cut };
 }
 
-function BoxHeader({ form, kind, onChange }: { form: CreateForm; kind: PasteKind; onChange: (p: Partial<CreateForm>) => void }) {
+function BoxHeader({ form, kind, onChange, actions }: { form: CreateForm; kind: PasteKind; onChange: (p: Partial<CreateForm>) => void; actions?: ReactNode }) {
   const { text, lines, cut } = useBoxInfo(form, kind);
   const spotted = form.readAs === "auto" && kind === "lyrics";
   return (
@@ -77,7 +75,7 @@ function BoxHeader({ form, kind, onChange }: { form: CreateForm; kind: PasteKind
           requestAnimationFrame(() => document.getElementById(IDEA_BOX_ID)?.focus({ preventScroll: true }));
         }}
       />
-      <p className="min-w-0 text-right text-[13px] text-muted">
+      <p className="ml-auto min-w-0 text-right text-[13px] text-muted max-sm:hidden">
         {kind === "lyrics" && text.trim() ? (
           <>
             {spotted && <span className="hidden sm:inline">Lyrics spotted · </span>}
@@ -89,6 +87,7 @@ function BoxHeader({ form, kind, onChange }: { form: CreateForm; kind: PasteKind
           "Paste them as they are"
         ) : null}
       </p>
+      {actions}
     </div>
   );
 }
@@ -117,24 +116,38 @@ function BoxMeter({ form, kind }: { form: CreateForm; kind: PasteKind }) {
   );
 }
 
-/** "What's on your mind?": a thought, or the person's own lyrics. */
+/** Step 1 of a song: a prompt, or the person's own lyrics. */
 export function IdeaStep({
   form,
   onChange,
   onDictating,
+  actions,
+  saveNote,
 }: {
   form: CreateForm;
   onChange: (p: Partial<CreateForm>) => void;
   /** The user is speaking their idea, or it is being written down. */
   onDictating: (on: boolean) => void;
+  /** New idea and History, on the row of Idea / Lyrics. */
+  actions?: ReactNode;
+  /** Whether the idea is saved, under the box. */
+  saveNote?: ReactNode;
 }) {
   const kind = readsAs(form);
   const lyrics = kind === "lyrics";
-  const photos = useIdeaPhotos({ state: form, update: (fn) => setForm((f) => ({ ...f, ...fn(f) })), what: "song" });
+  const photos = useIdeaPhotos({
+    state: form,
+    update: (fn) => setForm((f) => ({ ...f, ...fn(f) })),
+    what: "song",
+    text: form.thoughts,
+    setText: (fn) => setForm((f) => ({ ...f, ...withThoughts(f, fn(f.thoughts)) })),
+    max: LIMITS.boxMax,
+    language: form.language,
+  });
   return (
     <div className="space-y-8">
       <div>
-        <BoxHeader form={form} kind={kind} onChange={onChange} />
+        <BoxHeader form={form} kind={kind} onChange={onChange} actions={actions} />
         <IdeaInput
           id={IDEA_BOX_ID}
           value={form.thoughts}
@@ -149,7 +162,7 @@ export function IdeaStep({
           {photos.strip}
         </IdeaInput>
         <BoxMeter form={form} kind={kind} />
-        {photos.notes}
+        {saveNote}
         {!form.thoughts.trim() && !lyrics && (
           <div role="group" aria-label="Examples" className="scrollbar-none -mx-4 mt-2 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:flex-wrap sm:px-0">
             {EXAMPLES.map((t) => (

@@ -16,7 +16,7 @@ function StepDots({ step }: { step: 1 | 2 | 3 }) {
   );
 }
 
-/** Title block of a Create step: back (or step dots), a big title and at most one short muted line. */
+/** Title block of a Create step: back (or step dots), a big title and at most one short muted line. `compact` makes the title a single plain line instead. */
 export function StepHeader({
   step,
   title,
@@ -24,6 +24,7 @@ export function StepHeader({
   onBack,
   badge,
   titleRef,
+  compact,
 }: {
   step: 1 | 2 | 3;
   title: string;
@@ -31,9 +32,10 @@ export function StepHeader({
   onBack?: () => void;
   badge?: ReactNode;
   titleRef?: Ref<HTMLHeadingElement>;
+  compact?: boolean;
 }) {
   return (
-    <header className="mb-7">
+    <header className={compact ? "mb-4" : "mb-7"}>
       <div className="mb-2 flex min-h-11 items-center justify-between gap-3">
         {onBack ? (
           <button type="button" onClick={onBack} className="-ml-2 inline-flex h-11 items-center gap-0.5 rounded-full pr-4 pl-1.5 text-[15px] font-medium text-accent hover:bg-fg/[0.05]">
@@ -44,7 +46,11 @@ export function StepHeader({
         )}
         {onBack ? <StepDots step={step} /> : badge}
       </div>
-      <h1 ref={titleRef} tabIndex={-1} className="text-[2.25rem] leading-[1.08] font-bold tracking-[-0.04em] outline-none sm:text-5xl">
+      <h1
+        ref={titleRef}
+        tabIndex={-1}
+        className={cx("outline-none", compact ? "text-[17px] leading-snug font-semibold" : "text-[2.25rem] leading-[1.08] font-bold tracking-[-0.04em] sm:text-5xl")}
+      >
         {title}
       </h1>
       {sub && <p className="mt-2 text-muted">{sub}</p>}

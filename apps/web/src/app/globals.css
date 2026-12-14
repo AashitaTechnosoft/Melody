@@ -188,6 +188,26 @@
   75%, 92% { clip-path: inset(0 0 0 0); }
   100% { clip-path: inset(0 0 0 0); opacity: 0; }
 }
+/* Video studio preview: how the next photo comes in (as the video's transitions do). */
+@keyframes studio-fade {
+  from { opacity: 0; }
+}
+@keyframes studio-slide {
+  from { transform: translateX(100%); }
+}
+@keyframes studio-flash {
+  0% { opacity: 0.85; }
+  100% { opacity: 0; }
+}
+/* A photo's slow zoom, or its pan across, while it shows. */
+@keyframes studio-zoom {
+  from { transform: scale(1); }
+  to { transform: scale(1.12); }
+}
+@keyframes studio-pan {
+  from { transform: scale(1.12) translateX(-4%); }
+  to { transform: scale(1.12) translateX(4%); }
+}
 /* Landing create tile: a line fades in, stays, fades out. */
 @keyframes line-in {
   0% { opacity: 0; transform: translateY(6px); }
