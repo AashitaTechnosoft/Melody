@@ -21,6 +21,7 @@ import type { ClipMaker } from './clips.ts';
 import { renderMockTrack } from '../music/synth.ts';
 import { MAX_ZOOM, planVideo, type Span, type VideoPlan, type ZoomKey } from './plan.ts';
 import { DEDICATION_Y, dedicationCard, lyricTrack, sparkle, titleCard, type Overlay } from './text.ts';
+import { clipKey } from './keys.ts';
 import { limiter, measureTouchUp, touchUpFilter, touchUpPreview } from './touchup.ts';
 
 export const VIDEO_W = 1080;
@@ -263,8 +264,6 @@ export function pingPongArgs(src: string, out: string): string[] {
   ];
 }
 
-/** Where a photo's AI clip is kept: made once, used by every video of it after. */
-export const clipKey = (photoId: string) => `clips/${photoId}.mp4`;
 /** New AI clips one person can have made in an hour (each is a paid call). */
 const CLIPS_PER_HOUR = 24;
 /** Clips asked of the model at once. */

@@ -2,6 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   transpilePackages: ["@songmate/shared", "api"],
+  // Skia is a native addon: left to Node at run time, never bundled into the API route.
+  serverExternalPackages: ["@napi-rs/canvas"],
   // The service worker must never come from a cache, or a fix to it would reach people days late.
   async headers() {
     return [

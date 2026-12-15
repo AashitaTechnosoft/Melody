@@ -17,7 +17,8 @@ import type { Photo } from '../shared.ts';
 import type { AudioStorage, PutOptions } from '../storage/storage.ts';
 import { baseContentType } from '../storage/storage.ts';
 import { IMAGE_EXT, IMAGE_MIME, imageInfo } from './image.ts';
-import { clipKey, type PhotoVideoMaker } from './videos.ts';
+import type { PhotoVideoMaker } from './videos.ts';
+import { clipKey } from './keys.ts';
 
 /** The most photos one person keeps (each idea takes up to PHOTO_LIMITS.perIdea). */
 export const MAX_PHOTOS_PER_USER = 200;
