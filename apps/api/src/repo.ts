@@ -210,6 +210,17 @@ export interface Repo {
   /** The session's user id, if the session exists and has not expired. Using a session keeps it going. */
   userIdForSession(tokenHash: string): Promise<string | undefined>;
   deleteSession(tokenHash: string): Promise<void>;
+  /** The user's MPIN hash and wrong tries in a row; undefined when they have no MPIN. */
+  getPin(userId: string): Promise<{ hash: string; failures: number } | undefined>;
+  /** Sets the MPIN hash and starts the wrong tries over. */
+  setPin(userId: string, hash: string): Promise<void>;
+  /** Adds one wrong MPIN. Returns the new count. */
+  pinFailed(userId: string): Promise<number>;
+  resetPinFailures(userId: string): Promise<void>;
+  /** Lets this session set an MPIN until `until` (after an email-code sign-in). */
+  allowPinSetup(tokenHash: string, until: Date): Promise<void>;
+  /** Until when this session may set an MPIN; undefined for no such session or never. */
+  pinSetupUntil(tokenHash: string): Promise<Date | undefined>;
   /** Changes the plan. No endpoint calls this yet: it is the hook for the payment webhook (PLAN.md week 4). */
   setPlan(userId: string, plan: User['plan']): Promise<User | undefined>;
 
@@ -345,7 +356,8 @@ export class MemoryRepo implements Repo {
   private passkeys = new Map<string, Passkey>();
   private challenges = new Map<string, AuthChallenge>();
   private emailCodes = new Map<string, { codeHash: string; expiresAt: Date; tries: number }>();
-  private sessions = new Map<string, { userId: string; expiresAt: Date }>();
+  private sessions = new Map<string, { userId: string; expiresAt: Date; pinSetupUntil?: Date }>();
+  private pins = new Map<string, { hash: string; failures: number }>();
   private voice = new Map<string, VoiceProfile>();
   private songs = new Map<string, { userId: string; song: Song }>();
   private takes = new Map<string, { userId: string; take: StoredTake }>();
@@ -507,6 +519,7 @@ export class MemoryRepo implements Repo {
   async deleteUser(userId: string) {
     this.users.delete(userId);
     this.seen.delete(userId);
+    this.pins.delete(userId);
     this.voice.delete(userId);
     this.ideas.delete(userId);
     this.shayari.delete(userId);
@@ -556,6 +569,29 @@ export class MemoryRepo implements Repo {
   }
   async deleteSession(tokenHash: string) {
     this.sessions.delete(tokenHash);
+  }
+  async getPin(userId: string) {
+    const p = this.pins.get(userId);
+    return p && { ...p };
+  }
+  async setPin(userId: string, hash: string) {
+    this.pins.set(userId, { hash, failures: 0 });
+  }
+  async pinFailed(userId: string) {
+    const p = this.pins.get(userId);
+    if (!p) return 0;
+    return ++p.failures;
+  }
+  async resetPinFailures(userId: string) {
+    const p = this.pins.get(userId);
+    if (p) p.failures = 0;
+  }
+  async allowPinSetup(tokenHash: string, until: Date) {
+    const s = this.sessions.get(tokenHash);
+    if (s) s.pinSetupUntil = until;
+  }
+  async pinSetupUntil(tokenHash: string) {
+    return this.sessions.get(tokenHash)?.pinSetupUntil;
   }
   async setPlan(userId: string, plan: User['plan']) {
     const u = this.users.get(userId);

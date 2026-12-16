@@ -494,3 +494,24 @@ test('line times: only the given lines change, together, and only on the owner\'
   assert.deepEqual(saved!.lines[0]!.notes[0], note);
   assert.deepEqual(saved!.lines.slice(2), song.lines.slice(2), 'the other lines stay');
 });
+
+test('MPIN and the setup window', opts, async () => {
+  const u = await repo.createUser({ email: 'pin@example.test', passwordHash: 'h', displayName: 'P' });
+  assert.equal(await repo.getPin(u.id), undefined);
+  await repo.setPin(u.id, 'h1');
+  assert.deepEqual(await repo.getPin(u.id), { hash: 'h1', failures: 0 });
+  assert.equal(await repo.pinFailed(u.id), 1);
+  assert.equal(await repo.pinFailed(u.id), 2);
+  await repo.resetPinFailures(u.id);
+  assert.deepEqual(await repo.getPin(u.id), { hash: 'h1', failures: 0 });
+  await repo.pinFailed(u.id);
+  await repo.setPin(u.id, 'h2');
+  assert.deepEqual(await repo.getPin(u.id), { hash: 'h2', failures: 0 });
+
+  await repo.createSession('t1', u.id, new Date(Date.now() + 86_400_000));
+  assert.equal(await repo.pinSetupUntil('t1'), undefined);
+  const d = new Date(Date.now() + 30 * 60_000);
+  await repo.allowPinSetup('t1', d);
+  assert.equal((await repo.pinSetupUntil('t1'))?.getTime(), d.getTime());
+  assert.equal(await repo.pinSetupUntil('nope'), undefined);
+});
