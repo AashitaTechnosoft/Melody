@@ -96,3 +96,18 @@ test('a job running here is never taken for dead, and its heartbeat keeps it fre
   assert.equal((await repo.getJob(jobId))!.status, 'done');
   assert.equal((await repo.getSong(GUEST_USER_ID, 'song-l'))?.status, 'ready');
 });
+
+test('a found song is never composed: generate follows its running import, else asks to get it again', async () => {
+  const { repo, call } = setup();
+  await repo.saveSong(GUEST_USER_ID, song({ id: 'song-f', status: 'draft', source: 'catalog' }));
+  const none = await call('POST', '/api/songs/song-f/generate');
+  assert.equal(none.status, 400);
+  assert.equal(none.json.error.code, 'catalog_song');
+
+  const now = new Date().toISOString();
+  await repo.saveJob(deadJob('song-f', { kind: 'import_catalog', step: 'downloading', createdAt: now, updatedAt: now }));
+  const running = await call('POST', '/api/songs/song-f/generate');
+  assert.equal(running.status, 202);
+  assert.equal(running.json.jobId, 'job-dead-song-f');
+  assert.equal(running.json.existing, true);
+});

@@ -24,6 +24,7 @@ export function useMicPitch(onFrame?: (f: PitchFrame) => void, intervalMs = 40) 
 
   const start = useCallback(async (): Promise<boolean> => {
     if (trackerRef.current?.running) return true;
+    trackerRef.current?.stop(); // still opening: only the newest start counts
     setStatus("starting");
     setError(null);
     const tracker = new PitchTracker((f) => {
@@ -32,11 +33,13 @@ export function useMicPitch(onFrame?: (f: PitchFrame) => void, intervalMs = 40) 
     }, intervalMs);
     trackerRef.current = tracker;
     try {
-      await tracker.start();
+      const live = await tracker.start();
+      if (!live || trackerRef.current !== tracker) return false;
       setStatus("listening");
       return true;
     } catch (err) {
       tracker.stop();
+      if (trackerRef.current !== tracker) return false; // stopped meanwhile
       trackerRef.current = null;
       setError(micErrorMessage(err));
       setStatus("error");
@@ -54,7 +57,8 @@ export function useMicPitch(onFrame?: (f: PitchFrame) => void, intervalMs = 40) 
   /** The live MediaStream (for MediaRecorder), if listening. */
   const getStream = useCallback(() => trackerRef.current?.stream ?? null, []);
 
-  useEffect(() => () => trackerRef.current?.stop(), []);
+  // Next keeps the page alive (hidden) after leaving it, so this also resets what it shows on return.
+  useEffect(() => stop, [stop]);
 
   return { status, error, frame, start, stop, getStream, listening: status === "listening" };
 }

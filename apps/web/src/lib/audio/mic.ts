@@ -88,6 +88,8 @@ export class PitchTracker {
   private analyser: AnalyserNode | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private smoother = new PitchSmoother(5);
+  /** Changes on every start and stop, so a start that was stopped meanwhile can tell. */
+  private session = 0;
   private buf: Float32Array<ArrayBuffer> = new Float32Array(2048);
 
   constructor(
@@ -99,10 +101,17 @@ export class PitchTracker {
     return this.timer != null;
   }
 
-  async start() {
-    if (this.running) return;
+  /** True once listening; false when it was stopped while the browser was still opening the mic. */
+  async start(): Promise<boolean> {
+    if (this.running) return true;
+    const session = ++this.session;
     const ctx = await getAudioContext();
+    if (session !== this.session) return false;
     const stream = await openMicStream();
+    if (session !== this.session) {
+      stream.getTracks().forEach((t) => t.stop());
+      return false;
+    }
     this.stream = stream;
     this.source = ctx.createMediaStreamSource(stream);
     this.analyser = ctx.createAnalyser();
@@ -118,9 +127,11 @@ export class PitchTracker {
       const hz = this.smoother.push(raw);
       this.onFrame({ hz, midi: hz != null ? hzToMidi(hz) : null, clarity: r.clarity, rms: r.rms });
     }, this.intervalMs);
+    return true;
   }
 
   stop() {
+    this.session++;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.source?.disconnect();

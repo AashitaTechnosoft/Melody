@@ -1242,6 +1242,12 @@ export function createApp(deps: AppDeps) {
 
   app.post('/api/songs/:id/generate', async (c) => {
     const song = await getSongOr404(c, c.req.param('id'));
+    if (song.source === 'catalog') {
+      // A found song is imported, never composed: only its running import can be followed here.
+      const running = await repo.activeJobForSong(song.id);
+      if (!running) throw new HttpError(400, 'catalog_song', 'This song was found, not made here. Open it from Search to get it again.');
+      return c.json({ jobId: running.id, status: running.status, existing: true }, 202);
+    }
     if (!song.lines.length) throw new HttpError(400, 'no_lyrics', 'Add some lyrics before generating music.');
     if (deps.musicReady === false) {
       throw new HttpError(503, 'music_not_configured', 'Music making is not set up on this server yet. Your lyrics are saved, so you can create the music later.');

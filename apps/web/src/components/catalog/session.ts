@@ -84,8 +84,8 @@ const importing = new Map<string, Promise<CatalogImportResult>>();
 const jobs = new Map<string, string>();
 
 /**
- * Starts the import of a video. The server makes a new song for every request, so while one is
- * on its way this returns the same promise instead of sending another.
+ * Starts the import of a video, or takes a failed one up again. While a request is on its way this
+ * returns the same promise instead of sending another.
  */
 export function importOnce(videoId: string): Promise<CatalogImportResult> {
   const key = `${getToken() ?? ""}:${videoId}`;
