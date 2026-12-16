@@ -143,7 +143,7 @@ const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 /** Reachable without a token on private-guest servers: signing in, and audio that players load by its unguessable URL. */
 const OPEN_PATH = /^\/api\/(auth\/(signup|login|logout|guest|google|email\/(start|verify|method)|pin\/login|passkey\/(register|login)\/(options|verify))\/?$|auth-options\/?$|audio\/mock\/|media\/)/;
 /** Signing in or making an account: a session that ended must not get in the way. */
-const SIGNUP_PATH = /^\/api\/auth\/(signup|google|email\/(start|verify)|passkey\/(register|login)\/(options|verify))\/?$/;
+const SIGNUP_PATH = /^\/api\/auth\/(signup|google|email\/(start|verify)|pin\/login|passkey\/(register|login)\/(options|verify))\/?$/;
 /** How long a passkey prompt may stay open. */
 const PASSKEY_CHALLENGE_MS = 5 * 60_000;
 /** The name a passkey is saved under on the device when its new account has no email and no name. */
@@ -237,9 +237,26 @@ const GUESTS_PER_WINDOW = 30;
 export const PIN_TRIES = 5;
 /** How long after an email-code sign-in that session may set an MPIN. */
 export const PIN_SETUP_MINUTES = 30;
-/** Not 6 digits, one digit six times, or a straight run. */
+/** Keypad shapes and well-known numbers that the patterns in isWeakPin miss. */
+const COMMON_PINS = new Set([
+  '147258', '258369', '147369', '369258', '963852', '852741', '741852', '159753', '159357', '357159', '753951', '951753',
+  '789456', '456789', '654987', '987456', '456123', '321654', '147852', '369852', '102030', '112358', '314159', '271828',
+]);
+/**
+ * Not 6 digits, or easy to guess within five tries: a run up or down (890123 too), a block of 1, 2
+ * or 3 digits repeated (121212, 123123), pairs (112233), the same both ways (123321), or a common one.
+ */
 export function isWeakPin(pin: string): boolean {
-  return !/^\d{6}$/.test(pin) || /^(\d)\1{5}$/.test(pin) || pin === '123456' || pin === '654321';
+  if (!/^\d{6}$/.test(pin)) return true;
+  const d = [...pin].map(Number);
+  const step = (d[1]! - d[0]! + 10) % 10;
+  const run = (step === 1 || step === 9) && d.every((x, i) => i === 0 || (x - d[i - 1]! + 10) % 10 === step);
+  return (
+    run ||
+    /^(\d)\1{5}$|^(\d\d)\2{2}$|^(\d{3})\3$|^(\d)\4(\d)\5(\d)\6$/.test(pin) ||
+    pin === [...pin].reverse().join('') ||
+    COMMON_PINS.has(pin)
+  );
 }
 const GUEST_WINDOW_MS = 60 * 60_000;
 
@@ -683,20 +700,22 @@ export function createApp(deps: AppDeps) {
     const b = await body(c, PinLoginBodySchema);
     await limitPerAddress(c, 'login', 60);
     const a = await pinAccount(b.email);
-    const pin = a?.pin;
-    // Checked against a stand-in hash when there is no MPIN, so every answer takes as long.
-    const matches = await verifyPassword(b.pin, pin?.hash ?? NO_PASSWORD_HASH);
     const locked = () => new HttpError(423, 'pin_locked', 'Too many wrong tries. Sign in with a code from your email.');
-    if (!a || !pin) throw new HttpError(401, 'pin_invalid', 'That email and MPIN don’t match.');
-    // A lock is not a guess counter: the right MPIN does not open it.
-    if (pin.failures >= PIN_TRIES) throw locked();
-    if (!matches) {
-      const failures = await repo.pinFailed(a.user.id);
-      const left = PIN_TRIES - failures;
+    if (!a?.pin) {
+      // Checked against a stand-in hash, so no MPIN takes as long as a wrong one.
+      await verifyPassword(b.pin, NO_PASSWORD_HASH);
+      throw new HttpError(401, 'pin_invalid', 'That email and MPIN don’t match.');
+    }
+    // The try is counted before the check, so guesses sent at once get five in all. A lock is not
+    // a guess counter: once five are used, even the right MPIN is not checked.
+    const tried = await repo.takePinTry(a.user.id, PIN_TRIES);
+    if (!tried) throw locked();
+    if (!(await verifyPassword(b.pin, tried.hash))) {
+      const left = PIN_TRIES - tried.failures;
       if (left <= 0) throw locked();
       throw new HttpError(401, 'pin_invalid', `That MPIN isn’t right. ${left} ${left === 1 ? 'try' : 'tries'} left.`);
     }
-    if (pin.failures > 0) await repo.resetPinFailures(a.user.id);
+    await repo.resetPinFailures(a.user.id);
     return c.json(await startSession(a.user));
   });
 

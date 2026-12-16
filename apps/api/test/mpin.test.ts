@@ -153,3 +153,32 @@ test('MPIN: the old password route never takes the MPIN', async () => {
   assert.equal((await setPin(r.json.token, '482913')).status, 204);
   assert.equal((await call('POST', '/api/auth/login', { email: 'pwd@example.com', password: '482913' })).status, 401);
 });
+
+test('MPIN: guesses sent all at once still get five tries in all', async () => {
+  const { emailSignIn, setPin, pinLogin } = setup();
+  const r = await emailSignIn('burst@example.com');
+  await setPin(r.json.token, '482913');
+  const guesses = Array.from({ length: 20 }, (_, i) => String(100000 + i));
+  const all = await Promise.all([...guesses, '482913'].map((pin) => pinLogin('burst@example.com', pin)));
+  const tried = all.filter((x) => x.status !== 423).length;
+  assert.ok(tried <= 5, `${tried} guesses were checked`);
+  assert.equal(all.at(-1)!.status, 423, 'the right MPIN after the fifth wrong one is refused');
+});
+
+test('MPIN: a session that ended does not get in the way of an MPIN sign-in', async () => {
+  const { call, emailSignIn, setPin } = setup();
+  const r = await emailSignIn('ended@example.com');
+  await setPin(r.json.token, '482913');
+  const login = await call('POST', '/api/auth/pin/login', { email: 'ended@example.com', pin: '482913' }, bearer('no-such-token'));
+  assert.equal(login.status, 200, JSON.stringify(login.json));
+});
+
+test('MPIN: common patterns are refused', async () => {
+  const { emailSignIn, setPin } = setup();
+  const r = await emailSignIn('pattern@example.com');
+  for (const pin of ['234567', '987654', '890123', '123123', '121212', '112233', '123321', '147258', '159753', '789456', '696969']) {
+    const w = await setPin(r.json.token, pin);
+    assert.equal(w.status, 400, pin);
+  }
+  for (const pin of ['482913', '739104', '205871']) assert.equal((await setPin(r.json.token, pin)).status, 204, pin);
+});

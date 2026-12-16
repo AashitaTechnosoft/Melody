@@ -214,8 +214,12 @@ export interface Repo {
   getPin(userId: string): Promise<{ hash: string; failures: number } | undefined>;
   /** Sets the MPIN hash and starts the wrong tries over. */
   setPin(userId: string, hash: string): Promise<void>;
-  /** Adds one wrong MPIN. Returns the new count. */
-  pinFailed(userId: string): Promise<number>;
+  /**
+   * Counts one MPIN try before it is checked, in one step so tries sent at once can't all slip in
+   * under the limit. Returns the hash and the count with this try, or undefined when there is no
+   * MPIN or `max` tries are already used.
+   */
+  takePinTry(userId: string, max: number): Promise<{ hash: string; failures: number } | undefined>;
   resetPinFailures(userId: string): Promise<void>;
   /** Lets this session set an MPIN until `until` (after an email-code sign-in). */
   allowPinSetup(tokenHash: string, until: Date): Promise<void>;
@@ -577,10 +581,11 @@ export class MemoryRepo implements Repo {
   async setPin(userId: string, hash: string) {
     this.pins.set(userId, { hash, failures: 0 });
   }
-  async pinFailed(userId: string) {
+  async takePinTry(userId: string, max: number) {
     const p = this.pins.get(userId);
-    if (!p) return 0;
-    return ++p.failures;
+    if (!p || p.failures >= max) return undefined;
+    p.failures++;
+    return { ...p };
   }
   async resetPinFailures(userId: string) {
     const p = this.pins.get(userId);

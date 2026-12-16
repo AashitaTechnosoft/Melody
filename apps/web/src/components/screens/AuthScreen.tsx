@@ -192,8 +192,9 @@ export function AuthScreen({ next }: { next?: string }) {
         try {
           return await api.emailMethod(em);
         } catch (err) {
-          // A server too old to know about MPINs: send a code as before.
-          if (isApiError(err, "not_found")) return { method: "code" as const };
+          // A server too old to know about MPINs: send a code as before. A private-guest server
+          // answers an unknown route without a token with sign_in_required, not not_found.
+          if (isApiError(err, "not_found") || isApiError(err, "sign_in_required")) return { method: "code" as const };
           throw err;
         }
       },

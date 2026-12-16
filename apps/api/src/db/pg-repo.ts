@@ -425,9 +425,12 @@ export class PgRepo implements Repo {
     await this.pool.query('update users set pin_hash = $2, pin_failures = 0 where id = $1', [userId, hash]);
   }
 
-  async pinFailed(userId: string) {
-    const { rows } = await this.pool.query('update users set pin_failures = pin_failures + 1 where id = $1 returning pin_failures', [userId]);
-    return (rows[0]?.pin_failures as number | undefined) ?? 0;
+  async takePinTry(userId: string, max: number) {
+    const { rows } = await this.pool.query(
+      'update users set pin_failures = pin_failures + 1 where id = $1 and pin_hash is not null and pin_failures < $2 returning pin_hash, pin_failures',
+      [userId, max],
+    );
+    return rows[0] ? { hash: rows[0].pin_hash as string, failures: rows[0].pin_failures as number } : undefined;
   }
 
   async resetPinFailures(userId: string) {

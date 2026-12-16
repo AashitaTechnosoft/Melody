@@ -500,11 +500,14 @@ test('MPIN and the setup window', opts, async () => {
   assert.equal(await repo.getPin(u.id), undefined);
   await repo.setPin(u.id, 'h1');
   assert.deepEqual(await repo.getPin(u.id), { hash: 'h1', failures: 0 });
-  assert.equal(await repo.pinFailed(u.id), 1);
-  assert.equal(await repo.pinFailed(u.id), 2);
+  assert.deepEqual(await repo.takePinTry(u.id, 5), { hash: 'h1', failures: 1 });
+  assert.deepEqual(await repo.takePinTry(u.id, 5), { hash: 'h1', failures: 2 });
   await repo.resetPinFailures(u.id);
   assert.deepEqual(await repo.getPin(u.id), { hash: 'h1', failures: 0 });
-  await repo.pinFailed(u.id);
+  // Tries taken all at once: five in all, then none until a new MPIN.
+  const taken = await Promise.all(Array.from({ length: 12 }, () => repo.takePinTry(u.id, 5)));
+  assert.equal(taken.filter(Boolean).length, 5);
+  assert.equal(await repo.takePinTry(u.id, 5), undefined);
   await repo.setPin(u.id, 'h2');
   assert.deepEqual(await repo.getPin(u.id), { hash: 'h2', failures: 0 });
 
