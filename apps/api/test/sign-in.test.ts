@@ -380,7 +380,7 @@ test('email code: makes the account once, then signs in to it', async () => {
 
   const made = await call('POST', '/api/auth/email/verify', { email: 'asha.k@example.com', code: msg.code });
   assert.equal(made.status, 201, JSON.stringify(made.json));
-  assert.deepEqual(Object.keys(made.json).sort(), ['created', 'guestKept', 'token', 'user']);
+  assert.deepEqual(Object.keys(made.json).sort(), ['created', 'guestKept', 'setPin', 'token', 'user']);
   assert.equal(made.json.created, true);
   assert.equal(made.json.guestKept, false);
   assert.equal(made.json.user.email, 'asha.k@example.com');
