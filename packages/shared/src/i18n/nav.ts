@@ -1,0 +1,62 @@
+import { defineArea } from './define.ts';
+
+/**
+ * The app's frame: the public site header (landing, sign-in, not found), the app's sidebar, bottom bar
+ * and phone top bar, and the language menu.
+ */
+export const nav = defineArea({
+  about:
+    'Navigation of Melody, a song-making and singing app: the site header, the app sidebar, the bottom tab bar on phones and the language menu. These are short labels on links and buttons: keep each one short, the usual wording apps use in the language. "Melody Pro" is a plan name: keep it as it is.',
+  en: {
+    navLabel: 'Main',
+    home: 'Home',
+    sing: 'Sing',
+    create: 'Create',
+    voiceTest: 'Voice test',
+    coach: 'Coach',
+    tools: 'Tools',
+    signin: 'Sign in',
+    settings: 'Settings',
+    menu: 'Menu',
+    close: 'Close menu',
+    guestSinger: 'Guest singer',
+    you: 'You',
+    viewProfile: 'View profile',
+    yourProfile: 'Your profile',
+    proPlan: 'Melody Pro',
+    unlimitedSongs: 'Unlimited songs',
+    freeSongLeft: '1 free song left',
+    freeSongsLeft: '{count} free songs left',
+    newEachDay: '{count} new each day',
+    langLabel: 'Change language, now {lang}',
+    langTitle: 'Language',
+    moreLangs: 'Other languages are translated by AI',
+    langFailed: 'That language could not load. Please pick it again in a moment.',
+  },
+  hi: {
+    navLabel: 'मुख्य',
+    home: 'होम',
+    sing: 'गाइए',
+    create: 'बनाइए',
+    voiceTest: 'आवाज़ टेस्ट',
+    coach: 'कोच',
+    tools: 'टूल्स',
+    signin: 'साइन इन',
+    settings: 'सेटिंग्स',
+    menu: 'मेन्यू',
+    close: 'मेन्यू बंद करें',
+    guestSinger: 'मेहमान गायक',
+    you: 'आप',
+    viewProfile: 'प्रोफ़ाइल देखें',
+    yourProfile: 'आपकी प्रोफ़ाइल',
+    proPlan: 'Melody Pro',
+    unlimitedSongs: 'असीमित गाने',
+    freeSongLeft: '1 मुफ़्त गाना बाक़ी',
+    freeSongsLeft: '{count} मुफ़्त गाने बाक़ी',
+    newEachDay: 'हर दिन {count} नए',
+    langLabel: 'भाषा बदलें, अभी {lang}',
+    langTitle: 'भाषा',
+    moreLangs: 'बाक़ी भाषाएँ AI से अनुवाद होती हैं',
+    langFailed: 'यह भाषा अभी नहीं आ सकी। थोड़ी देर बाद फिर चुनें।',
+  },
+});

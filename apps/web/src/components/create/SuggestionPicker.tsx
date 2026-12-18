@@ -5,9 +5,11 @@ import type { SongLyrics } from "@songmate/shared";
 import { PartDot, cx } from "@/components/ui";
 import { groupSections, SECTION_LABEL } from "@/lib/songs";
 import type { Suggestion } from "./useCreateForm";
+import { useT } from "@/lib/i18n";
 
 /** The suggestions as radio cards: swipe through them on a phone, two columns on wider screens. */
 export function SuggestionPicker({ list, value, isDuet, onChange }: { list: Suggestion[]; value: string; isDuet: boolean; onChange: (id: string) => void }) {
+  const t = useT("createParts");
   const track = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -38,7 +40,7 @@ export function SuggestionPicker({ list, value, isDuet, onChange }: { list: Sugg
       <div
         ref={track}
         role="radiogroup"
-        aria-label="Lyric suggestions"
+        aria-label={t("lyricSuggestions")}
         onScroll={onScroll}
         className="scrollbar-none relative -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-smooth px-[7%] py-1 sm:mx-0 sm:grid sm:grid-cols-2 sm:gap-4 sm:overflow-visible sm:p-0"
       >
@@ -51,7 +53,7 @@ export function SuggestionPicker({ list, value, isDuet, onChange }: { list: Sugg
               s.id === value ? "ring-2 ring-accent" : "ring-0",
             )}
           >
-            <input type="radio" name="suggestion" className="sr-only" checked={s.id === value} onChange={() => onChange(s.id)} aria-label={s.lyrics.title || "Untitled"} />
+            <input type="radio" name="suggestion" className="sr-only" checked={s.id === value} onChange={() => onChange(s.id)} aria-label={s.lyrics.title || t("untitled")} />
             <LyricsPreview lyrics={s.lyrics} isDuet={isDuet} />
           </label>
         ))}
@@ -66,9 +68,10 @@ export function SuggestionPicker({ list, value, isDuet, onChange }: { list: Sugg
 }
 
 export function LyricsPreview({ lyrics, isDuet }: { lyrics: SongLyrics; isDuet: boolean }) {
+  const t = useT("createParts");
   return (
     <div className="overflow-y-auto p-5">
-      <p className="text-xl font-bold tracking-tight">{lyrics.title || "Untitled"}</p>
+      <p className="text-xl font-bold tracking-tight">{lyrics.title || t("untitled")}</p>
       {groupSections(lyrics.lines.filter((l) => l.text.trim())).map((g) => (
         <div key={g.items[0].index} className="mt-4">
           <p className="mb-1 text-[13px] text-muted">{SECTION_LABEL[g.section]}</p>

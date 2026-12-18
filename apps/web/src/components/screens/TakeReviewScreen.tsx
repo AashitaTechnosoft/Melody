@@ -3,64 +3,63 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
 import { ChevronLeft, Mic, Repeat } from "lucide-react";
-import { formatMs, type LineScore, type Song, type Take } from "@songmate/shared";
+import { formatMs, type LineScore, type SectionKind, type SingChoice, type Song, type Take } from "@songmate/shared";
 import { isApiError } from "@/lib/api";
 import { useSongQuery, useTake } from "@/lib/data";
 import { ErrorState } from "@/components/ApiState";
 import { recordings } from "@/lib/recordings";
-import { CHOICE_LABEL, formatDate, scoreColor, SECTION_LABEL, singHref, songHref, songSubtitle } from "@/lib/songs";
+import { formatDate, scoreColor, singHref, songHref, songSubtitle } from "@/lib/songs";
 import { Card, EmptyState, LinkButton, PageSkeleton, PartDot, PartTag, ScoreRing, SectionTitle, StatBar } from "@/components/ui";
 import { practiseQuery, shiftInRange } from "@/components/sing/key";
 import { verdictColor } from "@/lib/theme";
+import { useT, type T } from "@/lib/i18n";
 
-const VERDICT_LABEL: Record<LineScore["verdict"], string> = {
-  great: "Great",
-  good: "Good",
-  sharp: "Sharp",
-  flat: "Flat",
-  late: "Late",
-  missed: "Missed",
-};
+const CHOICE_KEY = { male: "malePart", female: "femalePart", both: "bothParts", solo: "soloPart" } as const satisfies Record<SingChoice, string>;
+const SECTION_KEY = { intro: "intro", verse: "verse", prechorus: "prechorus", chorus: "chorus", bridge: "bridge", outro: "outro" } as const satisfies Record<SectionKind, string>;
 
 const noop = () => () => {};
 
 export function TakeReviewScreen({ id }: { id: string }) {
+  const t = useT("takeReview");
   const takeQ = useTake(id);
   const take = takeQ.data;
   if (take) return <WithTakeSong take={take} />;
   if (isApiError(takeQ.error, "not_found")) return <TakeNotFound />;
-  if (takeQ.error) return <ErrorState error={takeQ.error} onRetry={takeQ.reload} title="Couldn't load this take" />;
+  if (takeQ.error) return <ErrorState error={takeQ.error} onRetry={takeQ.reload} title={t("loadFailed")} />;
   return <PageSkeleton />;
 }
 
 function WithTakeSong({ take }: { take: Take }) {
+  const t = useT("takeReview");
   const songQ = useSongQuery(take.songId);
   if (songQ.data) return <Review take={take} song={songQ.data} />;
   if (isApiError(songQ.error, "not_found")) return <TakeNotFound />;
-  if (songQ.error) return <ErrorState error={songQ.error} onRetry={songQ.reload} title="Couldn't load the song for this take" />;
+  if (songQ.error) return <ErrorState error={songQ.error} onRetry={songQ.reload} title={t("songLoadFailed")} />;
   return <PageSkeleton />;
 }
 
 function TakeNotFound() {
+  const t = useT("takeReview");
   return (
     <EmptyState
       icon={<Mic className="size-6" />}
-      title="Take not found"
-      body="This take may have been deleted along with its song."
-      action={<LinkButton href="/app/search">Go to Sing</LinkButton>}
+      title={t("notFound")}
+      body={t("notFoundBody")}
+      action={<LinkButton href="/app/search">{t("goToSing")}</LinkButton>}
     />
   );
 }
 
-function headline(score: number): string {
-  if (score >= 85) return "Stage ready!";
-  if (score >= 70) return "Nice take!";
-  if (score >= 50) return "Getting there";
-  return "Warm-up done";
+function headline(t: T<"takeReview">, score: number): string {
+  if (score >= 85) return t("stageReady");
+  if (score >= 70) return t("niceTake");
+  if (score >= 50) return t("gettingThere");
+  return t("warmUpDone");
 }
 
 /** The score ring fills and counts up from 0 when the page opens. Screen readers get the final score only. */
 function FillingScore({ score, size }: { score: number; size: number }) {
+  const tt = useT("takeReview");
   const [shown, setShown] = useState(0);
   useEffect(() => {
     let raf = 0;
@@ -74,7 +73,7 @@ function FillingScore({ score, size }: { score: number; size: number }) {
     return () => cancelAnimationFrame(raf);
   }, [score]);
   return (
-    <div className="motion-always" role="img" aria-label={`Overall ${score} out of 100`}>
+    <div className="motion-always" role="img" aria-label={tt("overall", { score })}>
       <div aria-hidden>
         <ScoreRing score={shown} size={size} />
       </div>
@@ -82,13 +81,15 @@ function FillingScore({ score, size }: { score: number; size: number }) {
   );
 }
 
-function centsInfo(ls: LineScore): string {
-  if (ls.verdict === "missed") return "not heard";
+function centsInfo(t: T<"takeReview">, ls: LineScore): string {
+  if (ls.verdict === "missed") return t("notHeard");
   const off = Math.round(ls.avgCentsOff);
-  return Math.abs(off) <= 15 ? "right on pitch" : `${Math.abs(off)}¢ ${off > 0 ? "sharp" : "flat"} on average`;
+  return Math.abs(off) <= 15 ? t("rightOnPitch") : t(off > 0 ? "sharpAvg" : "flatAvg", { cents: Math.abs(off) });
 }
 
 function Review({ take, song }: { take: Take; song: Song }) {
+  const t = useT("takeReview");
+  const tl = useT("practiceLib");
   const score = take.score;
   const lineById = new Map(song.lines.map((l) => [l.id, l]));
   // Same part, same key as this take (the API stores the key with it).
@@ -100,12 +101,12 @@ function Review({ take, song }: { take: Take; song: Song }) {
     const line = lineById.get(lid);
     return line?.notes.length ? [{ line, ls: lines.find((x) => x.lineId === lid) }] : [];
   });
-  const [title, sub] = scored ? [headline(score.overall), null] : ["No score for this take", score ? "No lines were scored." : "This take was not scored. Try singing it again."];
+  const [title, sub] = scored ? [headline(t, score.overall), null] : [t("noScore"), score ? t("noLines") : t("notScored")];
 
   return (
     <div className="animate-fade-up">
       <div className="mb-4 flex items-center gap-1">
-        <Link href={songHref(song)} className="-ml-3 grid size-11 shrink-0 place-items-center rounded-full text-muted transition-colors duration-150 hover:bg-fg/[0.06] hover:text-fg" aria-label="Back to song">
+        <Link href={songHref(song)} className="-ml-3 grid size-11 shrink-0 place-items-center rounded-full text-muted transition-colors duration-150 hover:bg-fg/[0.06] hover:text-fg" aria-label={t("backToSong")}>
           <ChevronLeft className="size-6" />
         </Link>
         <div className="min-w-0 flex-1">
@@ -127,19 +128,19 @@ function Review({ take, song }: { take: Take; song: Song }) {
             {sub && <p className="mt-1.5 text-[15px] text-muted">{sub}</p>}
             <p className="mt-2 inline-flex items-center gap-1.5 text-sm text-muted tabular-nums">
               <PartDot part={take.choice === "solo" ? "both" : take.choice} className="size-1.5" />
-              {CHOICE_LABEL[take.choice]} · {formatMs(take.durationMs)}
+              {t(CHOICE_KEY[take.choice])} · {formatMs(take.durationMs)}
             </p>
             {scored && (
               <div className="mt-5 space-y-3.5 border-t border-line pt-5 text-left">
-                <StatBar label="Pitch" value={score.pitch} />
-                <StatBar label="Timing" value={score.timing} />
-                <StatBar label="Stability" value={score.stability} />
+                <StatBar label={t("pitch")} value={score.pitch} />
+                <StatBar label={t("timing")} value={score.timing} />
+                <StatBar label={t("stability")} value={score.stability} />
               </div>
             )}
           </Card>
           <Recording take={take} />
           <LinkButton href={again} size="lg" className="w-full">
-            <Mic className="size-5" /> Sing again
+            <Mic className="size-5" /> {t("singAgain")}
           </LinkButton>
         </div>
 
@@ -147,13 +148,13 @@ function Review({ take, song }: { take: Take; song: Song }) {
           <div className="space-y-8">
             {tricky.length > 0 && (
               <section>
-                <SectionTitle title="Tricky spots" />
+                <SectionTitle title={t("trickySpots")} />
                 <Rows>
                   {tricky.map(({ line, ls }) => (
                     <li key={line.id} className="px-4 py-4">
                       <div className="flex items-center gap-2 text-sm text-muted">
                         {song.isDuet && <PartTag part={line.part} />}
-                        {SECTION_LABEL[line.section]}
+                        {tl(SECTION_KEY[line.section])}
                         {ls && (
                           <span className="ml-auto font-semibold tabular-nums" style={{ color: scoreColor(ls.accuracy) }}>
                             {ls.accuracy}%
@@ -162,9 +163,9 @@ function Review({ take, song }: { take: Take; song: Song }) {
                       </div>
                       <p className="mt-2 text-[15px] font-medium">{line.text}</p>
                       <div className="mt-1 flex flex-wrap items-center justify-between gap-x-4">
-                        <span className="text-sm text-muted tabular-nums">{ls && centsInfo(ls)}</span>
+                        <span className="text-sm text-muted tabular-nums">{ls && centsInfo(t, ls)}</span>
                         <Link href={again + practiseQuery(line.id)} className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-accent hover:underline">
-                          <Repeat className="size-4" /> Practice this line
+                          <Repeat className="size-4" /> {t("practiceLine")}
                         </Link>
                       </div>
                     </li>
@@ -175,13 +176,13 @@ function Review({ take, song }: { take: Take; song: Song }) {
 
             {scored && score.tips.length > 0 && (
               <section>
-                <SectionTitle title="Coach tips" />
+                <SectionTitle title={t("coachTips")} />
                 <Card className="p-4">
                   <ul className="space-y-2.5 text-[15px] leading-relaxed text-muted">
-                    {score.tips.map((t) => (
-                      <li key={t} className="flex gap-2.5">
+                    {score.tips.map((tip) => (
+                      <li key={tip} className="flex gap-2.5">
                         <span className="mt-2.5 size-1 shrink-0 rounded-full bg-faint" />
-                        {t}
+                        {tip}
                       </li>
                     ))}
                   </ul>
@@ -191,15 +192,15 @@ function Review({ take, song }: { take: Take; song: Song }) {
 
             {scored && (
               <section>
-                <SectionTitle title="Line by line" />
+                <SectionTitle title={t("lineByLine")} />
                 <Rows>
                   {lines.map((ls) => (
                     <li key={ls.lineId}>
                       <Link href={again + practiseQuery(ls.lineId)} className="flex min-h-11 items-center gap-3 px-4 py-3 -outline-offset-2! transition-colors duration-150 hover:bg-card-hover">
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[15px]">{lineById.get(ls.lineId)?.text ?? "Line"}</span>
+                          <span className="block truncate text-[15px]">{lineById.get(ls.lineId)?.text ?? t("line")}</span>
                           <span className="block truncate text-sm text-muted tabular-nums">
-                            {centsInfo(ls)} · timing {ls.timing}%
+                            {t("lineTiming", { info: centsInfo(t, ls), timing: ls.timing })}
                           </span>
                         </span>
                         <span className="shrink-0 text-right">
@@ -207,7 +208,7 @@ function Review({ take, song }: { take: Take; song: Song }) {
                             {ls.accuracy}%
                           </span>
                           <span className="block text-xs font-medium" style={{ color: verdictColor[ls.verdict] }}>
-                            {VERDICT_LABEL[ls.verdict]}
+                            {t(ls.verdict)}
                           </span>
                         </span>
                       </Link>
@@ -229,6 +230,7 @@ function Rows({ children }: { children: ReactNode }) {
 }
 
 function Recording({ take }: { take: Take }) {
+  const t = useT("takeReview");
   // The recording blob only lives in this tab's memory; read it on the client only.
   const audioUrl = useSyncExternalStore(
     recordings.subscribe,
@@ -262,10 +264,10 @@ function Recording({ take }: { take: Take }) {
   return (
     <Card className="p-4">
       <div className="flex items-baseline justify-between gap-3">
-        <h2 className="text-base font-bold tracking-[-0.01em]">Play my take</h2>
+        <h2 className="text-base font-bold tracking-[-0.01em]">{t("playTake")}</h2>
         {playable && length > 0 && (
           <span className="text-sm text-muted tabular-nums">
-            <span className="sr-only">Length </span>
+            <span className="sr-only">{t("length")} </span>
             {formatMs(length)}
           </span>
         )}
@@ -285,11 +287,11 @@ function Recording({ take }: { take: Take }) {
             onError={() => setBroken(audioUrl)}
             className="mt-3 w-full"
           />
-          {uploadFailed && <p className="mt-2 text-sm text-muted">We couldn&apos;t save this recording, so it only plays in this tab.</p>}
+          {uploadFailed && <p className="mt-2 text-sm text-muted">{t("notUploaded")}</p>}
         </>
       ) : (
         <p className="mt-1 text-sm text-muted">
-          {!mounted ? " " : audioUrl ? "This recording can't be played right now." : "No recording was saved for this take."}
+          {!mounted ? " " : audioUrl ? t("cantPlay") : t("noRecording")}
         </p>
       )}
     </Card>

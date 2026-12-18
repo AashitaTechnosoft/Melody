@@ -16,6 +16,9 @@ import { PgRepo } from './db/pg-repo.ts';
 import { PgStorage } from './storage/pg.ts';
 import { MEDIA_ROUTE_PREFIX } from './storage/storage.ts';
 import { mockSongs } from './shared.ts';
+import { openAiCaller } from './ai/openai.ts';
+import { openAiStoryTranslator } from './story-i18n.ts';
+import { openAiAppTranslator } from './app-i18n.ts';
 
 /** Vercel refuses request bodies over 4.5 MB. */
 const MAX_AUDIO_BYTES = 4 * 1024 * 1024;
@@ -35,6 +38,7 @@ export function createServerlessApp(opts: {
   const repo = new PgRepo(pool);
   const provider = new MockMusicProvider(opts.publicBaseUrl);
   const ai = new OffAi();
+  const openAiKey = process.env.OPENAI_API_KEY?.trim();
   return createApp({
     repo,
     ai,
@@ -50,5 +54,9 @@ export function createServerlessApp(opts: {
     google: process.env.GOOGLE_CLIENT_ID?.trim() ? new GoogleVerifier(process.env.GOOGLE_CLIENT_ID.trim()) : undefined,
     // A public site: codes only by a real mail service (SMTP_URL or RESEND_API_KEY), never to the log.
     mailer: loadMailer(process.env, { production: true }),
+    // The landing page in languages other than Hindi and English: only when the deployment has an OpenAI
+    // key (each language is translated once and kept); without one those languages answer 503.
+    storyTranslate: openAiKey ? openAiStoryTranslator(openAiCaller({ apiKey: openAiKey, model: process.env.OPENAI_MODEL?.trim() || undefined })) : undefined,
+    appTranslate: openAiKey ? openAiAppTranslator(openAiCaller({ apiKey: openAiKey, model: process.env.OPENAI_MODEL?.trim() || undefined })) : undefined,
   });
 }

@@ -6,6 +6,7 @@ import { api, ApiError, type JobView } from "@/lib/api";
 import { cacheSong, keys } from "@/lib/data";
 import { invalidate } from "@/lib/query";
 import { isCatalog } from "@/lib/songs";
+import { tr } from "@/lib/words";
 
 export interface Step {
   id: string;
@@ -22,15 +23,15 @@ const JOB_ORDER: readonly string[] = ["downloading", "waiting_for_gpu", "composi
 export function stepsFor(song: Song): Step[] {
   if (isCatalog(song))
     return [
-      { id: "downloading", label: "Downloading the song" },
-      { id: "splitting_parts", label: "Splitting parts" },
+      { id: "downloading", label: tr("generating", "stepDownloading") },
+      { id: "splitting_parts", label: tr("generating", "stepSplitting") },
     ];
   const steps = [
-    { id: "composing", label: "Composing music" },
-    { id: "recording_voices", label: song.isDuet ? "Recording AI voices" : "Recording AI voice" },
-    { id: "splitting_parts", label: "Splitting parts" },
+    { id: "composing", label: tr("generating", "stepComposing") },
+    { id: "recording_voices", label: tr("generating", song.isDuet ? "stepVoices" : "stepVoice") },
+    { id: "splitting_parts", label: tr("generating", "stepSplitting") },
   ];
-  if (song.ownVoice) steps.push({ id: "converting_voice", label: "Singing it in your voice" });
+  if (song.ownVoice) steps.push({ id: "converting_voice", label: tr("generating", "stepOwnVoice") });
   return steps;
 }
 
@@ -147,8 +148,8 @@ export function useGenerationProgress(song: Song): { label: string; progress: nu
   }, [generating, song.id]);
 
   const live = job?.songId === song.id ? job : null;
-  if (!live) return { label: "Making your song…", progress: null };
-  if (live.status === "done") return { label: "Done", progress: 1 };
+  if (!live) return { label: tr("generating", "makingSong"), progress: null };
+  if (live.status === "done") return { label: tr("generating", "done"), progress: 1 };
   const steps = stepsFor(song);
   return { label: steps[stepIndexOf(steps, live.step)].label, progress: live.progress / 100 };
 }

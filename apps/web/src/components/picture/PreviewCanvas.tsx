@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
 import type { Box, Place } from "@/lib/pictureText";
 import { cx } from "@/components/ui";
+import { useT } from "@/lib/i18n";
 
 type Drag = { mode: "text"; start: { x: number; y: number }; from: Place; last: Place } | { mode: "pan"; x: number; y: number };
 
@@ -43,6 +44,7 @@ export function PreviewCanvas({
   /** Dragging outside the words, in screen pixels, with the canvas's width on screen. */
   onPan?: (dx: number, dy: number, shownWidth: number) => void;
 }) {
+  const t = useT("pictureParts");
   const drag = useRef<Drag | null>(null);
   const frame = useRef(0);
   const [over, setOver] = useState<"text" | "photo" | null>(null);
@@ -129,7 +131,7 @@ export function PreviewCanvas({
       {!hidden && movable && box && shown && (
         <button
           type="button"
-          aria-label="Words on the picture. Use the arrow keys to move them."
+          aria-label={t("wordsHandle")}
           onKeyDown={(e) => {
             const step = e.shiftKey ? 0.1 : 0.02;
             const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];

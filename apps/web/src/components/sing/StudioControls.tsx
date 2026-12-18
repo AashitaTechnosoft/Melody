@@ -4,6 +4,7 @@ import type { ReactNode, RefObject } from "react";
 import { Flag, Loader2, Minus, Pause, Play, Plus, Repeat, RotateCcw, Volume2, VolumeX } from "lucide-react";
 import { formatMs } from "@songmate/shared";
 import { Card, Toggle, cx } from "@/components/ui";
+import { useT } from "@/lib/i18n";
 import { MAX_SHIFT } from "./key";
 import { BLUETOOTH_DELAY_MS, LYRICS_OFFSET_STEP_MS, MAX_LYRICS_OFFSET_MS, MAX_PHONES_DELAY_MS, PHONES_DELAY_STEP_MS } from "./clock";
 
@@ -93,6 +94,7 @@ export function StudioControls({
   phonesDelay: number;
   onPhonesDelay: (ms: number) => void;
 }) {
+  const t = useT("singStudio");
   const step = (d: number) => Math.round((tempo + d) * 100) / 100;
   const offsetBy = (d: number) => onLyricsOffset?.(Math.max(-MAX_LYRICS_OFFSET_MS, Math.min(MAX_LYRICS_OFFSET_MS, lyricsOffset + d)));
   const delayBy = (d: number) => onPhonesDelay(Math.max(0, Math.min(MAX_PHONES_DELAY_MS, phonesDelay + d)));
@@ -101,54 +103,54 @@ export function StudioControls({
       {/* 1px gaps over the line colour make the dividers */}
       <div className="grid grid-cols-2 gap-px bg-line lg:grid-cols-4">
         <Stepper
-          label="Key"
+          label={t("key")}
           value={keyName}
-          sub={transpose === 0 ? "original" : `${transpose > 0 ? "+" : "−"}${Math.abs(transpose)} st`}
-          minus="Lower key"
-          plus="Higher key"
+          sub={transpose === 0 ? t("original") : t("keyShift", { shift: `${transpose > 0 ? "+" : "−"}${Math.abs(transpose)}` })}
+          minus={t("lowerKey")}
+          plus={t("higherKey")}
           onMinus={transpose > -MAX_SHIFT ? () => onTranspose(transpose - 1) : undefined}
           onPlus={transpose < MAX_SHIFT ? () => onTranspose(transpose + 1) : undefined}
         />
         <Stepper
-          label="Tempo"
+          label={t("tempo")}
           value={`${Math.round(tempo * 100)}%`}
-          sub={bpm > 0 ? `${bpm} bpm` : "tempo"}
-          minus="Slower"
-          plus="Faster"
+          sub={bpm > 0 ? `${bpm} bpm` : t("tempoSub")}
+          minus={t("slower")}
+          plus={t("faster")}
           onMinus={tempo > 0.751 ? () => onTempo(Math.max(0.75, step(-0.05))) : undefined}
           onPlus={tempo < 1.249 ? () => onTempo(Math.min(1.25, step(0.05))) : undefined}
         />
-        <ToggleTile icon={guide ? <Volume2 className="size-5 shrink-0" /> : <VolumeX className="size-5 shrink-0 text-muted" />} label="Guide" sub={guide ? "On" : "Off"} active={guide} onClick={onGuide} />
-        <ToggleTile icon={<Repeat className={cx("size-5 shrink-0", !looping && "text-muted")} />} label="Loop line" sub={looping ? "On" : "Off"} active={looping} onClick={() => onLoop?.()} disabled={!onLoop} />
+        <ToggleTile icon={guide ? <Volume2 className="size-5 shrink-0" /> : <VolumeX className="size-5 shrink-0 text-muted" />} label={t("guide")} sub={guide ? t("on") : t("off")} active={guide} onClick={onGuide} />
+        <ToggleTile icon={<Repeat className={cx("size-5 shrink-0", !looping && "text-muted")} />} label={t("loopLine")} sub={looping ? t("on") : t("off")} active={looping} onClick={() => onLoop?.()} disabled={!onLoop} />
       </div>
       {/* When the words and the singing don't line up: this song's lyrics, or this device's headphones. */}
       <div className={cx("grid gap-px border-t border-line bg-line", onLyricsOffset ? "grid-cols-2" : "grid-cols-1")}>
         {onLyricsOffset && (
           <Stepper
-            label="Lyrics timing"
-            value={lyricsOffset === 0 ? "On time" : seconds(lyricsOffset)}
-            sub={lyricsOffset > 0 ? "lyrics later" : lyricsOffset < 0 ? "lyrics earlier" : "lyrics"}
-            minus="Lyrics earlier"
-            plus="Lyrics later"
+            label={t("lyricsTiming")}
+            value={lyricsOffset === 0 ? t("onTime") : seconds(lyricsOffset)}
+            sub={lyricsOffset > 0 ? t("lyricsLaterSub") : lyricsOffset < 0 ? t("lyricsEarlierSub") : t("lyricsSub")}
+            minus={t("lyricsEarlier")}
+            plus={t("lyricsLater")}
             onMinus={lyricsOffset > -MAX_LYRICS_OFFSET_MS ? () => offsetBy(-LYRICS_OFFSET_STEP_MS) : undefined}
             onPlus={lyricsOffset < MAX_LYRICS_OFFSET_MS ? () => offsetBy(LYRICS_OFFSET_STEP_MS) : undefined}
           />
         )}
         <Stepper
-          label="Headphones delay"
+          label={t("phonesDelay")}
           value={`${phonesDelay} ms`}
-          sub="headphones delay"
-          minus="Less delay"
-          plus="More delay"
+          sub={t("phonesDelaySub")}
+          minus={t("lessDelay")}
+          plus={t("moreDelay")}
           onMinus={phonesDelay > 0 ? () => delayBy(-PHONES_DELAY_STEP_MS) : undefined}
           onPlus={phonesDelay < MAX_PHONES_DELAY_MS ? () => delayBy(PHONES_DELAY_STEP_MS) : undefined}
         />
       </div>
       <div className="flex flex-wrap gap-x-6 border-t border-line px-4 [&>button]:min-h-12">
-        <Toggle checked={click} onChange={onClick} label="Metronome" />
-        {onRealBand && <Toggle checked={realBand} onChange={onRealBand} label="Real band" />}
+        <Toggle checked={click} onChange={onClick} label={t("metronome")} />
+        {onRealBand && <Toggle checked={realBand} onChange={onRealBand} label={t("realBand")} />}
         {/* Bluetooth sound arrives about 200 ms late; the delay above fine-tunes it. */}
-        <Toggle checked={phonesDelay >= BLUETOOTH_DELAY_MS / 2} onChange={(v) => onPhonesDelay(v ? BLUETOOTH_DELAY_MS : 0)} label="Bluetooth headphones" />
+        <Toggle checked={phonesDelay >= BLUETOOTH_DELAY_MS / 2} onChange={(v) => onPhonesDelay(v ? BLUETOOTH_DELAY_MS : 0)} label={t("bluetooth")} />
       </div>
       {bandNote && <p className="px-4 pb-3 text-sm text-muted">{bandNote}</p>}
     </Card>
@@ -182,6 +184,7 @@ export function StudioTransport({
   onPlay: () => void;
   onFinish: () => void;
 }) {
+  const t = useT("singStudio");
   const pct = (ms: number) => `${Math.max(0, Math.min(100, (ms / duration) * 100))}%`;
   const side = "flex h-14 w-18 flex-col items-center justify-center gap-1 rounded-[14px] text-xs font-medium text-muted transition-colors duration-150 hover:bg-fg/[0.06] hover:text-fg disabled:pointer-events-none disabled:opacity-40";
   return (
@@ -197,8 +200,8 @@ export function StudioTransport({
               step={100}
               value={Math.min(pos, duration)}
               onChange={(e) => onSeek(Number(e.target.value))}
-              aria-label="Song position"
-              aria-valuetext={`${formatMs(pos)} of ${formatMs(duration)}`}
+              aria-label={t("songPosition")}
+              aria-valuetext={t("posOf", { pos: formatMs(pos), total: formatMs(duration) })}
               className="peer absolute inset-0 z-10 size-full cursor-pointer opacity-0"
             />
             <div className="pointer-events-none absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 overflow-hidden rounded-full bg-line-strong/60">
@@ -211,20 +214,20 @@ export function StudioTransport({
         </div>
         <div className="flex items-center justify-center gap-6 lg:gap-3">
           <button type="button" onClick={onRestart} disabled={disabled} className={side}>
-            <RotateCcw className="size-5" /> Restart
+            <RotateCcw className="size-5" /> {t("restart")}
           </button>
           <button
             ref={playRef}
             type="button"
             onClick={onPlay}
-            aria-label={playing ? "Pause" : "Play"}
+            aria-label={playing ? t("pause") : t("play")}
             disabled={disabled || busy}
             className="grid size-16 shrink-0 place-items-center rounded-full bg-accent text-accent-ink transition-colors duration-150 hover:bg-accent/90 active:scale-[0.98] lg:size-14"
           >
             {busy ? <Loader2 className="size-7 animate-spin" /> : playing ? <Pause className="size-7 fill-current" /> : <Play className="ml-0.5 size-7 fill-current" />}
           </button>
           <button type="button" onClick={onFinish} disabled={disabled || busy} className={side}>
-            <Flag className="size-5" /> Finish
+            <Flag className="size-5" /> {t("finish")}
           </button>
         </div>
       </div>

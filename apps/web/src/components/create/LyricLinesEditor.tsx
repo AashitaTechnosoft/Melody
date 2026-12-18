@@ -6,6 +6,7 @@ import type { LyricDraftLine, SectionKind, SongLyrics } from "@songmate/shared";
 import { LIMITS } from "@/lib/lyrics";
 import { nextPart, SECTION_LABEL } from "@/lib/songs";
 import { Button, Card, PartTag } from "@/components/ui";
+import { useT } from "@/lib/i18n";
 
 const SECTIONS = Object.keys(SECTION_LABEL) as SectionKind[];
 
@@ -16,6 +17,7 @@ function lineAfter(prev: LyricDraftLine | undefined, isDuet: boolean, text = "")
 
 /** Title and lines, each with its section and (in a duet) who sings it. Enter adds a line; pasted lines are split up. */
 export function LyricLinesEditor({ value, isDuet, onChange }: { value: SongLyrics; isDuet: boolean; onChange: (l: SongLyrics) => void }) {
+  const t = useT("createParts");
   // There is always a line to type in.
   const lines = value.lines.length ? value.lines : [lineAfter(undefined, isDuet)];
   const full = lines.length >= LIMITS.linesMax;
@@ -65,8 +67,8 @@ export function LyricLinesEditor({ value, isDuet, onChange }: { value: SongLyric
         value={value.title}
         maxLength={LIMITS.titleMax}
         onChange={(e) => onChange({ ...value, title: e.target.value })}
-        placeholder="Song title"
-        aria-label="Song title"
+        placeholder={t("songTitle")}
+        aria-label={t("songTitle")}
         autoCapitalize="words"
         className="mb-4 h-13 w-full rounded-[14px] bg-card px-4 text-xl font-bold tracking-tight placeholder:font-semibold placeholder:text-faint focus-visible:outline-offset-0"
       />
@@ -77,7 +79,7 @@ export function LyricLinesEditor({ value, isDuet, onChange }: { value: SongLyric
               <select
                 value={l.section}
                 onChange={(e) => patch(i, { section: e.target.value as SectionKind })}
-                aria-label={`Section of line ${i + 1}`}
+                aria-label={t("sectionOfLine", { n: i + 1 })}
                 className={`h-11 w-full cursor-pointer appearance-none rounded-lg bg-transparent pr-6 text-[13px] ${i === 0 || lines[i - 1].section !== l.section ? "font-semibold text-fg" : "text-muted"}`}
               >
                 {SECTIONS.map((s) => (
@@ -93,8 +95,8 @@ export function LyricLinesEditor({ value, isDuet, onChange }: { value: SongLyric
               data-line={i}
               value={l.text}
               maxLength={LIMITS.lineMax}
-              placeholder="Write a line…"
-              aria-label={`Line ${i + 1}`}
+              placeholder={t("writeLine")}
+              aria-label={t("lineN", { n: i + 1 })}
               autoCapitalize="sentences"
               onChange={(e) => patch(i, { text: e.target.value.replace(/\s*\n\s*/g, " ") })}
               onKeyDown={(e) => {
@@ -122,7 +124,7 @@ export function LyricLinesEditor({ value, isDuet, onChange }: { value: SongLyric
               type="button"
               onClick={() => remove(i)}
               disabled={lines.length <= 1}
-              aria-label={`Remove line ${i + 1}`}
+              aria-label={t("removeLine", { n: i + 1 })}
               className="grid size-11 place-items-center rounded-xl text-faint transition-colors duration-150 hover:bg-danger/[0.08] hover:text-danger disabled:pointer-events-none disabled:opacity-30"
             >
               <X className="size-[18px]" />
@@ -131,7 +133,7 @@ export function LyricLinesEditor({ value, isDuet, onChange }: { value: SongLyric
         ))}
       </Card>
       <Button variant="secondary" className="mt-3" onClick={() => add(lines.length - 1)} disabled={full}>
-        <Plus className="size-4" /> Add a line
+        <Plus className="size-4" /> {t("addLine")}
       </Button>
     </div>
   );

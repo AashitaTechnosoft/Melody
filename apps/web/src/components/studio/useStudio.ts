@@ -2,13 +2,18 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  byAge,
   PHOTO_LIMITS,
+  PHOTO_RETURNS_MAX,
+  photoOrder,
+  videoTurns,
   wordKey,
   type LyricBack,
   type LyricEffect,
   type LyricPlace,
   type LyricSize,
   type MakePhotoVideoInput,
+  type PhotoGroup,
   type PhotoRef,
   type PhotoVideo,
   type Song,
@@ -25,8 +30,12 @@ import { usePlan } from "./usePlan";
 
 /** Everything the person sets in the video studio. Kept on this device, per song, so nothing is lost on leaving. */
 export interface StudioSettings {
-  /** The photos in the video, in order; null: all of the song's photos. */
+  /** The photos in the video, in order; null: all of the song's photos, oldest first. */
   chosen: string[] | null;
+  /** Photos that open the video (over the song's start) or close it, by id; any other is in the story. */
+  groups: Record<string, Exclude<PhotoGroup, "story">>;
+  /** Times an opening photo comes back in the middle of the story. */
+  returns: number;
   length: VideoLength;
   /** The part of the song picked for length 'custom', in ms from the song's start; null until picked. */
   range: VideoRange | null;
@@ -53,6 +62,8 @@ export interface StudioSettings {
 
 export const STUDIO_DEFAULTS: StudioSettings = {
   chosen: null,
+  groups: {},
+  returns: 0,
   length: "clip",
   range: null,
   lyrics: true,
@@ -86,7 +97,7 @@ function load(songId: string): { settings: StudioSettings; made: Made | null } {
     if (raw && typeof raw === "object") {
       const s = raw.settings ?? {};
       return {
-        settings: { ...STUDIO_DEFAULTS, ...s, range: rangeOf(s.range), dedication: { ...STUDIO_DEFAULTS.dedication, ...s.dedication }, gaps: { ...s.gaps }, standOut: Array.isArray(s.standOut) ? s.standOut : [], wordColors: { ...s.wordColors } },
+        settings: { ...STUDIO_DEFAULTS, ...s, range: rangeOf(s.range), dedication: { ...STUDIO_DEFAULTS.dedication, ...s.dedication }, gaps: { ...s.gaps }, groups: groupsOf(s.groups), returns: Math.max(0, Math.min(PHOTO_RETURNS_MAX, Math.floor(Number(s.returns) || 0))), standOut: Array.isArray(s.standOut) ? s.standOut : [], wordColors: { ...s.wordColors } },
         made: typeof raw.made?.id === "string" && typeof raw.made?.key === "string" ? raw.made : null,
       };
     }
@@ -100,6 +111,16 @@ const rangeOf = (r: unknown): VideoRange | null => {
   const { startMs, endMs } = (r ?? {}) as Partial<VideoRange>;
   return typeof startMs === "number" && typeof endMs === "number" && endMs > startMs ? { startMs, endMs } : null;
 };
+
+const groupsOf = (g: unknown): StudioSettings["groups"] =>
+  Object.fromEntries(Object.entries(g && typeof g === "object" ? g : {}).filter((e): e is [string, "opening" | "closing"] => e[1] === "opening" || e[1] === "closing"));
+
+/** One turn of the video in the studio: its photo, its group, and whether it is an opening photo coming back. */
+export interface StudioTurn {
+  photo: PhotoRef;
+  group: PhotoGroup;
+  again?: boolean;
+}
 
 export const gapKey = (a: PhotoRef, b: PhotoRef) => `${a.id}>${b.id}`;
 
@@ -125,15 +146,30 @@ export function useStudio(song: Song) {
   const all = song.photos?.list ?? [];
   const photos = useMemo(() => {
     const list = song.photos?.list ?? [];
-    const picked = settings.chosen ? settings.chosen.map((id) => list.find((p) => p.id === id)).filter((p): p is PhotoRef => !!p) : list;
+    const picked = settings.chosen ? settings.chosen.map((id) => list.find((p) => p.id === id)).filter((p): p is PhotoRef => !!p) : byAge(list);
     return picked.slice(0, PHOTO_LIMITS.videoMax);
   }, [song.photos, settings.chosen]);
-  const transitions = photos.slice(1).map((p, i) => settings.gaps[gapKey(photos[i], p)] ?? settings.transition);
+  // The groups of the photos in the video; an opening photo comes back only when there is one.
+  const opening = photos.filter((p) => settings.groups[p.id] === "opening").map((p) => p.id);
+  const closing = photos.filter((p) => settings.groups[p.id] === "closing").map((p) => p.id);
+  const returns = opening.length ? settings.returns : 0;
+  const groupKey = `${opening.join(",")}|${closing.join(",")}|${returns}`;
+  /** The video's turns in order: opening, story (with returns), closing. */
+  const seq = useMemo<StudioTurn[]>(() => {
+    const [o, c, r] = groupKey.split("|");
+    const order = photoOrder(
+      photos.map((p) => p.id),
+      { opening: o ? o.split(",") : [], closing: c ? c.split(",") : [], returns: Number(r) },
+    );
+    return videoTurns(order).map((t) => ({ photo: photos[t.photoIndex], group: t.group, ...(t.again && { again: true }) }));
+  }, [photos, groupKey]);
+  const transitions = seq.slice(1).map((t, i) => settings.gaps[gapKey(seq[i].photo, t.photo)] ?? settings.transition);
 
   // A custom length with nothing picked yet is the clip.
   const range = settings.length === "custom" ? settings.range : null;
   const length: VideoLength = settings.length === "custom" && !range ? "clip" : settings.length;
-  const plan = usePlan(photos, song.id, length, range);
+  const groups = { ...(opening.length && { opening }), ...(closing.length && { closing }), ...(returns && { returns }) };
+  const plan = usePlan(photos, song.id, length, range, groups);
 
   const sung = song.lines.some((l) => l.text.trim());
   // Only marks on the song's lines as they are now (a line or word since gone is left out).
@@ -164,6 +200,7 @@ export function useStudio(song: Song) {
     photoIds: photos.map((p) => p.id),
     songId: song.id,
     length,
+    ...groups,
     ...(range && { range: { startMs: Math.round(range.startMs), endMs: Math.round(range.endMs) } }),
     lyrics: sung && settings.lyrics,
     touchUp: settings.touchUp,
@@ -263,7 +300,7 @@ export function useStudio(song: Song) {
   const current = video?.status === "done" && video.url && made?.id === video.id && made.key === key ? video : null;
   const failed = video?.status === "failed" && made?.id === video.id ? video : null;
 
-  return { settings, set, all, photos, transitions, plan, sung, input, video, making, current, failed, starting, error, make, drawing, fromSong };
+  return { settings, set, all, photos, seq, transitions, plan, sung, input, video, making, current, failed, starting, error, make, drawing, fromSong };
 }
 
 export type Studio = ReturnType<typeof useStudio>;

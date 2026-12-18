@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ACESTEP_LINE_SYLLABLES, ACESTEP_LYRICS_MAX, AceStepClient, AceStepMusicProvider, caption, keyScale, lyricsText, DEFAULT_TAKES, MAX_TAKES, parseJsonLenient, singableLines, songAudioPrefix, text2musicParams, wellSung } from '../src/music/acestep.ts';
+import { ACESTEP_LINE_SYLLABLES, ACESTEP_LYRICS_MAX, AceStepClient, AceStepMusicProvider, caption, keyScale, lyricsText, DEFAULT_TAKES, LOCKED_MIN_TAKES, MAX_TAKES, parseJsonLenient, singableLines, songAudioPrefix, text2musicParams, wellSung } from '../src/music/acestep.ts';
 import { lyricsUserPrompt, sectionUserPrompt } from '../src/ai/prompts.ts';
 import { CreateSongInputSchema } from '../src/schemas.ts';
 import { StemSplitClient } from '../src/music/split.ts';
@@ -551,6 +551,30 @@ test('takes: well sung by the words when they were written down, else by the lin
   assert.equal(wellSung({}, 'english'), true, 'a take nobody could judge is kept');
 });
 
+test('takes: locked lyrics must be heard to sing more of their words', () => {
+  assert.equal(wellSung({ words: 0.92 }, 'english'), true);
+  assert.equal(wellSung({ words: 0.92 }, 'english', true), false);
+  assert.equal(wellSung({ words: 0.95 }, 'english', true), true);
+  assert.equal(wellSung({ words: 0.78 }, 'hindi', true), false);
+  assert.equal(wellSung({ words: 0.8 }, 'hindi', true), true);
+  assert.equal(wellSung({ heard: 0.5 }, 'english', true), false);
+  assert.equal(wellSung({}, 'english', true), true, 'a take nobody could judge is kept');
+});
+
+test('provider: locked lyrics are sung again when words were left out, even with one take set', async () => {
+  const english = { ...mockSongs.find((s) => !s.isDuet)!, audio: undefined, language: 'english' as const, lyricsLocked: true };
+  const gpu = fakeTakes();
+  // Unlocked, one take: 92% of the words is kept.
+  const plain = makeProvider(gpu.f, undefined, judgingTimer({ g1: 1 }, { g1: 0.92 }).timer, 1);
+  await plain.provider.generate({ ...english, lyricsLocked: undefined }, () => {});
+  assert.equal(gpu.releases.length, 1);
+  // Locked: sung again, and the better take is kept.
+  const again = fakeTakes();
+  const locked = makeProvider(again.f, undefined, judgingTimer({ g1: 1, g2: 1 }, { g1: 0.92, g2: 0.98 }).timer, 1);
+  assert.equal(await text(locked.storage, (await locked.provider.generate(english, () => {})).audio.full), 'g2/full');
+  assert.equal(again.releases.length, LOCKED_MIN_TAKES);
+});
+
 test('provider: one take when it was sung well, could not be judged, or there is no timer', async () => {
   const solo = { ...mockSongs.find((s) => !s.isDuet)!, audio: undefined };
   for (const timer of [judgingTimer({ g1: 0.5 }).timer, judgingTimer({ g1: undefined }).timer, shifted, undefined]) {
@@ -621,4 +645,40 @@ test('config: acestep needs both ACESTEP_URL and STEM_SPLIT_URL', () => {
   assert.equal(cfg.musicProvider, 'acestep');
   assert.equal(cfg.stemSplitUrl, 'http://g:8002');
   assert.equal(cfg.stemSplitApiKey, 'k');
+});
+
+test('spoken lines: tagged "spoken word" for ACE-Step, said in its caption; sung lines as before', () => {
+  const solo = mockSongs.find((s) => !s.isDuet)!;
+  const lines = solo.lines.map((l, i) => (i < 2 ? { ...l, section: 'intro' as const, spoken: true } : l));
+  lines[lines.length - 1] = { ...lines[lines.length - 1], section: 'outro', spoken: true };
+  const song = { ...solo, lines };
+  const lyrics = lyricsText(song);
+  assert.match(lyrics, /^\[Intro - spoken word\]\n/);
+  assert.match(lyrics, /\[Outro - spoken word\]\n[^\n]+$/);
+  assert.equal((lyrics.match(/spoken word/g) ?? []).length, 2);
+  assert.match(caption(song), /spoken word intro and outro over soft music/);
+  assert.doesNotMatch(caption(solo), /spoken/);
+});
+
+test('own instructions: voice, emphasis and notes reach the caption; names are respelled only for the model', () => {
+  const base = draftSong({ thoughts: 'for my son', mood: 'happy', genre: 'bollywood', language: 'hindi', isDuet: false, tempo: 'medium' });
+  const lines = base.lines.map((l, i) => ({ ...l, text: i === 0 ? 'मेरे रेयान, मेरे अरमान' : i === 1 ? 'पर सबसे पहले अच्छा इंसान बन जाना।' : l.text }));
+  const song: Song = {
+    ...base,
+    lines,
+    instructions: 'VOICE: * Warm Indian female playback voice. NAME PRONUNCIATION: * The name is written as “रेयान”. * Pronounce it as “Ray-aan”. MUSIC: * Begin with soft piano and Indian flute. * Give special emotional emphasis to: “पर सबसे पहले अच्छा इंसान बन जाना।”',
+  };
+  const c = caption(song);
+  assert.match(c, /female lead vocal/);
+  assert.match(c, /Begin with soft piano and Indian flute\./);
+  assert.match(c, /special emotional emphasis on the line "पर सबसे पहले अच्छा इंसान बन जाना।"/);
+  assert.ok(c.indexOf('Bollywood') < c.indexOf('soft piano'), 'the genre leads');
+  const lyrics = lyricsText(song);
+  assert.match(lyrics, /मेरे Ray-aan, मेरे अरमान/);
+  assert.ok(!lyrics.includes('रेयान'));
+  assert.equal(song.lines[0].text, 'मेरे रेयान, मेरे अरमान');
+  // A duet keeps its two voices; no instructions, no change.
+  assert.doesNotMatch(caption({ ...song, isDuet: true }), /female lead vocal/);
+  assert.equal(caption({ ...song, instructions: undefined }), caption(base));
+  assert.equal(lyricsText({ ...song, instructions: undefined }).includes('रेयान'), true);
 });

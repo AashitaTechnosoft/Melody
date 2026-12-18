@@ -5,14 +5,10 @@ import Link from "next/link";
 import { Feather, Plus } from "lucide-react";
 import {
   isRtl,
-  SHAYARI_LANGUAGE_LABEL,
   SHAYARI_LANGUAGES,
-  SHAYARI_LENGTH_LABEL,
   SHAYARI_LENGTHS,
   SHAYARI_LIMITS,
-  SHAYARI_STYLE_LABEL,
   SHAYARI_STYLES,
-  SHAYARI_THEME_LABEL,
   SHAYARI_THEMES,
   type SaveShayariInput,
   type ShayariLanguage,
@@ -27,6 +23,8 @@ import { newId } from "@/lib/ideas";
 import { shayariHandoff } from "@/lib/shayariHandoff";
 import { fontFor, SHAYARI_FONTS } from "@/lib/shayariFonts";
 import { useHydrated } from "@/lib/store";
+import { useT } from "@/lib/i18n";
+import { useShayariOptions } from "@/components/screens/ShayariListScreen";
 import { ErrorState, InlineError } from "@/components/ApiState";
 import { EqBars } from "@/components/brand";
 import { IdeaInput } from "@/components/create/IdeaInput";
@@ -40,12 +38,8 @@ import { Button, Card, Chip, EmptyState, Field, LinkButton, PageSkeleton, Segmen
 const TAKES = 2;
 const STORE = "songmate:shayari:draft";
 
-const EXAMPLES = [
-  "Waiting all night for one message from her",
-  "My mother's hands still smell of home",
-  "College friends, the canteen and cutting chai",
-  "Starting again after a hard year",
-];
+/** The example thoughts' keys in the shayariCreateScreen area. */
+const EXAMPLES = ["example1", "example2", "example3", "example4"] as const;
 
 type Step = "idea" | "pick" | "edit" | "studio";
 
@@ -152,6 +146,7 @@ const STEP_NO: Record<Step, 1 | 2 | 3> = { idea: 1, pick: 2, edit: 2, studio: 3 
 
 /** Shown while the AI writes. */
 function Writing() {
+  const t = useT("shayariCreateScreen");
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
     const start = Date.now();
@@ -162,8 +157,8 @@ function Writing() {
     <div className="flex flex-col items-center gap-5 py-24 text-center text-muted">
       <EqBars className="h-8" />
       <div role="status">
-        <p className="text-fg">Writing {TAKES} shayaris for you…</p>
-        <p className="mt-1.5 text-[13px]">This takes about 20 seconds. Please stay on this page.</p>
+        <p className="text-fg">{t("writingTakes", { count: TAKES })}</p>
+        <p className="mt-1.5 text-[13px]">{t("writingWait")}</p>
       </div>
       <p className="text-[13px] tabular-nums" aria-hidden>
         {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
@@ -174,6 +169,8 @@ function Writing() {
 
 /** Thought, filters, three takes to pick from, then the card studio. */
 export function ShayariCreateScreen() {
+  const t = useT("shayariCreateScreen");
+  const options = useShayariOptions();
   const hydrated = useHydrated();
   const [draft, setDraft] = useState<Draft>(() => (typeof window === "undefined" ? fresh({ id: "" }) : readDraft()));
   const patch = (p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p }));
@@ -295,7 +292,7 @@ export function ShayariCreateScreen() {
   if (draft.step === "studio" && draft.text && studioStart) {
     return (
       <Page wide>
-        <StepHeader titleRef={title} step={3} title="Make it beautiful" sub="Choose a background, a font and a song. Then save it or send it." onBack={back} />
+        <StepHeader titleRef={title} step={3} title={t("studioTitle")} sub={t("studioSub")} onBack={back} />
         <ShayariStudio
           key={draft.id}
           id={draft.id}
@@ -307,10 +304,10 @@ export function ShayariCreateScreen() {
             saved && (
               <div className="mt-4 flex flex-wrap gap-2">
                 <LinkButton href={`/app/shayari/${draft.id}`} variant="ghost" size="sm">
-                  Open in My shayari
+                  {t("openInMine")}
                 </LinkButton>
                 <Button variant="ghost" size="sm" onClick={startNew}>
-                  <Plus className="size-4" aria-hidden /> Write another
+                  <Plus className="size-4" aria-hidden /> {t("writeAnother")}
                 </Button>
               </div>
             )
@@ -330,29 +327,29 @@ export function ShayariCreateScreen() {
     const input = "w-full rounded-[14px] bg-card px-4 py-3 text-lg text-fg placeholder:text-faint";
     return (
       <Page>
-        <StepHeader titleRef={title} step={2} title="Your shayari" sub="Change any word. Every two lines make a sher." onBack={back} />
+        <StepHeader titleRef={title} step={2} title={t("editTitle")} sub={t("editSub")} onBack={back} />
         <div className="space-y-2" dir={rtl ? "rtl" : undefined} style={{ fontFamily: font }}>
-          <input className={input} value={text.title} maxLength={SHAYARI_LIMITS.titleMax} placeholder="Title (optional)" aria-label="Title" onChange={(e) => patch({ text: { ...text, title: e.target.value } })} />
+          <input className={input} value={text.title} maxLength={SHAYARI_LIMITS.titleMax} placeholder={t("titlePlaceholder")} aria-label={t("titleLabel")} onChange={(e) => patch({ text: { ...text, title: e.target.value } })} />
           {text.lines.map((l, i) => (
             <input
               key={i}
               className={cx(input, i % 2 === 1 && "mb-4")}
               value={l}
               maxLength={SHAYARI_LIMITS.lineMax}
-              placeholder={i % 2 === 0 ? "First line" : "Second line"}
-              aria-label={`Line ${i + 1}`}
+              placeholder={i % 2 === 0 ? t("firstLine") : t("secondLine")}
+              aria-label={t("lineN", { n: i + 1 })}
               onChange={(e) => setLine(i, e.target.value)}
             />
           ))}
         </div>
         {text.lines.length < SHAYARI_LIMITS.linesMax && (
           <Button variant="ghost" className="mt-1" onClick={() => patch({ text: { ...text, lines: [...text.lines, "", ""].slice(0, SHAYARI_LIMITS.linesMax) } })}>
-            <Plus className="size-4" aria-hidden /> Add a sher
+            <Plus className="size-4" aria-hidden /> {t("addSher")}
           </Button>
         )}
         {text.glossary.length > 0 && (
           <Card className="mt-6 p-4">
-            <h3 className="mb-2 text-[15px] font-semibold">Words & meanings</h3>
+            <h3 className="mb-2 text-[15px] font-semibold">{t("glossary")}</h3>
             <dl className="space-y-1.5" dir={rtl ? "rtl" : undefined} style={{ fontFamily: font }}>
               {text.glossary.map((g) => (
                 <div key={g.word} className="flex flex-wrap gap-x-2">
@@ -364,9 +361,9 @@ export function ShayariCreateScreen() {
           </Card>
         )}
         <ActionBar>
-          {filled < 2 && <p className="text-center text-[13px] text-muted">Write at least two lines.</p>}
+          {filled < 2 && <p className="text-center text-[13px] text-muted">{t("twoLines")}</p>}
           <Button size="lg" className="w-full" disabled={filled < 2} onClick={openStudio}>
-            Make it beautiful
+            {t("makeBeautiful")}
           </Button>
         </ActionBar>
       </Page>
@@ -379,7 +376,7 @@ export function ShayariCreateScreen() {
     const refused = isApiError(askError, "ai_refused");
     return (
       <Page wide>
-        <StepHeader titleRef={title} step={2} title="Pick your shayari" sub={!asking && list.length > 1 ? `${list.length} takes on your thought.` : undefined} onBack={back} />
+        <StepHeader titleRef={title} step={2} title={t("pickTitle")} sub={!asking && list.length > 1 ? t("takesCount", { count: list.length }) : undefined} onBack={back} />
         {asking ? (
           <Writing />
         ) : list.length > 0 ? (
@@ -388,7 +385,7 @@ export function ShayariCreateScreen() {
             <div className="grid gap-4 md:grid-cols-2">
               {list.map((s, i) => (
                 <Card key={i} className="flex flex-col p-5">
-                  <p className="mb-1 text-[13px] text-muted">Take {i + 1}</p>
+                  <p className="mb-1 text-[13px] text-muted">{t("takeN", { n: i + 1 })}</p>
                   {s.title && (
                     <h2 className="mb-3 text-lg font-semibold" dir={isRtl(draft.language) ? "rtl" : undefined} style={{ fontFamily: SHAYARI_FONTS[fontFor(draft.language, undefined)].family ?? undefined }}>
                       {s.title}
@@ -407,7 +404,7 @@ export function ShayariCreateScreen() {
                   )}
                   <div className="mt-auto flex gap-2 pt-5">
                     <Button className="flex-1" onClick={() => editText(s)}>
-                      Use this
+                      {t("useThis")}
                     </Button>
                   </div>
                 </Card>
@@ -416,10 +413,10 @@ export function ShayariCreateScreen() {
             <ActionBar>
               <div className="flex justify-center gap-2">
                 <Button variant="ghost" onClick={() => void suggest()}>
-                  New takes
+                  {t("newTakes")}
                 </Button>
                 <Button variant="ghost" onClick={writeOwn}>
-                  Write my own
+                  {t("writeOwn")}
                 </Button>
               </div>
             </ActionBar>
@@ -427,13 +424,13 @@ export function ShayariCreateScreen() {
         ) : askError != null ? (
           <ErrorState
             error={askError}
-            title={refused ? "Let's try a different thought" : "Couldn't write shayari"}
+            title={refused ? t("refusedTitle") : t("failedTitle")}
             onRetry={refused ? undefined : suggest}
             action={
               <>
-                {refused && <Button onClick={back}>Change my thought</Button>}
+                {refused && <Button onClick={back}>{t("changeThought")}</Button>}
                 <Button variant="secondary" onClick={writeOwn}>
-                  Write my own
+                  {t("writeOwn")}
                 </Button>
               </>
             }
@@ -441,13 +438,13 @@ export function ShayariCreateScreen() {
         ) : (
           <EmptyState
             icon={<Feather className="size-6" />}
-            title="No shayari this time"
-            body="Try again, or write your own."
+            title={t("noneTitle")}
+            body={t("noneBody")}
             action={
               <div className="flex flex-wrap gap-2">
-                <Button onClick={() => void suggest()}>Try again</Button>
+                <Button onClick={() => void suggest()}>{t("tryAgain")}</Button>
                 <Button variant="secondary" onClick={writeOwn}>
-                  Write my own
+                  {t("writeOwn")}
                 </Button>
               </div>
             }
@@ -465,11 +462,11 @@ export function ShayariCreateScreen() {
       <StepHeader
         titleRef={title}
         step={STEP_NO.idea}
-        title="What's on your heart?"
-        sub="A feeling, a person, a moment. We'll turn it into shayari."
+        title={t("ideaTitle")}
+        sub={t("ideaSub")}
         badge={
           <Link href="/app/create/shayari/history" className="inline-flex min-h-11 items-center text-[13px] font-semibold text-accent hover:underline">
-            History
+            {t("history")}
           </Link>
         }
       />
@@ -478,7 +475,7 @@ export function ShayariCreateScreen() {
           <IdeaInput
             value={draft.thoughts}
             max={SHAYARI_LIMITS.thoughtsMax}
-            placeholder="e.g. Every evening I still wait for her message…"
+            placeholder={t("ideaPlaceholder")}
             onChange={(thoughts) => patch({ thoughts })}
             onDictating={setDictating}
             script={draft.language === "urdu" ? "urdu" : undefined}
@@ -492,58 +489,58 @@ export function ShayariCreateScreen() {
             </p>
           )}
           {!draft.thoughts.trim() && (
-            <div role="group" aria-label="Examples" className="scrollbar-none -mx-4 mt-2 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:flex-wrap sm:px-0">
-              {EXAMPLES.map((t) => (
-                <Chip key={t} aria-pressed={undefined} onClick={() => patch({ thoughts: t })} className="min-h-11 shrink-0 font-normal">
-                  {t}
+            <div role="group" aria-label={t("examples")} className="scrollbar-none -mx-4 mt-2 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:flex-wrap sm:px-0">
+              {EXAMPLES.map((key) => (
+                <Chip key={key} aria-pressed={undefined} onClick={() => patch({ thoughts: t(key) })} className="min-h-11 shrink-0 font-normal">
+                  {t(key)}
                 </Chip>
               ))}
             </div>
           )}
         </div>
-        <Field label="Lines">
+        <Field label={t("lines")}>
           <Segmented
-            label="Lines"
+            label={t("lines")}
             value={draft.lines}
             onChange={(lines) => patch({ lines, ghazal: lines >= 4 && draft.ghazal })}
-            options={SHAYARI_LENGTHS.map((n) => ({ value: n, label: SHAYARI_LENGTH_LABEL[n].label, caption: SHAYARI_LENGTH_LABEL[n].caption }))}
+            options={SHAYARI_LENGTHS.map((n) => ({ value: n, ...options.length(n) }))}
           />
           {draft.lines >= 4 && (
             <div className="mt-2">
-              <Toggle checked={draft.ghazal} onChange={(ghazal) => patch({ ghazal })} label="Ghazal style: every sher ends on the same rhyme and refrain" />
+              <Toggle checked={draft.ghazal} onChange={(ghazal) => patch({ ghazal })} label={t("ghazal")} />
             </div>
           )}
         </Field>
-        <Field label="Language">
+        <Field label={t("language")}>
           <Segmented
-            label="Language"
+            label={t("language")}
             value={draft.language}
             onChange={(language) => patch({ language })}
-            options={SHAYARI_LANGUAGES.map((l) => ({ value: l, label: SHAYARI_LANGUAGE_LABEL[l].label, caption: SHAYARI_LANGUAGE_LABEL[l].caption }))}
+            options={SHAYARI_LANGUAGES.map((l) => ({ value: l, ...options.language(l) }))}
           />
         </Field>
-        <Field label="Theme">
-          <ChipRow label="Theme" values={SHAYARI_THEMES} value={draft.theme} text={(t) => SHAYARI_THEME_LABEL[t]} onChange={(theme) => patch({ theme })} />
+        <Field label={t("theme")}>
+          <ChipRow label={t("theme")} values={SHAYARI_THEMES} value={draft.theme} text={options.theme} onChange={(theme) => patch({ theme })} />
         </Field>
-        <Field label="Style">
+        <Field label={t("style")}>
           <Segmented
-            label="Style"
+            label={t("style")}
             value={draft.style}
             onChange={(style) => patch({ style })}
-            options={SHAYARI_STYLES.map((s) => ({ value: s, label: SHAYARI_STYLE_LABEL[s].label, caption: SHAYARI_STYLE_LABEL[s].caption }))}
+            options={SHAYARI_STYLES.map((s) => ({ value: s, ...options.style(s) }))}
           />
         </Field>
-        <Field label="Pen name" hint="Optional · woven into the last sher">
-          <input className={penInput} value={draft.penName} maxLength={SHAYARI_LIMITS.penNameMax} placeholder="e.g. Raahi" aria-label="Pen name" onChange={(e) => patch({ penName: e.target.value })} />
+        <Field label={t("penName")} hint={t("penNameHint")}>
+          <input className={penInput} value={draft.penName} maxLength={SHAYARI_LIMITS.penNameMax} placeholder={t("penNamePlaceholder")} aria-label={t("penName")} onChange={(e) => patch({ penName: e.target.value })} />
         </Field>
       </div>
       <ActionBar>
-        {draft.thoughts.trim() && thin && <p className="text-center text-[13px] text-muted">Tell us a little more (3+ characters).</p>}
+        {draft.thoughts.trim() && thin && <p className="text-center text-[13px] text-muted">{t("tellMore")}</p>}
         <Button size="lg" className="w-full" disabled={thin || dictating} onClick={writeForMe}>
-          Write shayari for me
+          {t("writeForMe")}
         </Button>
         <Button variant="ghost" className="w-full" disabled={dictating} onClick={writeOwn}>
-          I&apos;ll write my own
+          {t("illWriteOwn")}
         </Button>
       </ActionBar>
     </Page>

@@ -1,13 +1,17 @@
+"use client";
+
 import Link from "next/link";
 import { CircleCheck, ChevronRight } from "lucide-react";
 import { formatMs, type CatalogHit } from "@songmate/shared";
 import { Card, Skeleton } from "@/components/ui";
 import { CatalogThumb } from "./CatalogThumb";
+import { useT } from "@/lib/i18n";
 
 type Row = Pick<CatalogHit, "videoId" | "title" | "artist" | "durationMs" | "thumbnailUrl">;
 
 /** Songs in one grouped card. `imported` marks those already in the library. */
 export function CatalogList({ rows, label, imported }: { rows: Row[]; label: string; imported?: (videoId: string) => boolean }) {
+  const t = useT("catalogParts");
   return (
     <Card className="overflow-hidden">
       <ul aria-label={label} className="divide-y divide-line">
@@ -27,7 +31,7 @@ export function CatalogList({ rows, label, imported }: { rows: Row[]; label: str
                 {imported?.(r.videoId) ? (
                   <>
                     <CircleCheck className="size-5 shrink-0 text-success" strokeWidth={1.75} aria-hidden />
-                    <span className="sr-only">In your songs</span>
+                    <span className="sr-only">{t("inYourSongs")}</span>
                   </>
                 ) : (
                   <ChevronRight className="size-5 shrink-0 text-faint" strokeWidth={1.75} aria-hidden />

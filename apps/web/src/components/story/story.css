@@ -1,0 +1,45 @@
+/*
+ * Moving parts of the landing page (design D). Class names are prefixed `sd-` so they never meet the
+ * rest of the site's. Every animation stops for people who ask for reduced motion.
+ */
+/* The karaoke "sung" colour: warm yellow on black, a deep amber that reads on white. */
+:root,[data-theme="light"]{--sd-sung:#b0650a}
+[data-theme="dark"]{--sd-sung:#FFD54A}
+[data-theme="dark"] .sd-sung-glow{text-shadow:0 0 22px rgba(255,213,74,.6)}
+.sd-wv span{display:block;width:3px;border-radius:2px;background:var(--sm-accent);transform-origin:center;transform:scaleY(.35)}
+.sd-wv.sd-on span{animation:sd-bar 1.1s ease-in-out infinite}
+.sd-eq span{display:block;width:5px;border-radius:3px;background:linear-gradient(var(--sm-accent),var(--sm-accent3));transform-origin:bottom;animation:sd-bar 1s ease-in-out infinite}
+.sd-flow{position:absolute;top:50%;right:-28px;width:28px;height:2px;background:color-mix(in srgb,var(--sm-text) 8%,transparent)}
+.sd-flow i{position:absolute;top:-3px;width:8px;height:8px;border-radius:50%;background:var(--sm-accent);animation:sd-flow 1.6s linear infinite}
+.sd-kb{position:absolute;inset:0;opacity:0;animation:sd-kb 12s linear infinite}
+.sd-sweep{background:linear-gradient(90deg,var(--sd-sung) 0 50%,var(--sm-text) 50% 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:sd-sweep 3.2s linear infinite}
+.sd-draw{stroke-dasharray:1200;animation:sd-draw 6s ease-in-out infinite}
+.sd-pop{opacity:0;animation:sd-pop 6s ease-out infinite}
+.sd-ring{animation:sd-spin 60s linear infinite}
+.sd-pulse{animation:sd-pulse 3.2s ease-out infinite}
+.sd-blink{animation:sd-blink 1.2s step-end infinite}
+.sd-caret{animation:sd-blink 1s step-end infinite}
+.sd-floatnote{animation:sd-floatnote 6s ease-out infinite}
+.sd-progress{animation:sd-progress 9s linear infinite}
+.sd-crop{animation:sd-crop 4s ease-in-out infinite}
+.sd-cropfade{animation:sd-cropfade 4s ease-in-out infinite}
+.sd-menuin{animation:sd-menuin 180ms ease-out}
+@keyframes sd-pulse{0%{transform:scale(1);opacity:.6}100%{transform:scale(var(--sd-pulse-to,2.3));opacity:0}}
+@keyframes sd-bar{0%,100%{transform:scaleY(.3)}50%{transform:scaleY(1)}}
+@keyframes sd-spin{to{transform:translate(-50%,-50%) rotate(360deg)}}
+@keyframes sd-flow{0%{left:-4px;opacity:0}15%{opacity:1}85%{opacity:1}100%{left:24px;opacity:0}}
+@keyframes sd-kb{0%{opacity:0;transform:scale(1.04)}6%{opacity:1}33%{opacity:1}39%{opacity:0;transform:scale(1.18)}100%{opacity:0;transform:scale(1.18)}}
+@keyframes sd-progress{from{width:0}to{width:100%}}
+@keyframes sd-crop{0%,30%{height:12px}60%,100%{height:0}}
+@keyframes sd-cropfade{0%,30%{opacity:1}60%,100%{opacity:0}}
+@keyframes sd-sweep{0%{background-position:100% 0}100%{background-position:0 0}}
+@keyframes sd-draw{0%{stroke-dashoffset:1200}65%,100%{stroke-dashoffset:0}}
+@keyframes sd-pop{0%,55%{opacity:0;transform:translateY(10px) scale(.6)}70%{opacity:1;transform:none}100%{opacity:1;transform:none}}
+@keyframes sd-blink{50%{opacity:0}}
+@keyframes sd-floatnote{0%{opacity:0;transform:translateY(10px) rotate(-8deg)}15%{opacity:.85}100%{opacity:0;transform:translate(8px,-46px) rotate(10deg)}}
+@keyframes sd-menuin{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion: reduce){
+  [class*="sd-"],[class*="sd-"] *{animation:none!important;transition:none!important}
+  .sd-kb:first-child{opacity:1}
+  .sd-pop{opacity:1}
+}

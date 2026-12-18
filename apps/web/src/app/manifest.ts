@@ -7,8 +7,8 @@ import type { MetadataRoute } from "next";
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: "/app",
-    name: "SongMate",
-    short_name: "SongMate",
+    name: "Melody",
+    short_name: "Melody",
     description: "Sing along while your pitch is tracked, or turn a thought into a song of your own.",
     start_url: "/app",
     scope: "/",

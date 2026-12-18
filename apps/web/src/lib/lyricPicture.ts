@@ -1,6 +1,7 @@
 /** Draws a photo, a dedication and lyrics on a canvas, for pictures and for videos. Runs in the browser only: the photo is never uploaded. */
 
 import type { ShayariLanguage, Song } from "@songmate/shared";
+import { tr } from "@/lib/words";
 import { fontFor, fontStack, fontsFor, loadShayariFont, SHAYARI_FONTS, type ShayariFontId } from "@/lib/shayariFonts";
 import {
   clamp,
@@ -32,9 +33,27 @@ import {
 export type PictureShape = "square" | "portrait" | "story";
 
 export const PICTURE_SHAPES: Record<PictureShape, { label: string; w: number; h: number }> = {
-  square: { label: "Square", w: 1080, h: 1080 },
-  portrait: { label: "Portrait", w: 1080, h: 1350 },
-  story: { label: "Story", w: 1080, h: 1920 },
+  square: {
+    get label() {
+      return tr("makeLib", "shapeSquare");
+    },
+    w: 1080,
+    h: 1080,
+  },
+  portrait: {
+    get label() {
+      return tr("makeLib", "shapePortrait");
+    },
+    w: 1080,
+    h: 1350,
+  },
+  story: {
+    get label() {
+      return tr("makeLib", "shapeStory");
+    },
+    w: 1080,
+    h: 1920,
+  },
 };
 
 /** How the words look: shared by the picture and the video. */

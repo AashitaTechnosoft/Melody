@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { MakePhotoVideoInput, Photo, PhotoVideo, PhotoVideoPlan, Song, VideoMotion, VideoTransition } from '../shared.ts';
+import { photoOrder, turnCount, type MakePhotoVideoInput, type Photo, type PhotoVideo, type PhotoVideoPlan, type Song, type VideoMotion, type VideoTransition } from '../shared.ts';
 import type { Repo, StoredPhotoVideo } from '../repo.ts';
 import type { AudioStorage } from '../storage/storage.ts';
 import { HttpError, notFound } from '../errors.ts';
@@ -174,7 +174,8 @@ export function videoArgs(v: VideoParts): string[] {
       filters.push(
         blends(t)
           ? `${acc}${parts[i]}xfade=transition=${t === 'fade' ? 'fade' : 'slideleft'}:duration=${xs.toFixed(3)}:offset=${sec(plan.segments[i - 1].endMs)}${out}`
-          : `${acc}${parts[i]}concat=n=2:v=1:a=0${out}`,
+          : // Back to the photos' timebase, which concat changes and a crossfade after it needs.
+            `${acc}${parts[i]}concat=n=2:v=1:a=0,settb=1/${FPS}${out}`,
       );
       acc = out;
     }
@@ -306,6 +307,7 @@ export class PhotoVideoMaker {
     const { repo } = this.deps;
     const ids = [...new Set(input.photoIds)];
     if (ids.length !== input.photoIds.length) throw new HttpError(400, 'validation_error', 'Each photo once.');
+    if ((input.transitions?.length ?? 0) >= Math.max(1, turnCount(photoOrder(ids, input)))) throw new HttpError(400, 'validation_error', 'More transitions than gaps between photos.');
     const found = await repo.getPhotos(userId, ids);
     const photos = ids.map((id) => found.find((p) => p.id === id)).filter((p): p is Photo => !!p);
     if (photos.length !== ids.length) throw new HttpError(404, 'not_found', 'One of these photos was deleted. Add it again to use it.');
@@ -322,12 +324,12 @@ export class PhotoVideoMaker {
   async plan(userId: string, input: MakePhotoVideoInput): Promise<PhotoVideoPlan> {
     const { ids, song } = await this.sources(userId, input);
     const withMusic = !!(song?.audio?.full ?? song?.audio?.instrumental);
-    const plan = planVideo(ids.length, withMusic ? song : undefined, input.length ?? 'clip', input.range);
+    const plan = planVideo(ids.length, withMusic ? song : undefined, input.length ?? 'clip', input.range, photoOrder(ids, input));
     return {
       startMs: plan.startMs,
       durationMs: plan.durationMs,
       withMusic,
-      segments: plan.segments.map((s) => ({ photoId: ids[s.photoIndex], startMs: s.startMs, endMs: s.endMs, label: s.label })),
+      segments: plan.segments.map((s) => ({ photoId: ids[s.photoIndex], group: s.group, ...(s.again && { again: true }), startMs: s.startMs, endMs: s.endMs, label: s.label })),
     };
   }
 
@@ -424,7 +426,7 @@ export class PhotoVideoMaker {
           await writeFile(audio.path, file.bytes);
         }
       }
-      const plan = planVideo(paths.length, audio ? song : undefined, input.length ?? 'clip', input.range);
+      const plan = planVideo(paths.length, audio ? song : undefined, input.length ?? 'clip', input.range, photoOrder(photos.map((p) => p.id), input));
       if (gone) return;
 
       // A photo that can't be measured is used as it is.

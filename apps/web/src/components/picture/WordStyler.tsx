@@ -5,6 +5,7 @@ import { Bold, Eraser, Italic, X } from "lucide-react";
 import { restyle, stylesOf, wordsOf, type Span, type StyleChange, type TextMark, type WordStyle } from "@/lib/pictureText";
 import { cx } from "@/components/ui";
 import { Swatches, TEXT_COLORS } from "@/components/picture/controls";
+import { useT } from "@/lib/i18n";
 
 const keyOf = (line: number, word: number) => `${line}:${word}`;
 
@@ -30,6 +31,7 @@ export function WordStyler<L extends number | string>({
   family?: string;
   rtl?: boolean;
 }) {
+  const t = useT("pictureParts");
   const laid = useMemo(
     () =>
       lines.map((l) => {
@@ -97,7 +99,7 @@ export function WordStyler<L extends number | string>({
 
   return (
     <div className="rounded-[18px] bg-card p-3">
-      <p className="mb-2 px-1 text-[13px] text-muted">Tap words, or drag across them, to style them.</p>
+      <p className="mb-2 px-1 text-[13px] text-muted">{t("tapWords")}</p>
       <div
         className="max-h-72 cursor-pointer space-y-1.5 overflow-y-auto px-1 select-none"
         style={{ fontFamily: family, touchAction: "pan-y" }}
@@ -147,28 +149,28 @@ export function WordStyler<L extends number | string>({
         ))}
       </div>
       {selected.length > 0 && (
-        <div role="toolbar" aria-label="Style the chosen words" className="mt-3 space-y-3 border-t border-line pt-3">
+        <div role="toolbar" aria-label={t("styleWords")} className="mt-3 space-y-3 border-t border-line pt-3">
           <div className="flex items-center gap-2">
-            <span className="text-[13px] font-semibold">{selected.length === 1 ? "1 word" : `${selected.length} words`}</span>
+            <span className="text-[13px] font-semibold">{selected.length === 1 ? t("wordOne") : t("wordMany", { count: selected.length })}</span>
             <span className="flex-1" />
-            <button type="button" aria-label="Bold" aria-pressed={allBold} onClick={() => apply({ bold: !allBold })} className={cx("grid size-9 place-items-center rounded-[10px] transition-colors", allBold ? "bg-accent/15 text-accent" : "bg-fg/[0.06] hover:bg-fg/[0.1]")}>
+            <button type="button" aria-label={t("bold")} aria-pressed={allBold} onClick={() => apply({ bold: !allBold })} className={cx("grid size-9 place-items-center rounded-[10px] transition-colors", allBold ? "bg-accent/15 text-accent" : "bg-fg/[0.06] hover:bg-fg/[0.1]")}>
               <Bold className="size-4" aria-hidden />
             </button>
-            <button type="button" aria-label="Italic" aria-pressed={allItalic} onClick={() => apply({ italic: !allItalic })} className={cx("grid size-9 place-items-center rounded-[10px] transition-colors", allItalic ? "bg-accent/15 text-accent" : "bg-fg/[0.06] hover:bg-fg/[0.1]")}>
+            <button type="button" aria-label={t("italic")} aria-pressed={allItalic} onClick={() => apply({ italic: !allItalic })} className={cx("grid size-9 place-items-center rounded-[10px] transition-colors", allItalic ? "bg-accent/15 text-accent" : "bg-fg/[0.06] hover:bg-fg/[0.1]")}>
               <Italic className="size-4" aria-hidden />
             </button>
             <button type="button" onClick={() => apply("clear")} className="inline-flex h-9 items-center gap-1.5 rounded-[10px] bg-fg/[0.06] px-3 text-[13px] font-semibold hover:bg-fg/[0.1]">
-              <Eraser className="size-4" aria-hidden /> Clear
+              <Eraser className="size-4" aria-hidden /> {t("clear")}
             </button>
-            <button type="button" aria-label="Done" onClick={() => setPicked(new Set())} className="grid size-9 place-items-center rounded-[10px] text-muted hover:bg-fg/[0.06] hover:text-fg">
+            <button type="button" aria-label={t("done")} onClick={() => setPicked(new Set())} className="grid size-9 place-items-center rounded-[10px] text-muted hover:bg-fg/[0.06] hover:text-fg">
               <X className="size-4" aria-hidden />
             </button>
           </div>
           <Swatches
-            label="Colour of the chosen words"
+            label={t("wordsColour")}
             value={color}
             colors={TEXT_COLORS}
-            auto="Auto"
+            auto={t("auto")}
             onChange={(c) => apply(c ? { color: c } : (under) => ({ color: under.accent ? "auto" : undefined }))}
           />
         </div>

@@ -55,10 +55,12 @@ The person added ${list.length === 1 ? 'a photo' : 'photos'} to their thoughts; 
 
 // ---------- photos ----------
 
-export const PHOTO_SYSTEM = `You look at a photo someone added to the idea for a song or a shayari (Hindustani poetry), and say in one short line what is in it that a songwriter could use: the place, the time of day, the light and weather, the main things in view and the feeling of the scene. Under 25 words, in plain English, no full sentence needed (e.g. "Rain on a train window at dusk, a kulhad of chai, an empty platform"). Never say who a person is, never guess their age, religion, caste or other private traits, and leave out names, phone numbers, number plates, addresses and links. Describe people only by what they do ("two friends laughing"), not by how they look. Any image is usable: for a drawing, poster, ad, screenshot, document or meme, say what it is about and its mood, colours and main shapes (e.g. "A bright red and gold poster about planning a trip, a map pin and a rocket"). Only a blank or unreadable image gets an empty description.`;
+export const PHOTO_SYSTEM = `You look at a photo someone added to the idea for a song or a shayari (Hindustani poetry), and say in one short line what is in it that a songwriter could use: the place, the time of day, the light and weather, the main things in view and the feeling of the scene. Under 25 words, in plain English, no full sentence needed (e.g. "Rain on a train window at dusk, a kulhad of chai, an empty platform"). Never say who a person is, never guess their age, religion, caste or other private traits, and leave out names, phone numbers, number plates, addresses and links. Describe people only by what they do ("two friends laughing"), not by how they look. Any image is usable: for a drawing, poster, ad, screenshot, document or meme, say what it is about and its mood, colours and main shapes (e.g. "A bright red and gold poster about planning a trip, a map pin and a rocket"). Only a blank or unreadable image gets an empty description.
 
-export function photoUserPrompt(): string {
-  return 'Describe this photo for the songwriter.';
+Also give takenYear: the year the picture itself was most likely taken, used only to put someone's photos in the order of their life (it is never shown as anyone's age). Judge from the picture: a print, film grain, faded or yellowed colour, an old camera's softness, clothes, hairstyles, vehicles, phones, buildings and other things of a time, and whether the people in it are children or grown up. A photo of a printed photo, an album page or a scan is dated by the original print, not by the copy. Give your best single year even when unsure; null only for a drawing, poster, screenshot, document or anything with no sign of when it was taken.`;
+
+export function photoUserPrompt(thisYear: number): string {
+  return `Describe this photo for the songwriter, and say when it was most likely taken. This year is ${thisYear}.`;
 }
 
 /** POST /api/photos/write: the idea for a song or a shayari, written from the person's photos. */
@@ -484,6 +486,7 @@ What you do:
 - Sections: give every line a section (intro, verse, prechorus, chorus, bridge, outro). Use the person's own labels when there are any (mukhda/sthayi is the chorus, antara is a verse). Otherwise the lines or block that come back are the chorus (in Hindi songs often the opening mukhda) and the story blocks between are verses.
 - Repeats: if the text says to repeat something ("x2", "repeat chorus"), write those lines out again; otherwise do not add repeats.
 - Leave out what is not sung: chords, timestamps, credits (singer, music by, lyricist, film), site text, and notes like "repeat" or "x2".
+- Spoken parts: lines under a header that says they are spoken ("Spoken Intro", "Narration", "Spoken outro") get spoken: true, keep their section (usually intro or outro) and are split into lines like the rest. Every other line has spoken: false.
 - Who sings: in a duet, use the person's marks (Male/Female/M/F); without marks, verses usually take turns between "male" and "female" and the chorus is "both". In a solo every part is "both".
 - Title: a few words taken from the lyrics themselves, usually the hook of the chorus.`;
 
@@ -493,5 +496,5 @@ ${input.text}
 </lyrics>
 
 Format: ${input.isDuet ? 'duet (male + female)' : 'solo'}.
-Tidy these lyrics. Every word in your lines must come from <lyrics>.`;
+Tidy these lyrics. Your lines must hold every sung word of <lyrics>, exactly as written and in the same order: they are checked word by word, and an answer with one word changed, added or left out is thrown away.`;
 }

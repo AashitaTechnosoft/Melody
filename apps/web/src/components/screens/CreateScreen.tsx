@@ -42,11 +42,14 @@ import {
 import { PromptLayout, PromptPanel } from "@/components/history/PromptView";
 import { rememberJob } from "@/components/songs/generation";
 import { Button, EmptyState, Notice, cx } from "@/components/ui";
+import { useT } from "@/lib/i18n";
+import { lyricsTooLongText } from "@/lib/songs";
 
 const SUGGESTIONS = 2;
 
 /** Shown while the AI writes: lines appearing under the idea, how long it takes, and a running clock so it doesn't look stuck. */
 function Writing({ idea }: { idea: string }) {
+  const t = useT("createScreen");
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
     const start = Date.now();
@@ -57,8 +60,8 @@ function Writing({ idea }: { idea: string }) {
     <div className="flex flex-col items-center gap-8 py-12 text-center sm:py-16">
       <WritingArt idea={idea.trim().slice(0, 60)} />
       <div role="status">
-        <p className="text-2xl leading-tight font-bold tracking-[-0.03em]">Writing {SUGGESTIONS} songs for you…</p>
-        <p className="mt-2 text-[15px] text-muted">About a minute. Please stay on this page.</p>
+        <p className="text-2xl leading-tight font-bold tracking-[-0.03em]">{t("writingTitle", { count: SUGGESTIONS })}</p>
+        <p className="mt-2 text-[15px] text-muted">{t("writingSub")}</p>
       </div>
       <p className="-mt-4 text-[13px] text-muted tabular-nums" aria-hidden>
         {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
@@ -69,6 +72,7 @@ function Writing({ idea }: { idea: string }) {
 
 /** Idea, pick, edit, style (port of apps/mobile/lib/screens/create_screen.dart). */
 export function CreateScreen() {
+  const t = useT("createScreen");
   const router = useRouter();
   const account = useAccount();
   const { billing, billingEnabled } = account;
@@ -185,7 +189,9 @@ export function CreateScreen() {
     const from = pastedKey(form);
     if (form.own && form.ownFrom === from) return patch({ step: "edit", editing: "own" });
     const rules = tidyLyrics(form.thoughts, form.isDuet);
-    let result: TidyLyricsResult = { lyrics: rules.lyrics, report: rules.report, by: "rules" };
+    // Longer than one song: the person takes lines out; their words are never cut here.
+    if (rules.report.cut) return setTidyError(new Error(lyricsTooLongText(rules.report.cut)));
+    let result: TidyLyricsResult = { lyrics: rules.lyrics, report: rules.report, by: "rules", ...(rules.instructions && { instructions: rules.instructions }) };
     if (rules.messy) {
       tidyCtl.current?.abort();
       const ctrl = new AbortController();
@@ -206,7 +212,7 @@ export function CreateScreen() {
       if (ctrl.signal.aborted) return;
     }
     if (!result.lyrics.lines.length) {
-      setTidyError(new Error("We couldn't find any lyric lines in that. Check the text, or switch to Idea."));
+      setTidyError(new Error(t("noLines")));
       return;
     }
     setTidied(result);
@@ -294,10 +300,10 @@ export function CreateScreen() {
   const resetAt = creditsResetLabel(billing?.creditsResetAt);
   const creditsNotice = outOfCredits && (
     <Notice tone="warn">
-      You&apos;ve used today&apos;s free songs. {resetAt ? <>New ones arrive {resetAt}.</> : <>New ones arrive tomorrow.</>}{" "}
+      {resetAt ? t("outOfSongsAt", { when: resetAt }) : t("outOfSongsTomorrow")}{" "}
       {billingEnabled && (
         <Link href="/app/settings" className="inline-block py-1 font-semibold text-accent hover:underline">
-          See your credits
+          {t("seeCredits")}
         </Link>
       )}
     </Notice>
@@ -308,7 +314,7 @@ export function CreateScreen() {
     const shown = list.find((s) => s.id === form.shown)?.id ?? list[0]?.id ?? null;
     const writeOwn = (
       <Button variant="secondary" onClick={() => edit("own")}>
-        {askError ? "Write my own instead" : "Write my own"}
+        {askError ? t("writeOwnInstead") : t("writeOwn")}
       </Button>
     );
     const refused = isApiError(askError, "ai_refused");
@@ -320,8 +326,8 @@ export function CreateScreen() {
         <StepHeader
           titleRef={title}
           step={2}
-          title="Pick your lyrics"
-          sub={ready && list.length > 1 ? <span className="sm:hidden">Swipe to see all {list.length}.</span> : undefined}
+          title={t("pickTitle")}
+          sub={ready && list.length > 1 ? <span className="sm:hidden">{t("swipeAll", { count: list.length })}</span> : undefined}
           onBack={back}
         />
         {asking ? (
@@ -333,17 +339,17 @@ export function CreateScreen() {
             <EarlierLyrics list={form.older} isDuet={form.isDuet} onPick={bringBack} />
             <ActionBar>
               <Button size="lg" className="w-full" onClick={() => patch({ picked: shown, step: "style" })}>
-                Use these lyrics
+                {t("useThese")}
               </Button>
               <div className="flex justify-center gap-1 sm:gap-2">
                 <Button variant="ghost" className="px-3.5!" onClick={() => edit(shown)}>
-                  Edit
+                  {t("edit")}
                 </Button>
                 <Button variant="ghost" className="px-3.5!" onClick={() => void suggest()}>
-                  New ideas
+                  {t("newIdeas")}
                 </Button>
                 <Button variant="ghost" className="px-3.5!" onClick={() => edit("own")}>
-                  Write my own
+                  {t("writeOwn")}
                 </Button>
               </div>
             </ActionBar>
@@ -351,11 +357,11 @@ export function CreateScreen() {
         ) : askError != null ? (
           <ErrorState
             error={askError}
-            title={refused ? "Let's try a different idea" : "Couldn't write lyrics"}
+            title={refused ? t("tryDifferent") : t("couldntWrite")}
             onRetry={refused ? undefined : suggest}
             action={
               <>
-                {refused && <Button onClick={back}>Change my idea</Button>}
+                {refused && <Button onClick={back}>{t("changeIdea")}</Button>}
                 {writeOwn}
               </>
             }
@@ -363,11 +369,11 @@ export function CreateScreen() {
         ) : (
           <EmptyState
             icon={<Music className="size-6" />}
-            title="No lyrics this time"
-            body="Try again, or write your own."
+            title={t("noLyricsTitle")}
+            body={t("noLyricsBody")}
             action={
               <div className="flex flex-wrap gap-2">
-                <Button onClick={() => void suggest()}>Try again</Button>
+                <Button onClick={() => void suggest()}>{t("tryAgain")}</Button>
                 {writeOwn}
               </div>
             }
@@ -386,8 +392,8 @@ export function CreateScreen() {
         <StepHeader
           titleRef={title}
           step={2}
-          title="Your lyrics"
-          sub={form.isDuet ? "Tap Male / Female / Both to choose who sings." : undefined}
+          title={t("yourLyrics")}
+          sub={form.isDuet ? t("duetHint") : undefined}
           onBack={back}
         />
         <SaveNote id={ideaId} className="mb-4" />
@@ -400,7 +406,7 @@ export function CreateScreen() {
             </p>
           )}
           <Button size="lg" className="w-full" disabled={problem !== null} aria-describedby={problem ? "lyrics-problem" : undefined} onClick={() => patch({ picked: source, step: "style" })}>
-            Next
+            {t("next")}
           </Button>
         </ActionBar>
       </Page>
@@ -410,7 +416,7 @@ export function CreateScreen() {
   if (form.step === "style" && lyrics) {
     return (
       <Page>
-        <StepHeader titleRef={title} step={3} title="Ready to make your song" onBack={busy ? undefined : back} />
+        <StepHeader titleRef={title} step={3} title={t("readyTitle")} onBack={busy ? undefined : back} />
         <fieldset disabled={busy} className="min-w-0">
           <StyleStep
             form={form}
@@ -428,11 +434,11 @@ export function CreateScreen() {
         <ActionBar>
           {creditsNotice || (error != null && <CreateError error={error} onRetry={create} />)}
           <Button size="lg" className="w-full" disabled={busy || outOfCredits || (form.ownVoice && accountLoading)} onClick={() => void create()}>
-            {busy && <Loader2 className="size-5 animate-spin" />} {busy ? "Creating your song…" : "Create song"}
+            {busy && <Loader2 className="size-5 animate-spin" />} {busy ? t("creating") : t("createSong")}
           </Button>
           {billingEnabled && billing && !outOfCredits && (
             <p className="text-center text-[13px] text-muted">
-              {billing.unlimited ? "Unlimited songs on Pro" : `Uses ${billing.songCost} of your ${billing.songCredits} free song credit${billing.songCredits === 1 ? "" : "s"}`}
+              {billing.unlimited ? t("unlimitedPro") : t(billing.songCredits === 1 ? "usesCreditOne" : "usesCreditMany", { cost: billing.songCost, credits: billing.songCredits })}
             </p>
           )}
         </ActionBar>
@@ -451,11 +457,11 @@ export function CreateScreen() {
         titleRef={title}
         step={1}
         compact
-        title="Write a prompt, or give your own lyrics."
+        title={t("ideaTitle")}
         badge={
           billingEnabled && billing && !outOfCredits ? (
             <p className="text-[13px] text-muted">
-              {billing.unlimited ? "Pro · unlimited" : `${billing.songCredits} free song${billing.songCredits === 1 ? "" : "s"} left`}
+              {billing.unlimited ? t("proUnlimited") : t(billing.songCredits === 1 ? "freeLeftOne" : "freeLeftMany", { count: billing.songCredits })}
             </p>
           ) : undefined
         }
@@ -474,27 +480,27 @@ export function CreateScreen() {
           <Button size="lg" className="w-full" disabled={!hasLyrics || dictating || tidying} onClick={() => void songFromLyrics()}>
             {tidying ? (
               <>
-                <Loader2 className="size-5 animate-spin" /> Putting your lines in order…
+                <Loader2 className="size-5 animate-spin" /> {t("ordering")}
               </>
             ) : (
               <>
-                <Music className="size-5" /> Make a song from my lyrics
+                <Music className="size-5" /> {t("makeFromLyrics")}
               </>
             )}
           </Button>
           <Button variant="ghost" className="w-full" disabled={!hasLyrics || dictating || tidying} onClick={shayariFromLyrics}>
-            <Feather className="size-4" /> Make a shayari from them
+            <Feather className="size-4" /> {t("makeShayari")}
           </Button>
         </ActionBar>
       ) : (
         <ActionBar>
-          {thin && <p className="text-center text-[13px] text-muted">A little more, please (3+ characters).</p>}
-          {tooLong && <p className="text-center text-[13px] text-muted">Shorten your idea to {count(LIMITS.thoughtsMax)} characters, or switch to Lyrics.</p>}
+          {thin && <p className="text-center text-[13px] text-muted">{t("thin")}</p>}
+          {tooLong && <p className="text-center text-[13px] text-muted">{t("tooLong", { count: count(LIMITS.thoughtsMax) })}</p>}
           <Button size="lg" className="w-full" disabled={!canSuggest(form) || dictating} onClick={writeForMe}>
-            Write lyrics for me
+            {t("writeForMe")}
           </Button>
           <Button variant="ghost" className="w-full" disabled={dictating} onClick={() => edit("own")}>
-            I&apos;ll write my own lyrics
+            {t("illWriteOwn")}
           </Button>
         </ActionBar>
       )}
@@ -519,20 +525,21 @@ function parsePrompt(askedFor: string | null): Record<string, unknown> | null {
 
 /** Why the song wasn't created. */
 function CreateError({ error, onRetry }: { error: unknown; onRetry: () => unknown }) {
+  const t = useT("createScreen");
   if (isApiError(error, "no_voice_recording"))
     return (
       <Notice tone="warn">
-        <p className="font-semibold">Your voice is needed first</p>
-        <p className="text-muted">Take the voice test, or create it without.</p>
+        <p className="font-semibold">{t("noVoiceTitle")}</p>
+        <p className="text-muted">{t("noVoiceBody")}</p>
         <Link href="/app/voice-test" className="inline-flex min-h-11 items-center font-semibold text-accent hover:underline">
-          Take the voice test
+          {t("takeVoiceTest")}
         </Link>
       </Notice>
     );
   if (isApiError(error, "ai_refused"))
     return (
       <Notice tone="error">
-        <p className="font-semibold">Let&apos;s try a different idea</p>
+        <p className="font-semibold">{t("tryDifferent")}</p>
         <p className="text-muted">{errorMessage(error)}</p>
       </Notice>
     );

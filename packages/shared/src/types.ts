@@ -128,6 +128,8 @@ export interface LyricDraftLine {
   section: SectionKind;
   text: string;
   part: Part;
+  /** Spoken, not sung: a spoken intro or outro ("[Spoken Intro]"), a message in the singer's own voice. */
+  spoken?: boolean;
 }
 
 /** Lyrics without timings: an AI suggestion, or what the user picked, edited or typed. */
@@ -173,6 +175,8 @@ export interface LyricLine {
   startMs: number;
   endMs: number;
   notes: MelodyNote[];
+  /** Spoken, not sung (LyricDraftLine.spoken). */
+  spoken?: boolean;
   /**
    * When each word of `text` (split on spaces) is sung, measured from the vocal. Only on songs timed
    * since word timing; without it, or when the count doesn't match the text, words are estimated.
@@ -215,6 +219,16 @@ export interface Song {
   styleText?: string;
   /** Styles mixed in with `genre` (CreateSongInput.blendGenres). Absent when none were picked. */
   blendGenres?: Genre[];
+  /**
+   * The person's own lyrics, to be sung exactly as written (CreateSongInput.lyricsLocked): the AI never
+   * rewrites them, and a take that leaves words out is sung again. Absent: not locked.
+   */
+  lyricsLocked?: boolean;
+  /**
+   * The person's own instructions for the song, as they wrote them with their lyrics (CreateSongInput.instructions):
+   * tempo, voice, how to say names, lines to sing with feeling, the arrangement (songDirections). Absent: none.
+   */
+  instructions?: string;
   createdAt: string;
   coverGradient: [string, string];
   lines: LyricLine[];
@@ -253,6 +267,13 @@ export interface CreateSongInput {
    * write lyrics; `thoughts` is still required (send the title when there was no thought).
    */
   lyrics?: SongLyrics;
+  /** `lyrics` are the person's own and stay exactly as written (Song.lyricsLocked). Ignored without `lyrics`. */
+  lyricsLocked?: boolean;
+  /**
+   * Instructions for the song written in with the lyrics (TidyLyricsResult.instructions), at most
+   * INSTRUCTIONS_MAX characters: never sung, read for the music (songDirections). Left out when none.
+   */
+  instructions?: string;
   /** Defaults to []. */
   instruments?: Instrument[];
   /** Defaults to false. Needs a voice profile with a consent recording. */

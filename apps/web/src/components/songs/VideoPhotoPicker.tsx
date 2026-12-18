@@ -2,11 +2,13 @@
 
 import { useRef, useState } from "react";
 import { Check, ImagePlus, Loader2, Sparkles, Undo2, X } from "lucide-react";
-import { PHOTO_LIMITS, type PhotoRef, type Song } from "@songmate/shared";
+import { addByAge, byAge, PHOTO_LIMITS, takenYear, type PhotoRef, type Song } from "@songmate/shared";
 import { api, errorMessage, mediaUrl } from "@/lib/api";
 import { cacheSong } from "@/lib/data";
-import { photoError, scalePhoto } from "@/components/create/IdeaPhotos";
+import { photoError, uploadPhoto } from "@/components/create/IdeaPhotos";
 import { Button, cx } from "@/components/ui";
+import { useT } from "@/lib/i18n";
+import { tr } from "@/lib/words";
 
 /**
  * Takes photos off the song, one at a time, with an undo for the last one: it comes back to the same place
@@ -18,7 +20,7 @@ export function usePhotoRemover(song: Song, chosen: string[] | null, onChoose: (
   const [error, setError] = useState<string | null>(null);
 
   const remove = async (id: string) => {
-    const order = chosen ?? (song.photos?.list ?? []).map((p) => p.id);
+    const order = chosen ?? byAge(song.photos?.list ?? []).map((p) => p.id);
     setBusy(id);
     setError(null);
     try {
@@ -57,6 +59,7 @@ export type PhotoRemover = ReturnType<typeof usePhotoRemover>;
 
 /** "Photo removed from the song. Undo", or why it couldn't be. */
 function RemovedNote({ remover }: { remover: PhotoRemover }) {
+  const t = useT("songParts");
   if (remover.error) {
     return (
       <p role="alert" className="mt-2 text-[13px] text-warning">
@@ -67,20 +70,20 @@ function RemovedNote({ remover }: { remover: PhotoRemover }) {
   if (!remover.removed) return null;
   return (
     <p role="status" className="mt-2 flex items-center gap-2 text-[13px] text-muted">
-      Photo removed from the song.
+      {t("photoRemoved")}
       <button type="button" disabled={!!remover.busy} onClick={() => void remover.undo()} className="inline-flex min-h-8 items-center gap-1 rounded-full px-2 font-semibold text-fg hover:bg-fg/[0.08] focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50">
-        {remover.busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Undo2 className="size-3.5" aria-hidden />} Undo
+        {remover.busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Undo2 className="size-3.5" aria-hidden />} {t("undo")}
       </button>
     </p>
   );
 }
 
 /**
- * Which of the song's photos go in its video, in the order they were picked (one makes a single-photo
- * video). More can be added from the device, or made from the lyrics by the AI; both are kept with the song.
- * Each can be taken off the song (`remover`).
+ * Which of the song's photos go in its video, oldest first (one makes a single-photo video); the strip in
+ * the studio changes the order. More can be added from the device, or made from the lyrics by the AI; both
+ * are kept with the song. Each can be taken off the song (`remover`).
  *
- * `chosen` null: all of the song's photos, in their order.
+ * `chosen` null: all of the song's photos, oldest first (byAge).
  */
 export function VideoPhotoPicker({
   song,
@@ -93,8 +96,15 @@ export function VideoPhotoPicker({
   onChoose: (ids: string[] | null) => void;
   remover: PhotoRemover;
 }) {
-  const list = song.photos?.list ?? [];
+  const t = useT("songParts");
+  const list = byAge(song.photos?.list ?? []);
   const picked = chosen ?? list.map((p) => p.id);
+  /** `p` joins the photos in the video: in its place by age while they are oldest first, else after the person's own order. */
+  const withPhoto = (ids: string[], p: PhotoRef, pool: PhotoRef[] = list) =>
+    addByAge(
+      ids.map((id) => pool.find((x) => x.id === id)).filter((x): x is PhotoRef => !!x),
+      p,
+    ).map((x) => x.id);
   const room = PHOTO_LIMITS.videoMax - list.length;
   const input = useRef<HTMLInputElement>(null);
   const [adding, setAdding] = useState(0);
@@ -103,29 +113,26 @@ export function VideoPhotoPicker({
   const [error, setError] = useState<string | null>(null);
   const sung = song.lines.some((l) => l.text.trim());
 
-  /** New photos join the video too (when some were left out, at the end of the ones picked). */
+  /** New photos join the video too (when some were left out or moved, by withPhoto). */
   const keep = (next: Song, added: PhotoRef[]) => {
     cacheSong(next);
-    if (chosen) onChoose([...chosen, ...added.map((p) => p.id)]);
+    if (chosen) onChoose(added.reduce((ids, p) => withPhoto(ids, p, [...list, ...added]), chosen));
   };
 
-  const toggle = (id: string) => {
-    const now = picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id];
-    onChoose(now);
-  };
+  const toggle = (p: PhotoRef) => onChoose(picked.includes(p.id) ? picked.filter((x) => x !== p.id) : withPhoto(picked, p));
 
   const add = async (files: File[]) => {
     setError(null);
     setNote(null);
     const take = files.slice(0, Math.max(0, room));
-    if (files.length > take.length) setError(`A song keeps up to ${PHOTO_LIMITS.videoMax} photos.`);
+    if (files.length > take.length) setError(t("songPhotoLimit", { count: PHOTO_LIMITS.videoMax }));
     if (!take.length) return;
     setAdding(take.length);
     try {
       const photos = [];
       for (const file of take) {
         try {
-          photos.push(await api.uploadPhoto(await scalePhoto(file)));
+          photos.push(await uploadPhoto(file));
         } catch (err) {
           setError(photoError(err));
         } finally {
@@ -153,7 +160,7 @@ export function VideoPhotoPicker({
     try {
       const { song: next, added, painted } = await api.songPictures(song.id, Math.min(PHOTO_LIMITS.picturesMax, list.length ? room : 3));
       keep(next, added);
-      setNote(painted ? `${added.length} pictures painted by AI from your lyrics.` : `${added.length} pictures designed by AI from your lyrics.`);
+      setNote(t(painted ? "paintedNote" : "designedNote", { count: added.length }));
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -181,19 +188,19 @@ export function VideoPhotoPicker({
     return (
       <div>
         {picker}
-        <p className="text-[15px]">This song has no photos yet. The AI can make pictures from your lyrics, one for each part of the song, or you can add your own.</p>
+        <p className="text-[15px]">{t("noPhotosYet")}</p>
         <div className="mt-4 flex flex-wrap gap-2">
           {sung && (
             <Button variant="secondary" className="flex-1" disabled={making} onClick={() => void fromLyrics()}>
               {making ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Sparkles className="size-4" aria-hidden />}
-              {making ? "Making pictures…" : "Make pictures from the lyrics"}
+              {making ? t("makingPictures") : t("makePictures")}
             </Button>
           )}
           <Button variant="secondary" className="flex-1" disabled={making} onClick={() => input.current?.click()}>
-            <ImagePlus className="size-4" aria-hidden /> Add your photos
+            <ImagePlus className="size-4" aria-hidden /> {t("addYourPhotos")}
           </Button>
         </div>
-        {making && <p role="status" className="mt-3 text-[13px] text-muted">Reading your lyrics and making the pictures. This takes up to a minute.</p>}
+        {making && <p role="status" className="mt-3 text-[13px] text-muted">{t("makingWait")}</p>}
         <RemovedNote remover={remover} />
         {error && (
           <p role="alert" className="mt-3 text-[13px] text-warning">
@@ -209,9 +216,9 @@ export function VideoPhotoPicker({
       {picker}
       <div className="flex items-baseline justify-between gap-3">
         <h3 id="video-photos" className="text-[13px] font-semibold text-muted">
-          Photos in the video
+          {t("photosInVideo")}
         </h3>
-        <span className="text-[13px] text-muted">{picked.length === 1 ? "One photo" : `${picked.length} photos`}</span>
+        <span className="text-[13px] text-muted">{picked.length === 1 ? t("onePhoto") : t("manyPhotos", { count: picked.length })}</span>
       </div>
       <ul aria-labelledby="video-photos" className="mt-2 flex flex-wrap gap-2">
         {list.map((p, i) => {
@@ -222,8 +229,8 @@ export function VideoPhotoPicker({
               <button
                 type="button"
                 aria-pressed={on}
-                aria-label={`Photo ${i + 1}${on ? `, shown ${ordinal(n + 1)}` : ", left out"}`}
-                onClick={() => toggle(p.id)}
+                aria-label={p.takenAt ? t(on ? "photoShownTaken" : "photoLeftOutTaken", { n: i + 1, taken: takenLabel(p), pos: n + 1 }) : t(on ? "photoShown" : "photoLeftOut", { n: i + 1, pos: n + 1 })}
+                onClick={() => toggle(p)}
                 className={cx(
                   "relative block size-16 overflow-hidden rounded-xl ring-offset-2 ring-offset-card transition duration-150",
                   on ? "ring-2 ring-accent" : "opacity-45 hover:opacity-80",
@@ -231,6 +238,11 @@ export function VideoPhotoPicker({
               >
                 {/* eslint-disable-next-line @next/next/no-img-element -- a stored photo, shown as it is */}
                 <img src={mediaUrl(p.url)} alt="" className="size-full object-cover" />
+                {p.takenAt && (
+                  <span aria-hidden className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-1 pt-2 pb-0.5 text-center text-[10px] font-semibold text-white tabular-nums">
+                    {takenLabel(p)}
+                  </span>
+                )}
                 {on && (
                   <span aria-hidden className="absolute top-1 left-1 grid size-5 place-items-center rounded-full bg-accent text-[11px] font-bold text-accent-ink tabular-nums">
                     {n + 1}
@@ -239,8 +251,8 @@ export function VideoPhotoPicker({
               </button>
               <button
                 type="button"
-                aria-label={`Remove photo ${i + 1} from the song`}
-                title="Remove from the song"
+                aria-label={t("removeFromSong", { n: i + 1 })}
+                title={t("removeFromSongTitle")}
                 disabled={!!remover.busy}
                 onClick={() => void remover.remove(p.id)}
                 className="absolute -top-2 -right-2 grid size-6 place-items-center rounded-full bg-fg text-bg shadow-card transition-transform duration-150 hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-60"
@@ -253,7 +265,7 @@ export function VideoPhotoPicker({
         {Array.from({ length: adding }, (_, i) => (
           <li key={`adding-${i}`} role="status" className="grid size-16 place-items-center rounded-xl bg-fg/[0.05]">
             <Loader2 className="size-5 animate-spin text-muted" aria-hidden />
-            <span className="sr-only">Adding a photo</span>
+            <span className="sr-only">{t("addingPhoto")}</span>
           </li>
         ))}
         {room > 0 && !adding && (
@@ -261,8 +273,8 @@ export function VideoPhotoPicker({
             <button
               type="button"
               onClick={() => input.current?.click()}
-              aria-label="Add photos"
-              title="Add photos"
+              aria-label={t("addPhotos")}
+              title={t("addPhotos")}
               className="grid size-16 place-items-center rounded-xl border border-dashed border-line-strong text-muted hover:border-fg/40 hover:text-fg"
             >
               <ImagePlus className="size-5" aria-hidden />
@@ -270,12 +282,12 @@ export function VideoPhotoPicker({
           </li>
         )}
       </ul>
-      <p className="mt-2 text-[13px] text-muted">Tap to leave a photo out or bring it back; × takes it off the song. Photos show in the order you pick them.</p>
+      <p className="mt-2 text-[13px] text-muted">{t("oldestFirst")}</p>
       <RemovedNote remover={remover} />
       {sung && room > 0 && (
         <Button variant="ghost" size="sm" className="-ml-3 mt-1" disabled={making} onClick={() => void fromLyrics()}>
           {making ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Sparkles className="size-4" aria-hidden />}
-          {making ? "Making pictures from the lyrics…" : "Add pictures made from the lyrics"}
+          {making ? t("makingFromLyrics") : t("addFromLyrics")}
         </Button>
       )}
       {note && (
@@ -292,4 +304,6 @@ export function VideoPhotoPicker({
   );
 }
 
-const ordinal = (n: number) => ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"][n - 1] ?? `number ${n}`;
+/** The year a photo was taken; "about 1998" when the AI guessed it from the picture. */
+const takenLabel = (p: PhotoRef) => (p.takenFrom === "camera" ? String(takenYear(p.takenAt!)) : tr("songParts", "takenAbout", { year: takenYear(p.takenAt!) }));
+

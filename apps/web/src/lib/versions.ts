@@ -1,5 +1,6 @@
 /** The versions a song can be sung in (port of apps/mobile/lib/ui/widgets/version_picker.dart). */
 import type { Part, SingChoice, Song, VoiceProfile } from "@songmate/shared";
+import { tr } from "@/lib/words";
 
 /** Male ↔ female version of a solo song made in SongMate: a male original is sung by a woman 5 semitones up, and the reverse. */
 export const GENDER_SHIFT = 5;
@@ -39,20 +40,20 @@ export function soloSinger(song: Song): "male" | "female" {
 export function singVersions(song: Song): SingVersion[] {
   if (song.isDuet)
     return [
-      { id: "male", label: "Male part", caption: "You sing his lines, the original voice sings hers", choice: "male", transpose: 0, voice: "male", original: true },
-      { id: "female", label: "Female part", caption: "You sing her lines, the original voice sings his", choice: "female", transpose: 0, voice: "female", original: true },
-      { id: "both", label: "Both parts", caption: "You sing every line", choice: "both", transpose: 0, voice: "both", original: true },
+      { id: "male", label: tr("makeLib", "versionMalePart"), caption: tr("makeLib", "versionMalePartCaption"), choice: "male", transpose: 0, voice: "male", original: true },
+      { id: "female", label: tr("makeLib", "versionFemalePart"), caption: tr("makeLib", "versionFemalePartCaption"), choice: "female", transpose: 0, voice: "female", original: true },
+      { id: "both", label: tr("makeLib", "versionBothParts"), caption: tr("makeLib", "versionBothPartsCaption"), choice: "both", transpose: 0, voice: "both", original: true },
     ];
   const singer = soloSinger(song);
   const male = singer === "male";
-  const original: SingVersion = { id: singer, label: male ? "Male version" : "Female version", caption: `Original key, as ${male ? "he" : "she"} sings it`, choice: "solo", transpose: 0, voice: singer, original: true };
+  const original: SingVersion = { id: singer, label: tr("makeLib", male ? "versionMale" : "versionFemale"), caption: tr("makeLib", male ? "versionOriginalHe" : "versionOriginalShe"), choice: "solo", transpose: 0, voice: singer, original: true };
   if (song.source === "catalog") return [original];
   return [
     original,
     {
       id: male ? "female" : "male",
-      label: male ? "Female version" : "Male version",
-      caption: `${GENDER_SHIFT} semitones ${male ? "higher, for a female" : "lower, for a male"} voice`,
+      label: tr("makeLib", male ? "versionFemale" : "versionMale"),
+      caption: tr("makeLib", male ? "versionHigher" : "versionLower", { count: GENDER_SHIFT }),
       choice: "solo",
       transpose: male ? GENDER_SHIFT : -GENDER_SHIFT,
       voice: male ? "female" : "male",

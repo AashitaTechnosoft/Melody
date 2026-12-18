@@ -1,6 +1,6 @@
 /** Test double for the AI: ready-made lyrics, no network. Never used by the server (it writes lyrics with the AI or returns an error). */
 import { firstBlock } from '../src/ai/service.ts';
-import type { AiService, CallImage, LyricsDraft, PhotoNotes, DesignScenesInput, RawLine, SceneDesign, SongVoicesGuess, WriteFromPhotosAiInput } from '../src/ai/service.ts';
+import type { AiService, CallImage, LyricsDraft, PhotoLook, PhotoNotes, DesignScenesInput, RawLine, SceneDesign, SongVoicesGuess, WriteFromPhotosAiInput } from '../src/ai/service.ts';
 import type { TrickySpotInfo } from '../src/ai/prompts.ts';
 import { rulePlan } from '../src/coach.ts';
 import { buildLines, newSong, relayoutSong } from '../src/shared.ts';
@@ -81,9 +81,12 @@ export class MockAi implements AiService {
   /** What tidyLyrics answers (tests set it); by default it fails, as without an AI. */
   tidied: SongLyrics | null = null;
   tidyCalls = 0;
+  /** The text the last tidyLyrics call was sent. */
+  tidyText = '';
 
-  async tidyLyrics(): Promise<SongLyrics> {
+  async tidyLyrics(input: { text: string }): Promise<SongLyrics> {
     this.tidyCalls++;
+    this.tidyText = input.text;
     if (!this.tidied) throw new Error('no AI in tests');
     return this.tidied;
   }
@@ -92,13 +95,14 @@ export class MockAi implements AiService {
     return this.duetParts;
   }
 
-  /** What describePhoto answers (tests set it), and the pictures it was shown. */
+  /** What describePhoto answers (tests set them; a null note: it couldn't say), and the pictures it was shown. */
   photoNote: string | null = 'A rainy railway platform at dusk';
+  photoYear: number | null = null;
   photosSeen: CallImage[] = [];
 
-  async describePhoto(image: CallImage): Promise<string | null> {
+  async describePhoto(image: CallImage): Promise<PhotoLook | null> {
     this.photosSeen.push(image);
-    return this.photoNote;
+    return this.photoNote === null ? null : { description: this.photoNote, takenYear: this.photoYear };
   }
 
   /** What writeFromPhotos answers (tests set it), and what each call was given. */

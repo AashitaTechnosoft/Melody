@@ -1,6 +1,7 @@
 /** Song lyrics handed from Create to the shayari screen, which starts a fresh shayari from them. */
 import { SHAYARI_LIMITS, type Language, type ShayariLanguage } from "@songmate/shared";
 import { newId } from "@/lib/ideas";
+import { tr } from "@/lib/words";
 
 const KEY = "songmate:shayari:from";
 
@@ -16,7 +17,7 @@ export function shayariLanguageFor(text: string, song: Language): ShayariLanguag
 
 /** The thought for the shayari: a lead-in and as many whole lines as fit. */
 export function shayariThought(lyricsText: string): string {
-  const lead = "Shayari from my song lyrics:\n";
+  const lead = `${tr("shayariParts", "fromLyrics")}\n`;
   let out = lead;
   for (const line of lyricsText.split("\n")) {
     const next = `${out}${line}\n`;

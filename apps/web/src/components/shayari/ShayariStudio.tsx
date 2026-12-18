@@ -20,6 +20,8 @@ import { MenuButton, Slider } from "@/components/picture/controls";
 import { FilterPanel, FontPanel } from "@/components/picture/panels";
 import { PreviewCanvas } from "@/components/picture/PreviewCanvas";
 import { WordStyler } from "@/components/picture/WordStyler";
+import { useT } from "@/lib/i18n";
+import { tr } from "@/lib/words";
 
 const INPUT = "w-full rounded-[14px] bg-card px-4 py-3 text-[15px] text-fg placeholder:text-faint";
 
@@ -39,7 +41,7 @@ function useMusic() {
     decodeMusic(source.music, ctrl.signal).then(
       (full) => setResult({ key: source.key, full, error: null }),
       (err) => {
-        if (!ctrl.signal.aborted) setResult({ key: source.key, full: null, error: err instanceof LyricVideoError ? err.message : "This music could not be opened." });
+        if (!ctrl.signal.aborted) setResult({ key: source.key, full: null, error: err instanceof LyricVideoError ? err.message : tr("shayariStudio", "musicUnopenable") });
       },
     );
     return () => ctrl.abort();
@@ -75,6 +77,7 @@ export function ShayariStudio({
   onSaved?: (s: Shayari) => void;
   footer?: ReactNode;
 }) {
+  const t = useT("shayariStudio");
   const { language, theme, penName } = initial;
   const rtl = isRtl(language);
   const [title, setTitle] = useState(initial.title);
@@ -284,7 +287,7 @@ export function ShayariStudio({
     } catch (err) {
       if (control.signal.aborted) return;
       console.error("shayari video", err);
-      setNote({ tone: "error", text: err instanceof LyricVideoError ? err.message : "The video could not be made. Please try again." });
+      setNote({ tone: "error", text: err instanceof LyricVideoError ? err.message : t("videoFailed") });
     } finally {
       if (making.current === control) {
         making.current = null;
@@ -319,7 +322,7 @@ export function ShayariStudio({
       await navigator.share({ files: [file] });
     } catch (err) {
       // Closing the share menu is not a failure.
-      if (!(err instanceof DOMException && err.name === "AbortError")) setNote({ tone: "error", text: "Sharing didn't work. Download it and send it instead." });
+      if (!(err instanceof DOMException && err.name === "AbortError")) setNote({ tone: "error", text: t("shareFailed") });
     }
   };
 
@@ -329,15 +332,15 @@ export function ShayariStudio({
     if (file && canShareFile(file)) return shareFile(file);
     if (file) download(file);
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
-    setNote({ tone: "info", text: `The ${shownFilm ? "video" : "picture"} is downloaded: attach it in WhatsApp.` });
+    setNote({ tone: "info", text: shownFilm ? t("videoDownloaded") : t("pictureDownloaded") });
   };
 
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
-      setNote({ tone: "info", text: "Shayari copied. Paste it in any chat." });
+      setNote({ tone: "info", text: t("copied") });
     } catch {
-      setNote({ tone: "error", text: "Copying didn't work here." });
+      setNote({ tone: "error", text: t("copyFailed") });
     }
   };
 
@@ -348,7 +351,7 @@ export function ShayariStudio({
         <>
           {errorMessage(err)}{" "}
           <Link href="/signin" className="font-semibold text-accent hover:underline">
-            Sign in
+            {t("signIn")}
           </Link>
         </>
       ) : (
@@ -364,8 +367,8 @@ export function ShayariStudio({
     return s;
   };
   const canStore = () => {
-    if (input.lines.filter(Boolean).length < 2) return setNote({ tone: "error", text: "Write at least two lines." }), false;
-    if (new Blob([JSON.stringify(input.design)]).size > SHAYARI_LIMITS.designBytesMax) return setNote({ tone: "error", text: "The design is too large to save." }), false;
+    if (input.lines.filter(Boolean).length < 2) return setNote({ tone: "error", text: t("twoLines") }), false;
+    if (new Blob([JSON.stringify(input.design)]).size > SHAYARI_LIMITS.designBytesMax) return setNote({ tone: "error", text: t("tooLarge") }), false;
     return true;
   };
   const save = async (status: Status) => {
@@ -374,7 +377,7 @@ export function ShayariStudio({
     setNote(null);
     try {
       await store(status);
-      if (status === "draft") setNote({ tone: "info", text: "Draft saved. Open it from My shayari to carry on: everything you set here comes back." });
+      if (status === "draft") setNote({ tone: "info", text: t("draftSaved") });
     } catch (err) {
       failed(err);
     } finally {
@@ -396,17 +399,15 @@ export function ShayariStudio({
         on
           ? {
               tone: "info",
-              text: (
-                <>
-                  Archived. You&apos;ll find it in{" "}
+              text: t.rich("archived", {
+                link: (
                   <Link href="/app/create/shayari/history?view=archived" className="font-semibold text-accent hover:underline">
-                    Shayari history
+                    {t("shayariHistory")}
                   </Link>
-                  , where you can bring it back.
-                </>
-              ),
+                ),
+              }),
             }
-          : { tone: "info", text: "Back in My shayari." },
+          : { tone: "info", text: t("backInList") },
       );
     } catch (err) {
       failed(err);
@@ -424,7 +425,7 @@ export function ShayariStudio({
       patch({ background: "photo", focus: { x: 0.5, y: 0.5 }, photoUrl: null });
       void keepPhoto(`shayari:${id}`, opened);
     } catch {
-      setNote({ tone: "error", text: "This photo could not be opened. Try a JPG or PNG." });
+      setNote({ tone: "error", text: t("photoFailed") });
     }
   };
 
@@ -465,14 +466,14 @@ export function ShayariStudio({
     <div className="grid gap-8 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <div className="md:sticky md:top-16 md:self-start">
         {shownFilm ? (
-          <video src={shownFilm.url} controls playsInline aria-label="Your shayari video" className="mx-auto block max-h-[60dvh] max-w-full rounded-[14px] bg-black" style={{ aspectRatio: `${w} / ${h}` }} />
+          <video src={shownFilm.url} controls playsInline aria-label={t("videoLabel")} className="mx-auto block max-h-[60dvh] max-w-full rounded-[14px] bg-black" style={{ aspectRatio: `${w} / ${h}` }} />
         ) : null}
         <PreviewCanvas
           canvasRef={canvas}
           w={w}
           h={h}
           hidden={!!shownFilm}
-          label={`Your shayari card: ${lines.join(" / ")}`}
+          label={t("cardLabel", { lines: lines.join(" / ") })}
           className="max-h-[60dvh] shadow-card"
           box={box}
           movable={!!shownPhoto}
@@ -483,26 +484,26 @@ export function ShayariStudio({
         {shownFilm && (
           <div className="mt-2 flex flex-wrap justify-center gap-2">
             <Button variant="secondary" size="sm" onClick={() => download(shownFilm.file)}>
-              <Download className="size-4" aria-hidden /> Download video
+              <Download className="size-4" aria-hidden /> {t("downloadVideo")}
             </Button>
             {canShareFile(shownFilm.file) && (
               <Button variant="secondary" size="sm" onClick={() => void shareFile(shownFilm.file)}>
-                <Share2 className="size-4" aria-hidden /> Share video
+                <Share2 className="size-4" aria-hidden /> {t("shareVideo")}
               </Button>
             )}
             <Button variant="ghost" size="sm" onClick={() => setFilm(null)}>
-              Back to the picture
+              {t("backToPicture")}
             </Button>
           </div>
         )}
-        {shownPhoto && !shownFilm && <p className="mt-2 text-center text-[13px] text-muted">Drag the words to move them. Drag the photo around them to move the photo.</p>}
+        {shownPhoto && !shownFilm && <p className="mt-2 text-center text-[13px] text-muted">{t("dragHint")}</p>}
 
         <div className="relative mt-3 flex flex-wrap items-center gap-2">
-          <MenuButton label="Font" icon={<Type className="size-4" aria-hidden />} summary={SHAYARI_FONTS[fontId].label} open={menu === "font"} onOpenChange={openMenu("font")}>
+          <MenuButton label={t("font")} icon={<Type className="size-4" aria-hidden />} summary={SHAYARI_FONTS[fontId].label} open={menu === "font"} onOpenChange={openMenu("font")}>
             <FontPanel fonts={fontsFor(language)} font={fontId} onFont={(font) => patch({ font })} size={design.size} onSize={(size) => patch({ size })} color={design.color} onColor={(color) => patch({ color })} />
           </MenuButton>
           {shownPhoto && (
-            <MenuButton label="Filters" icon={<SlidersHorizontal className="size-4" aria-hidden />} summary={design.backdrop === "opaque" ? "Opaque" : undefined} open={menu === "filters"} onOpenChange={openMenu("filters")}>
+            <MenuButton label={t("filters")} icon={<SlidersHorizontal className="size-4" aria-hidden />} summary={design.backdrop === "opaque" ? t("opaque") : undefined} open={menu === "filters"} onOpenChange={openMenu("filters")}>
               <FilterPanel
                 blur={design.blur}
                 onBlur={(blur) => patch({ blur })}
@@ -521,15 +522,15 @@ export function ShayariStudio({
             onClick={() => setStyling((o) => !o)}
             className={cx("inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-sm font-semibold transition-colors duration-150 active:scale-[0.98]", styling ? "bg-accent/10 text-accent" : "bg-fg/[0.06] text-fg hover:bg-fg/[0.1]")}
           >
-            <Highlighter className="size-4" aria-hidden /> Style words
+            <Highlighter className="size-4" aria-hidden /> {t("styleWords")}
           </button>
           {shownPhoto && design.pos && (
             <Button variant="ghost" size="sm" onClick={() => patch({ pos: null })}>
-              <Crosshair className="size-4" aria-hidden /> Centre
+              <Crosshair className="size-4" aria-hidden /> {t("centre")}
             </Button>
           )}
         </div>
-        {hasHighlights && <Toggle checked={design.highlights} onChange={(v) => patch({ highlights: v })} label="Highlight the special words" />}
+        {hasHighlights && <Toggle checked={design.highlights} onChange={(v) => patch({ highlights: v })} label={t("highlightWords")} />}
         {styling && (
           <div className="mt-2">
             <WordStyler lines={styleLines} marks={design.marks} onChange={setMarks} base={baseOf} family={SHAYARI_FONTS[fontId].family ?? undefined} rtl={rtl} />
@@ -539,11 +540,11 @@ export function ShayariStudio({
         <div className="mt-4 flex gap-2">
           <Button className="flex-1" disabled={!!saving || current === "final"} onClick={() => void save("final")}>
             {saving === "final" ? <Loader2 className="size-4 animate-spin" aria-hidden /> : current === "final" ? <Check className="size-4" aria-hidden /> : <Save className="size-4" aria-hidden />}
-            {saving === "final" ? "Saving…" : current === "final" ? "Saved to My shayari" : savedAs?.status === "final" ? "Save changes" : "Save"}
+            {saving === "final" ? t("saving") : current === "final" ? t("savedToList") : savedAs?.status === "final" ? t("saveChanges") : t("save")}
           </Button>
           <Button variant="secondary" disabled={!!saving || current === "draft"} onClick={() => void save("draft")}>
             {saving === "draft" ? <Loader2 className="size-4 animate-spin" aria-hidden /> : current === "draft" ? <Check className="size-4" aria-hidden /> : <FileClock className="size-4" aria-hidden />}
-            {saving === "draft" ? "Saving…" : current === "draft" ? "Draft saved" : "Save draft"}
+            {saving === "draft" ? t("saving") : current === "draft" ? t("draftSavedShort") : t("saveDraft")}
           </Button>
         </div>
         <div className={cx("mt-2 grid gap-2", canShare ? "grid-cols-2" : "grid-cols-3")}>
@@ -552,51 +553,51 @@ export function ShayariStudio({
           </Button>
           {canShare && (
             <Button variant="secondary" disabled={!png} onClick={() => png && void shareFile(png)}>
-              <Share2 className="size-4" aria-hidden /> Share
+              <Share2 className="size-4" aria-hidden /> {t("share")}
             </Button>
           )}
           <Button variant="secondary" className="text-[#128c4b]" disabled={!png} onClick={() => void whatsapp()}>
             <WhatsAppIcon /> WhatsApp
           </Button>
           <Button variant="secondary" onClick={() => void copy()}>
-            <Copy className="size-4" aria-hidden /> Copy text
+            <Copy className="size-4" aria-hidden /> {t("copyText")}
           </Button>
         </div>
         <div className="mt-1 flex flex-wrap gap-1">
           <Button variant="ghost" className="flex-1" aria-expanded={meaningsOpen} onClick={() => setMeaningsOpen((o) => !o)}>
-            <BookOpen className="size-4" aria-hidden /> Words & meanings
+            <BookOpen className="size-4" aria-hidden /> {t("wordsMeanings")}
           </Button>
           {archived ? (
             <Button variant="ghost" className="flex-1" disabled={archiving === "busy"} onClick={() => void archive(false)}>
-              <ArchiveRestore className="size-4" aria-hidden /> {archiving === "busy" ? "Restoring…" : "Unarchive"}
+              <ArchiveRestore className="size-4" aria-hidden /> {archiving === "busy" ? t("restoring") : t("unarchive")}
             </Button>
           ) : (
             <Button variant="ghost" className="flex-1" disabled={archiving !== null} aria-expanded={archiving === "confirm"} onClick={() => setArchiving("confirm")}>
-              <Archive className="size-4" aria-hidden /> Archive
+              <Archive className="size-4" aria-hidden /> {t("archive")}
             </Button>
           )}
         </div>
         {archiving && archiving !== "busy" && (
-          <div role="alertdialog" aria-label="Archive this shayari?" className="mt-2 flex flex-wrap items-center gap-2 rounded-[14px] bg-card px-4 py-3">
-            <span className="flex-1 text-sm">Archive this shayari? It leaves My shayari and waits in Shayari history.</span>
+          <div role="alertdialog" aria-label={t("archiveAsk")} className="mt-2 flex flex-wrap items-center gap-2 rounded-[14px] bg-card px-4 py-3">
+            <span className="flex-1 text-sm">{t("archiveAskLong")}</span>
             <Button variant="danger" size="sm" onClick={() => void archive(true)}>
-              Archive
+              {t("archive")}
             </Button>
             <Button variant="ghost" size="sm" onClick={() => setArchiving(null)}>
-              Keep it
+              {t("keepIt")}
             </Button>
           </div>
         )}
         {!fits && (
           <Notice tone="warn" className="mt-3">
-            That&apos;s a lot for this card. Try a taller shape or a smaller text size.
+            {t("tooMuch")}
           </Notice>
         )}
         {design.background === "photo" && !photo && (
           <Notice tone="info" className="mt-3">
-            Your photo stays on the device it was chosen on.{" "}
+            {t("photoOnDevice")}{" "}
             <button type="button" className="font-semibold text-accent hover:underline" onClick={() => fileInput.current?.click()}>
-              Choose it again
+              {t("chooseAgain")}
             </button>
           </Notice>
         )}
@@ -607,7 +608,7 @@ export function ShayariStudio({
         )}
         {meaningsOpen && (
           <div className="mt-4 rounded-[18px] bg-card p-4">
-            <h3 className="mb-2 text-[15px] font-semibold">Words & meanings</h3>
+            <h3 className="mb-2 text-[15px] font-semibold">{t("wordsMeanings")}</h3>
             {meanings.length ? (
               <dl className="space-y-2" dir={rtl ? "rtl" : undefined} style={{ fontFamily: SHAYARI_FONTS[fontId].family ?? undefined }}>
                 {meanings.map((g) => (
@@ -618,11 +619,11 @@ export function ShayariStudio({
                 ))}
               </dl>
             ) : (
-              <p className="text-sm text-muted">Every word here is an everyday one.</p>
+              <p className="text-sm text-muted">{t("everyday")}</p>
             )}
             {MEANINGS_ON_CARD && meanings.length > 0 && (
               <div className="mt-2">
-                <Toggle checked={design.meanings} onChange={(v) => patch({ meanings: v })} label="Show meanings on the card" />
+                <Toggle checked={design.meanings} onChange={(v) => patch({ meanings: v })} label={t("showMeanings")} />
               </div>
             )}
           </div>
@@ -631,7 +632,7 @@ export function ShayariStudio({
       </div>
 
       <div className="min-w-0 space-y-7">
-        <Field label="Background">
+        <Field label={t("background")}>
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
             {BACKGROUNDS.map((b) => (
               <button
@@ -654,7 +655,7 @@ export function ShayariStudio({
               <span className={cx("grid h-12 w-full place-items-center rounded-[10px] border border-dashed border-line-strong", design.background === "photo" && "ring-2 ring-accent")}>
                 <ImagePlus className="size-5" aria-hidden />
               </span>
-              My photo
+              {t("myPhoto")}
             </button>
           </div>
           <input
@@ -670,36 +671,36 @@ export function ShayariStudio({
           <div className="mt-2 flex flex-wrap gap-2">
             {design.background !== "photo" && design.background !== "plain" && (
               <Button variant="ghost" size="sm" onClick={() => patch({ seed: Math.floor(Math.random() * 2 ** 31) })}>
-                <Shuffle className="size-4" aria-hidden /> Shuffle
+                <Shuffle className="size-4" aria-hidden /> {t("shuffle")}
               </Button>
             )}
             {design.background === "photo" && photo && (
               <>
                 <Button variant="ghost" size="sm" onClick={() => fileInput.current?.click()}>
-                  <ImagePlus className="size-4" aria-hidden /> Change photo
+                  <ImagePlus className="size-4" aria-hidden /> {t("changePhoto")}
                 </Button>
-                <span className="self-center text-[13px] text-muted">Your photo stays on this device.</span>
+                <span className="self-center text-[13px] text-muted">{t("photoStays")}</span>
               </>
             )}
           </div>
         </Field>
 
-        <Field label="Layout">
+        <Field label={t("layout")}>
           <div className="space-y-2">
-            <Segmented label="Shape" value={design.shape} onChange={(shape) => patch({ shape })} options={(Object.keys(PICTURE_SHAPES) as PictureShape[]).map((value) => ({ value, label: PICTURE_SHAPES[value].label }))} />
+            <Segmented label={t("shape")} value={design.shape} onChange={(shape) => patch({ shape })} options={(Object.keys(PICTURE_SHAPES) as PictureShape[]).map((value) => ({ value, label: PICTURE_SHAPES[value].label }))} />
             <Segmented
-              label="Alignment"
+              label={t("alignment")}
               value={design.align}
               onChange={(align) => patch({ align })}
               options={[
-                { value: "center", label: "Centred" },
-                { value: "start", label: rtl ? "Right" : "Left" },
+                { value: "center", label: t("centred") },
+                { value: "start", label: rtl ? t("right") : t("left") },
               ]}
             />
           </div>
         </Field>
 
-        <Field label="Ornament">
+        <Field label={t("ornament")}>
           <div className="flex flex-wrap gap-2">
             {ORNAMENTS.map((o) => (
               <Chip key={o.id} active={design.ornament === o.id} onClick={() => patch({ ornament: o.id })}>
@@ -708,19 +709,19 @@ export function ShayariStudio({
             ))}
           </div>
           <div className="mt-1">
-            <Toggle checked={design.showTitle} onChange={(showTitle) => patch({ showTitle })} label="Show the title" />
+            <Toggle checked={design.showTitle} onChange={(showTitle) => patch({ showTitle })} label={t("showTitle")} />
           </div>
         </Field>
 
-        <Field label="To & from" hint="Shown on the card">
+        <Field label={t("toFrom")} hint={t("onCard")}>
           <div className="grid grid-cols-2 gap-2">
             <label className="block">
-              <span className="mb-1.5 block text-[13px] text-muted">To</span>
-              <input className={INPUT} value={design.dedication} maxLength={40} onChange={(e) => patch({ dedication: e.target.value })} placeholder="e.g. Ammi" />
+              <span className="mb-1.5 block text-[13px] text-muted">{t("to")}</span>
+              <input className={INPUT} value={design.dedication} maxLength={40} onChange={(e) => patch({ dedication: e.target.value })} placeholder={t("toPlaceholder")} />
             </label>
             <label className="block">
-              <span className="mb-1.5 block text-[13px] text-muted">From</span>
-              <input className={INPUT} value={design.signature} maxLength={40} onChange={(e) => patch({ signature: e.target.value })} placeholder="Your name" />
+              <span className="mb-1.5 block text-[13px] text-muted">{t("from")}</span>
+              <input className={INPUT} value={design.signature} maxLength={40} onChange={(e) => patch({ signature: e.target.value })} placeholder={t("yourName")} />
             </label>
           </div>
           {(design.dedication.trim() || design.signature.trim()) && (
@@ -729,13 +730,13 @@ export function ShayariStudio({
                 {[toLine(design.dedication, language), fromLine(design.signature)].filter(Boolean).join("   ·   ")}
               </p>
               <div className="mt-3">
-                <Slider label="Name size" value={design.nameSize} min={NAME_SIZES[0]} max={NAME_SIZES[1]} onChange={(v) => patch({ nameSize: v })} low="Smaller" high="Bigger" />
+                <Slider label={t("nameSize")} value={design.nameSize} min={NAME_SIZES[0]} max={NAME_SIZES[1]} onChange={(v) => patch({ nameSize: v })} low={t("smaller")} high={t("bigger")} />
               </div>
             </>
           )}
         </Field>
 
-        <Field label="Words" hint={wordsOpen ? undefined : `${lines.length} lines`}>
+        <Field label={t("words")} hint={wordsOpen ? undefined : t("linesCount", { count: lines.length })}>
           {wordsOpen ? (
             <div className="space-y-2" dir={rtl ? "rtl" : undefined}>
               <input
@@ -748,8 +749,8 @@ export function ShayariStudio({
                   // Styled words of the title being rewritten no longer point at the same words.
                   if (design.marks.some((m) => m.line === TITLE_LINE)) setDesign((d) => ({ ...d, marks: d.marks.filter((m) => m.line !== TITLE_LINE) }));
                 }}
-                placeholder="Title"
-                aria-label="Title"
+                placeholder={t("title")}
+                aria-label={t("title")}
               />
               {lines.map((l, i) => (
                 <input
@@ -763,47 +764,49 @@ export function ShayariStudio({
                     // Styled words of a line being rewritten no longer point at the same words.
                     if (design.marks.some((m) => m.line === i)) setDesign((d) => ({ ...d, marks: d.marks.filter((m) => m.line !== i) }));
                   }}
-                  aria-label={`Line ${i + 1}`}
+                  aria-label={t("lineN", { n: i + 1 })}
                 />
               ))}
             </div>
           ) : (
             <Button variant="secondary" className="w-full" onClick={() => setWordsOpen(true)}>
-              Edit the words
+              {t("editWords")}
             </Button>
           )}
         </Field>
 
-        <Field label="Add a song" hint="For a video to share">
+        <Field label={t("addSong")} hint={t("forVideo")}>
           {!musicOpen ? (
             <Button variant="secondary" className="w-full" onClick={() => setMusicOpen(true)}>
-              <Music className="size-4" aria-hidden /> Add a song
+              <Music className="size-4" aria-hidden /> {t("addSong")}
             </Button>
           ) : (
             <div className="space-y-4 rounded-[18px] bg-card p-4">
               <Segmented
-                label="Where the song comes from"
+                label={t("songFrom")}
                 value={mode}
                 onChange={setMode}
                 options={[
-                  { value: "song", label: "My Melody songs" },
-                  { value: "file", label: "From this device" },
+                  { value: "song", label: t("mySongs") },
+                  { value: "file", label: t("fromDevice") },
                 ]}
               />
               {mode === "song" ? (
                 songsQ.loading ? (
-                  <p className="text-sm text-muted">Loading your songs…</p>
+                  <p className="text-sm text-muted">{t("loadingSongs")}</p>
                 ) : songs.length === 0 ? (
                   <p className="text-sm text-muted">
-                    No finished songs yet.{" "}
-                    <Link href="/app/create" className="font-semibold text-accent hover:underline">
-                      Create one
-                    </Link>{" "}
-                    or use a file from this device.
+                    {t.rich("noSongs", {
+                      link: (
+                        <Link href="/app/create" className="font-semibold text-accent hover:underline">
+                          {t("createOne")}
+                        </Link>
+                      ),
+                    })}
                   </p>
                 ) : (
                   <select
-                    aria-label="Song"
+                    aria-label={t("song")}
                     className={cx(INPUT, "bg-bg")}
                     value={music.source?.songId ?? ""}
                     onChange={(e) => {
@@ -812,7 +815,7 @@ export function ShayariStudio({
                     }}
                   >
                     <option value="" disabled>
-                      Choose a song
+                      {t("chooseSong")}
                     </option>
                     {songs.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -834,16 +837,16 @@ export function ShayariStudio({
                     }}
                   />
                   <Button variant="secondary" className="w-full" onClick={() => audioInput.current?.click()}>
-                    <Music className="size-4" aria-hidden /> {music.source?.music.kind === "file" ? music.source.music.file.name : "Choose an audio file"}
+                    <Music className="size-4" aria-hidden /> {music.source?.music.kind === "file" ? music.source.music.file.name : t("chooseAudio")}
                   </Button>
-                  <p className="mt-1.5 text-[13px] text-muted">The file stays on this device.</p>
+                  <p className="mt-1.5 text-[13px] text-muted">{t("fileStays")}</p>
                 </div>
               )}
 
-              {design.song && !music.source && <p className="text-[13px] text-muted">Choose the song again to make a video.</p>}
+              {design.song && !music.source && <p className="text-[13px] text-muted">{t("chooseSongAgain")}</p>}
               {music.loading && (
                 <p role="status" className="flex items-center gap-2 text-sm text-muted">
-                  <Loader2 className="size-4 animate-spin" aria-hidden /> Opening the song…
+                  <Loader2 className="size-4 animate-spin" aria-hidden /> {t("openingSong")}
                 </p>
               )}
               {music.error && <Notice tone="error">{music.error}</Notice>}
@@ -851,46 +854,46 @@ export function ShayariStudio({
               {music.full && design.song && (
                 <>
                   <Slider
-                    label="Starts at"
+                    label={t("startsAt")}
                     value={Math.min(design.song.startMs, Math.max(0, durationMs - 1000))}
                     min={0}
                     max={Math.max(0, Math.floor(durationMs - 1000))}
                     step={500}
-                    shown={`${clock(design.song.startMs)} of ${clock(durationMs)}`}
+                    shown={t("clockOf", { at: clock(design.song.startMs), total: clock(durationMs) })}
                     onChange={(startMs) => patch({ song: { ...design.song!, startMs } })}
                   />
                   <Segmented
-                    label="Length"
+                    label={t("length")}
                     value={design.song.lengthSec}
                     onChange={(lengthSec: SongLength) => patch({ song: { ...design.song!, lengthSec } })}
-                    options={SONG_LENGTHS.map((s) => ({ value: s, label: `${s} s` }))}
+                    options={SONG_LENGTHS.map((s) => ({ value: s, label: t("seconds", { count: s }) }))}
                   />
                   {progress === null ? (
                     <div className="flex gap-2">
                       <Button variant="secondary" className="flex-1" onClick={() => (previewing ? stopPreview() : void preview())}>
-                        {previewing ? <Pause className="size-4" aria-hidden /> : <Play className="size-4" aria-hidden />} {previewing ? "Stop" : "Preview"}
+                        {previewing ? <Pause className="size-4" aria-hidden /> : <Play className="size-4" aria-hidden />} {previewing ? t("stop") : t("preview")}
                       </Button>
                       <Button className="flex-1" onClick={() => void makeFilm()}>
-                        <Clapperboard className="size-4" aria-hidden /> {shownFilm ? "Make again" : "Make video"}
+                        <Clapperboard className="size-4" aria-hidden /> {shownFilm ? t("makeAgain") : t("makeVideo")}
                       </Button>
                     </div>
                   ) : (
                     <div className="flex items-center gap-3">
                       <div className="min-w-0 flex-1">
-                        <p className="mb-1.5 text-sm tabular-nums">Making your video… {Math.round(progress * 100)}%</p>
-                        <div role="progressbar" aria-label="Making your video" aria-valuenow={Math.round(progress * 100)} aria-valuemin={0} aria-valuemax={100} className="h-2 overflow-hidden rounded-full bg-fg/10">
+                        <p className="mb-1.5 text-sm tabular-nums">{t("makingPercent", { percent: Math.round(progress * 100) })}</p>
+                        <div role="progressbar" aria-label={t("making")} aria-valuenow={Math.round(progress * 100)} aria-valuemin={0} aria-valuemax={100} className="h-2 overflow-hidden rounded-full bg-fg/10">
                           <div className="h-full rounded-full bg-accent transition-[width] duration-200" style={{ width: `${progress * 100}%` }} />
                         </div>
                       </div>
                       <Button variant="ghost" className="!px-3" onClick={cancelFilm}>
-                        Cancel
+                        {t("cancel")}
                       </Button>
                     </div>
                   )}
                 </>
               )}
               <Button variant="ghost" size="sm" onClick={() => (design.song ? removeSong() : setMusicOpen(false))}>
-                <X className="size-4" aria-hidden /> {design.song ? "Remove the song" : "Close"}
+                <X className="size-4" aria-hidden /> {design.song ? t("removeSong") : t("close")}
               </Button>
             </div>
           )}

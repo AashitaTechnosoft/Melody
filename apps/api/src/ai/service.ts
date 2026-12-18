@@ -63,8 +63,11 @@ export interface AiService {
   suggestLyrics(input: SuggestLyricsInput & PhotoNotes & { count: number }): Promise<SongLyrics[]>;
   /** `input.count` (1–4) different shayari on the user's thought, each exactly `input.lines` lines, for POST /api/shayari/suggest. */
   suggestShayari(input: SuggestShayariInput & PhotoNotes & { count: number }): Promise<ShayariText[]>;
-  /** One short line on what a photo shows, for the lyric writer (POST /api/photos). Null without an AI, or when it can't say. Never throws. */
-  describePhoto(image: CallImage): Promise<string | null>;
+  /**
+   * One short line on what a photo shows, for the lyric writer, and the year it was most likely taken, to put
+   * someone's photos in the order of their life (POST /api/photos). Null without an AI, or when it can't say. Never throws.
+   */
+  describePhoto(image: CallImage): Promise<PhotoLook | null>;
   /** The idea for a song or a shayari from the person's photos, for the idea box (POST /api/photos/write); '' when they show nothing usable. */
   writeFromPhotos(input: WriteFromPhotosAiInput): Promise<string>;
   /** `input.count` pictures for a song's video, designed from its lyrics, in the song's order (POST /api/songs/:id/pictures). */
@@ -167,7 +170,7 @@ export class OffAi implements AiService {
     throw aiNotConfigured();
   }
 
-  async describePhoto(): Promise<string | null> {
+  async describePhoto(): Promise<PhotoLook | null> {
     return null;
   }
 
@@ -249,7 +252,14 @@ const DuetLinesSchema = z.object({
 
 const TidySchema = z.object({
   title: z.string().describe('A few words from the lyrics, usually the hook.'),
-  lines: z.array(z.object({ section: SectionKindSchema, part: PartSchema, text: z.string().describe("One sung line, in the person's own words.") })),
+  lines: z.array(
+    z.object({
+      section: SectionKindSchema,
+      part: PartSchema,
+      text: z.string().describe("One sung line, in the person's own words."),
+      spoken: z.boolean().describe('Said, not sung: a line under a header like "Spoken Intro" or "Narration".'),
+    }),
+  ),
 });
 
 const PhotoIdeaSchema = z.object({ text: z.string().describe('The idea, or what the photos add to the person\'s words; empty only when every image is blank or unreadable.') });
@@ -268,7 +278,18 @@ const ScenesSchema = z.object({
   ),
 });
 
-const PhotoSchema = z.object({ description: z.string().describe('One short line, under 25 words; empty when nothing in the photo is usable.') });
+const PhotoSchema = z.object({
+  description: z.string().describe('One short line, under 25 words; empty when nothing in the photo is usable.'),
+  takenYear: z.number().int().nullable().describe('The year the picture was most likely taken (of the original, for a photo of a print); null when nothing in it tells.'),
+});
+
+/** What the AI saw in a photo (describePhoto). */
+export interface PhotoLook {
+  /** '' when nothing in it is usable. */
+  description: string;
+  /** Its guess at the year the picture was taken; null when nothing tells. */
+  takenYear: number | null;
+}
 
 /** The longest box a rewrite into another language gives back (what POST /api/photos/write takes). */
 export const REWRITE_MAX = 4000;
@@ -441,10 +462,10 @@ export class LiveAi implements AiService {
     }
   }
 
-  async describePhoto(image: CallImage): Promise<string | null> {
+  async describePhoto(image: CallImage): Promise<PhotoLook | null> {
     try {
-      const out = await this.call({ label: 'photo', system: P.PHOTO_SYSTEM, user: P.photoUserPrompt(), images: [image], schema: PhotoSchema, effort: 'low', maxTokens: 2000 });
-      return cleanPhotoNote(out.description) || null;
+      const out = await this.call({ label: 'photo', system: P.PHOTO_SYSTEM, user: P.photoUserPrompt(new Date().getUTCFullYear()), images: [image], schema: PhotoSchema, effort: 'low', maxTokens: 2000 });
+      return { description: cleanPhotoNote(out.description), takenYear: Number.isInteger(out.takenYear) ? out.takenYear : null };
     } catch (err) {
       console.warn('[ai] photo:', err instanceof Error ? err.message : err);
       return null;
@@ -475,7 +496,7 @@ export class LiveAi implements AiService {
   async tidyLyrics(input: TidyLyricsInput): Promise<SongLyrics> {
     const out = await this.call({ label: 'tidy', system: P.TIDY_SYSTEM, user: P.tidyUserPrompt(input), schema: TidySchema, effort: 'low', maxTokens: 12000 });
     const lines = out.lines
-      .map((l) => ({ section: l.section, part: input.isDuet ? l.part : ('both' as const), text: cleanText(l.text) }))
+      .map((l) => ({ section: l.section, part: input.isDuet ? l.part : ('both' as const), text: cleanText(l.text), ...(l.spoken && { spoken: true }) }))
       .filter((l) => l.text.length > 0);
     return { title: cleanText(out.title).slice(0, 80), lines };
   }

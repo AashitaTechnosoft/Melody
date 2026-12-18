@@ -1,6 +1,7 @@
 /** Makes a short video of a shayari card with a piece of a song: the lines appear one by one. Browser only. */
 
 import { breathe, LyricVideoError } from "@/lib/lyricVideo";
+import { tr } from "@/lib/words";
 import { makeCanvas, pictureFileName, PICTURE_SHAPES } from "@/lib/lyricPicture";
 import { cardFontReady, prepareCard, type CardWords, type ShayariDesign, type SongLength } from "@/lib/shayariCard";
 
@@ -39,13 +40,13 @@ export async function decodeMusic(music: ShayariMusic, signal?: AbortSignal): Pr
     }
   } catch (err) {
     if (signal?.aborted) throw err;
-    throw new LyricVideoError(music.kind === "file" ? "This file could not be read." : "The song could not be loaded. Check your connection and try again.");
+    throw new LyricVideoError(tr("shayariParts", music.kind === "file" ? "fileUnreadable" : "songUnloadable"));
   }
   try {
     // Decoding also changes it to this many channels and this sample rate.
     return await new OfflineAudioContext({ numberOfChannels: 2, sampleRate: SAMPLE_RATE, length: 1 }).decodeAudioData(data);
   } catch {
-    throw new LyricVideoError("This audio can't be played here. Try an MP3 or M4A file.");
+    throw new LyricVideoError(tr("shayariParts", "audioUnplayable"));
   }
 }
 
@@ -74,13 +75,13 @@ export async function makeShayariVideo(
   clip: AudioBuffer,
   { signal, onProgress }: { signal: AbortSignal; onProgress: (done: number) => void },
 ): Promise<File> {
-  if (typeof VideoEncoder === "undefined") throw new LyricVideoError("This browser can't make videos. Try the latest Chrome or Safari.");
+  if (typeof VideoEncoder === "undefined") throw new LyricVideoError(tr("shayariParts", "noVideo"));
 
   const { AudioBufferSource, BufferTarget, canEncodeAudio, canEncodeVideo, CanvasSource, Mp4OutputFormat, Output, Quality } = await import("mediabunny");
   const { w, h } = PICTURE_SHAPES[design.shape];
   const size = { width: Math.round(w * SCALE), height: Math.round(h * SCALE) };
   const video = { codec: "avc" as const, quality: new Quality({ bitrate: VIDEO_BITRATE }) };
-  if (!(await canEncodeVideo("avc", { ...size, quality: video.quality }))) throw new LyricVideoError("This browser can't make videos. Try the latest Chrome or Safari.");
+  if (!(await canEncodeVideo("avc", { ...size, quality: video.quality }))) throw new LyricVideoError(tr("shayariParts", "noVideo"));
   const audio = { codec: "aac" as const, quality: new Quality({ bitrate: AUDIO_BITRATE }) };
   // Firefox and older iPhones have no AAC of their own.
   if (!(await canEncodeAudio("aac", { numberOfChannels: 2, sampleRate: SAMPLE_RATE, quality: audio.quality }))) (await import("@mediabunny/aac-encoder")).registerAacEncoder();

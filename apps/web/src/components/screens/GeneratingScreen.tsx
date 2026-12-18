@@ -14,6 +14,8 @@ import { MusicScene } from "@/components/site/MusicScene";
 import { Button, LinkButton, Notice, cx } from "@/components/ui";
 import { NotifyWhenReady } from "@/components/pwa/Notifications";
 import { forgetSavedJob, rememberJob, stepIndexOf, stepsFor } from "@/components/songs/generation";
+import { useT } from "@/lib/i18n";
+import { tr } from "@/lib/words";
 
 const POLL_MS = 1000;
 
@@ -30,6 +32,7 @@ type Phase =
   | { kind: "error"; error: unknown }; // couldn't start the job
 
 function Generating({ song, initialJobId }: { song: Song; initialJobId?: string }) {
+  const t = useT("generating");
   const router = useRouter();
   const catalog = isCatalog(song);
   const home = catalog ? songHref(song) : `/app/songs/${song.id}`;
@@ -90,7 +93,7 @@ function Generating({ song, initialJobId }: { song: Song; initialJobId?: string 
         if (j.status === "failed") {
           forgetSavedJob(song.id);
           invalidate(keys.song(song.id), keys.songs);
-          setPhase({ kind: "failed", message: j.error || "Music generation failed." });
+          setPhase({ kind: "failed", message: j.error || tr("generating", "failed") });
           return;
         }
       } catch (err) {
@@ -128,7 +131,7 @@ function Generating({ song, initialJobId }: { song: Song; initialJobId?: string 
         if (s.status !== "generating") {
           cacheSong(s);
           if (s.status === "ready") router.replace(home);
-          else setPhase({ kind: "failed", message: "The song could not be downloaded." });
+          else setPhase({ kind: "failed", message: tr("generating", "cantDownload") });
           return;
         }
       } catch (err) {
@@ -150,7 +153,7 @@ function Generating({ song, initialJobId }: { song: Song; initialJobId?: string 
   const progress = done ? 1 : (job?.progress ?? 0) / 100;
   const stopped = phase.kind === "failed" || phase.kind === "error" || (phase.kind === "idle" && catalog);
   const idle = phase.kind === "idle" && !catalog;
-  const status = done ? "Your song is ready" : stopped ? "We couldn't finish your song" : idle ? "Your lyrics are ready" : "Making your song";
+  const status = done ? t("statusReady") : stopped ? t("statusStopped") : idle ? t("statusLyricsReady") : t("statusMaking");
 
   const running = !done && !stopped && !idle;
   const step = steps[Math.min(stepIndex, steps.length - 1)];
@@ -175,20 +178,20 @@ function Generating({ song, initialJobId }: { song: Song; initialJobId?: string 
         {idle ? (
           <div className="mt-8 space-y-2">
             <Button size="lg" className="w-full" onClick={() => setPhase({ kind: "starting" })}>
-              Create music
+              {t("createMusic")}
             </Button>
             <LinkButton href={`/app/songs/${song.id}/edit`} variant="ghost" className="w-full">
-              Back to lyrics
+              {t("backToLyrics")}
             </LinkButton>
           </div>
         ) : stopped ? (
           <div className="mt-8 space-y-2">
             <Notice tone="error" className="mb-4">
-              {phase.kind === "failed" ? phase.message : phase.kind === "error" ? errorMessage(phase.error) : "The song could not be downloaded."}
+              {phase.kind === "failed" ? phase.message : phase.kind === "error" ? errorMessage(phase.error) : t("cantDownload")}
             </Notice>
             {catalog ? (
               <LinkButton href={home} size="lg" className="w-full">
-                Go back
+                {t("goBack")}
               </LinkButton>
             ) : (
               <>
@@ -200,10 +203,10 @@ function Generating({ song, initialJobId }: { song: Song; initialJobId?: string 
                     setPhase({ kind: "starting" });
                   }}
                 >
-                  <RefreshCw className="size-5" /> Try again
+                  <RefreshCw className="size-5" /> {t("tryAgain")}
                 </Button>
                 <LinkButton href={`/app/songs/${song.id}/edit`} variant="ghost" className="w-full">
-                  Back to lyrics
+                  {t("backToLyrics")}
                 </LinkButton>
               </>
             )}
@@ -213,7 +216,7 @@ function Generating({ song, initialJobId }: { song: Song; initialJobId?: string 
             <div className="mt-8 flex items-baseline justify-between gap-3 text-[15px]">
               <span className={cx("flex min-w-0 items-center gap-2 font-semibold", done && "text-success")}>
                 {done && <Check className="size-4 shrink-0" aria-hidden />}
-                <span className="truncate">{done ? "Done" : job?.step === "waiting_for_gpu" ? (song.ownVoice ? "Waiting for the studio to free up for your voice" : "Waiting for the studio to open") : step.label}</span>
+                <span className="truncate">{done ? t("done") : job?.step === "waiting_for_gpu" ? (song.ownVoice ? t("waitingVoice") : t("waitingStudio")) : step.label}</span>
               </span>
               <span className="shrink-0 text-muted tabular-nums">
                 {steps.length > 1 && !done && (
@@ -227,24 +230,24 @@ function Generating({ song, initialJobId }: { song: Song; initialJobId?: string 
             <div
               className="mt-2.5 h-2 overflow-hidden rounded-full bg-line"
               role="progressbar"
-              aria-label="Progress"
+              aria-label={t("progress")}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={Math.round(progress * 100)}
-              aria-valuetext={`${done ? "Done" : step.label}, ${Math.round(progress * 100)}%`}
+              aria-valuetext={t("progressText", { step: done ? t("done") : step.label, percent: Math.round(progress * 100) })}
             >
               <div className="h-full rounded-full bg-accent transition-[width] duration-700" style={{ width: `${Math.max(3, progress * 100)}%` }} />
             </div>
             {netError != null ? (
               <Notice tone="warn" className="mt-4">
-                {errorMessage(netError)} Still trying…
+                {t("stillTrying", { error: errorMessage(netError) })}
               </Notice>
             ) : (
               !done && (
                 <p className="mt-4 text-center text-[13px] text-balance text-muted">
                   {catalog
-                    ? "This usually takes about a minute."
-                    : "This usually takes 2 to 5 minutes, longer when many songs are being made. You can leave this page: your song keeps going."}
+                    ? t("aboutMinute")
+                    : t("fewMinutes")}
                 </p>
               )
             )}

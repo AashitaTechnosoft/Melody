@@ -1,11 +1,18 @@
 import type { Metadata } from "next";
+import { APP_AREAS } from "@songmate/shared";
+import { PageTitle } from "@/components/site/PageWords";
 import { CreateScreen } from "@/components/screens/CreateScreen";
 
 // Signed-in only, decided in the browser: see app/app/layout.tsx.
 export const instant = false;
 
-export const metadata: Metadata = { title: "Create a song" };
+export const metadata: Metadata = { title: APP_AREAS.appPages.en.createSong };
 
 export default function Page() {
-  return <CreateScreen />;
+  return (
+    <>
+      <PageTitle k="createSong" />
+      <CreateScreen />
+    </>
+  );
 }

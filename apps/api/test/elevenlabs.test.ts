@@ -39,3 +39,18 @@ test('compose request is built but never sent; generate() refuses without networ
     globalThis.fetch = realFetch;
   }
 });
+
+test('own instructions: the voice, the felt section, notes and respelled names reach the plan', () => {
+  const solo = draftSong({ thoughts: 'for my son', mood: 'happy', genre: 'bollywood', language: 'hindi', isDuet: false, tempo: 'medium' });
+  const lines = solo.lines.map((l, i) => ({ ...l, text: i === 0 ? 'मेरे रेयान' : i === 5 ? 'पर सबसे पहले अच्छा इंसान बन जाना।' : l.text }));
+  const song = { ...solo, lines, instructions: 'Female voice, warm. Pronounce “रेयान” as “Ray-aan”. Begin with soft piano. Give special emphasis to: “पर सबसे पहले अच्छा इंसान बन जाना।”' };
+  const plan = buildCompositionPlan(song);
+  assert.equal(plan.positive_global_styles.at(-1), 'Female voice, warm. Begin with soft piano.');
+  const voiced = plan.sections.filter((s) => s.lines.length);
+  assert.ok(voiced.every((s) => s.positive_local_styles.includes('female lead vocal')));
+  const felt = voiced.filter((s) => s.positive_local_styles.some((p) => p.startsWith('special emotional emphasis')));
+  assert.equal(felt.length, 1);
+  assert.ok(felt[0].lines.includes('पर सबसे पहले अच्छा इंसान बन जाना।'));
+  assert.equal(voiced[0].lines[0], 'मेरे Ray-aan');
+  assert.equal(song.lines[0].text, 'मेरे रेयान');
+});

@@ -2,6 +2,8 @@
 
 import { useEffect, useRef } from "react";
 import { useTheme } from "@/components/ThemeToggle";
+import { useLang } from "@/lib/i18n";
+import { tr } from "@/lib/words";
 
 type GisButtonOptions = {
   type: "standard";
@@ -11,6 +13,8 @@ type GisButtonOptions = {
   text: "continue_with" | "signup_with";
   logo_alignment: "center";
   width: number;
+  /** The button's language (Google writes its own words). */
+  locale: string;
 };
 
 type Gis = {
@@ -72,6 +76,7 @@ export function GoogleButton({
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [theme] = useTheme();
+  const { shown: lang } = useLang();
   const handlers = useRef({ onCredential, onError });
   useEffect(() => {
     handlers.current = { onCredential, onError };
@@ -86,7 +91,7 @@ export function GoogleButton({
         gis.accounts.id.initialize({
           client_id: clientId,
           callback: (r) =>
-            r.credential ? handlers.current.onCredential(r.credential) : handlers.current.onError("Google sign-in didn't finish. Please try again."),
+            r.credential ? handlers.current.onCredential(r.credential) : handlers.current.onError(tr("signin", "googleUnfinished")),
           ux_mode: "popup",
           auto_select: false,
           cancel_on_tap_outside: true,
@@ -101,16 +106,17 @@ export function GoogleButton({
           text: mode === "signup" ? "signup_with" : "continue_with",
           logo_alignment: "center",
           width: Math.round(Math.min(400, Math.max(200, el.offsetWidth))),
+          locale: lang,
         });
       },
       () => {
-        if (!cancelled) handlers.current.onError("Google sign-in couldn't load. Check your connection, or use another way below.");
+        if (!cancelled) handlers.current.onError(tr("signin", "googleNoLoad"));
       },
     );
     return () => {
       cancelled = true;
     };
-  }, [clientId, mode, theme]);
+  }, [clientId, mode, theme, lang]);
 
   return <div ref={box} className="flex min-h-11 w-full items-center justify-center" />;
 }

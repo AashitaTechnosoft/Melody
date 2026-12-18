@@ -89,13 +89,15 @@ function toSong(r: Row, lines: Row[]): Song {
     ownVoice: r.own_voice ?? false,
     ...(r.style_text ? { styleText: r.style_text } : {}),
     ...(r.blend_genres?.length ? { blendGenres: r.blend_genres } : {}),
+    ...(r.lyrics_locked && { lyricsLocked: true }),
+    ...(r.instructions ? { instructions: r.instructions } : {}),
     createdAt: iso(r.created_at),
     coverGradient: [r.cover_gradient[0], r.cover_gradient[1]],
     status: r.status,
     archived: r.archived ?? false,
     picture: r.picture ?? null,
     lines: lines.map(
-      (l): LyricLine => ({ id: l.id, section: l.section, text: l.text, part: l.part, startMs: l.start_ms, endMs: l.end_ms, notes: l.notes, ...(l.words ? { words: l.words } : {}) }),
+      (l): LyricLine => ({ id: l.id, section: l.section, text: l.text, part: l.part, startMs: l.start_ms, endMs: l.end_ms, notes: l.notes, ...(l.spoken && { spoken: true }), ...(l.words ? { words: l.words } : {}) }),
     ),
   };
   if (r.catalog) song.catalog = r.catalog;
@@ -173,7 +175,15 @@ function toToolRun(r: Row): StoredToolRun {
 }
 
 function toPhoto(r: Row): Photo {
-  return { id: r.id, url: r.url, width: r.width, height: r.height, description: r.description, createdAt: iso(r.created_at) };
+  return {
+    id: r.id,
+    url: r.url,
+    width: r.width,
+    height: r.height,
+    description: r.description,
+    createdAt: iso(r.created_at),
+    ...(r.taken_at && { takenAt: r.taken_at, takenFrom: r.taken_from ?? 'ai' }),
+  };
 }
 
 function toPhotoVideo(r: Row): StoredPhotoVideo {
@@ -557,8 +567,8 @@ export class PgRepo implements Repo {
     const { rowCount } = await c.query(
       `insert into songs (id, user_id, title, thoughts, mood, genre, language, bpm, key, duration_ms, is_duet, status, cover_gradient,
                           audio_instrumental, audio_male_vocal, audio_female_vocal, audio_full, created_at, rhythm, light,
-                          source, catalog, instruments, own_voice, archived, picture, style_text, photos, blend_genres)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)
+                          source, catalog, instruments, own_voice, archived, picture, style_text, photos, blend_genres, lyrics_locked, instructions)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)
        on conflict (id) do update set
          title = excluded.title, thoughts = excluded.thoughts, mood = excluded.mood, genre = excluded.genre,
          language = excluded.language, bpm = excluded.bpm, key = excluded.key, duration_ms = excluded.duration_ms,
@@ -567,7 +577,7 @@ export class PgRepo implements Repo {
          audio_female_vocal = excluded.audio_female_vocal, audio_full = excluded.audio_full,
          rhythm = excluded.rhythm, light = excluded.light, source = excluded.source, catalog = excluded.catalog,
          instruments = excluded.instruments, own_voice = excluded.own_voice, style_text = excluded.style_text,
-         blend_genres = excluded.blend_genres
+         blend_genres = excluded.blend_genres, lyrics_locked = excluded.lyrics_locked, instructions = excluded.instructions
        -- archived and picture keep what is stored: only setSongArchived / setSongPicture change them.
        -- photos are only set when the song is made.
        where songs.user_id = excluded.user_id`,
@@ -601,14 +611,16 @@ export class PgRepo implements Repo {
         song.styleText || null,
         song.photos ? JSON.stringify(song.photos) : null,
         song.blendGenres?.length ? song.blendGenres : null,
+        song.lyricsLocked ?? false,
+        song.instructions || null,
       ],
     );
     if (!rowCount) throw new Error(`Song ${song.id} belongs to another user.`);
     await c.query('delete from song_lines where song_id = $1', [song.id]);
     if (song.lines.length) {
       await c.query(
-        `insert into song_lines (id, song_id, position, section, text, part, start_ms, end_ms, notes, words)
-         select * from unnest($1::text[], $2::text[], $3::smallint[], $4::text[], $5::text[], $6::text[], $7::int[], $8::int[], $9::jsonb[], $10::jsonb[])`,
+        `insert into song_lines (id, song_id, position, section, text, part, start_ms, end_ms, notes, words, spoken)
+         select * from unnest($1::text[], $2::text[], $3::smallint[], $4::text[], $5::text[], $6::text[], $7::int[], $8::int[], $9::jsonb[], $10::jsonb[], $11::boolean[])`,
         [
           song.lines.map((l) => l.id),
           song.lines.map(() => song.id),
@@ -620,6 +632,7 @@ export class PgRepo implements Repo {
           song.lines.map((l) => Math.round(l.endMs)),
           song.lines.map((l) => JSON.stringify(l.notes)),
           song.lines.map((l) => (l.words ? JSON.stringify(l.words) : null)),
+          song.lines.map((l) => !!l.spoken),
         ],
       );
     }
@@ -934,10 +947,11 @@ export class PgRepo implements Repo {
 
   async savePhoto(userId: string, p: Photo) {
     await this.pool.query(
-      `insert into photos (id, user_id, url, width, height, description, created_at) values ($1, $2, $3, $4, $5, $6, $7)
-       on conflict (id) do update set url = excluded.url, width = excluded.width, height = excluded.height, description = excluded.description
+      `insert into photos (id, user_id, url, width, height, description, created_at, taken_at, taken_from) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       on conflict (id) do update set url = excluded.url, width = excluded.width, height = excluded.height, description = excluded.description,
+         taken_at = excluded.taken_at, taken_from = excluded.taken_from
        where photos.user_id = excluded.user_id`,
-      [p.id, userId, p.url, p.width, p.height, p.description, p.createdAt],
+      [p.id, userId, p.url, p.width, p.height, p.description, p.createdAt, p.takenAt ?? null, p.takenAt ? (p.takenFrom ?? 'ai') : null],
     );
   }
 

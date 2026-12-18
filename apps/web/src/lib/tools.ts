@@ -6,6 +6,7 @@ import type { Song, ToolId, ToolRun, ToolSource, ToolUpload } from "@songmate/sh
 import { api, type ToolsInfo } from "./api";
 import { keys, useSongs } from "./data";
 import { invalidate, removeQuery, setQueryData, useQuery } from "./query";
+import { tr } from "./words";
 
 export const isActiveRun = (r: Pick<ToolRun, "status">) => r.status === "queued" || r.status === "running";
 
@@ -113,7 +114,7 @@ export function originSong(run: ToolRun, runs: readonly ToolRun[], songs: readon
 }
 
 /** "Teri Yaadein (Mastered)". */
-export const resultName = (run: ToolRun, label: string) => `${run.source.name ?? "My recording"} (${label})`;
+export const resultName = (run: ToolRun, label: string) => tr("toolForms", "resultName", { name: run.source.name ?? tr("toolForms", "myRecording"), label });
 
 export interface SourceChoices {
   songs: PickedSource[];

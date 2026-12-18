@@ -1,4 +1,7 @@
+"use client";
+
 import { midiToName } from "@songmate/shared";
+import { useT } from "@/lib/i18n";
 
 /*
  * The landing page's keyboard strip (landing/RangeKeyboard.tsx), drawn for a real voice: the reachable and
@@ -49,6 +52,7 @@ function Lit({ midi, melody }: { midi: number; melody: number[] }) {
 }
 
 export function VoiceKeyboard({ low, high, comfortLow, comfortHigh }: { low: number; high: number; comfortLow: number; comfortHigh: number }) {
+  const t = useT("voiceParts");
   const [from, to] = fitOctaves(low, high);
   const whites: number[] = [];
   for (let m = from; m <= to; m++) if (!BLACK.has(m % 12)) whites.push(m);
@@ -61,7 +65,7 @@ export function VoiceKeyboard({ low, high, comfortLow, comfortHigh }: { low: num
   const band = (m: number) => (m >= comfortLow && m <= comfortHigh ? "comfort" : m >= low && m <= high ? "reach" : "none");
   const whiteBg = { comfort: "bg-[var(--sm-key-comfort-b)]", reach: "bg-[var(--sm-key-range)]", none: "bg-[var(--sm-key-white)]" };
   const blackBg = { comfort: "bg-[var(--sm-key-comfort-black)]", reach: "bg-[var(--sm-key-range-black)]", none: "bg-[var(--sm-key-black)]" };
-  const label = `Your range on a keyboard: comfortable ${midiToName(comfortLow)} to ${midiToName(comfortHigh)}, reachable ${midiToName(low)} to ${midiToName(high)}`;
+  const label = t("rangeLabel", { comfortLow: midiToName(comfortLow), comfortHigh: midiToName(comfortHigh), low: midiToName(low), high: midiToName(high) });
 
   return (
     <div className="motion-always" role="img" aria-label={label}>

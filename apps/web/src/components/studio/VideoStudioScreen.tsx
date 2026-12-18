@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, ChevronLeft, Clock, Download, Heart, Image as ImageIcon, ImagePlus, Loader2, Sparkles, SquareStack, Type, Video } from "lucide-react";
-import { formatMs, type Song, type VideoTransition } from "@songmate/shared";
+import { formatMs, type PhotoGroup, type Song, type VideoTransition } from "@songmate/shared";
 import { errorMessage } from "@/lib/api";
 import { fileStem, saveFile } from "@/lib/download";
 import { WithSong } from "@/components/WithSong";
@@ -12,18 +12,28 @@ import { DedicatePanel, EffectsPanel, LengthPanel, LyricsPanel, PhotosPanel } fr
 import { StudioPreview, turnsOf } from "./StudioPreview";
 import { StudioStrip } from "./StudioStrip";
 import { gapKey, useStudio } from "./useStudio";
+import { useT } from "@/lib/i18n";
+import type { AppKey } from "@songmate/shared";
+
+/** The groups in the video's order. */
+const GROUP_RANK: PhotoGroup[] = ["opening", "story", "closing"];
+
+function regroup(groups: Record<string, "opening" | "closing">, id: string, group: PhotoGroup) {
+  if (group === "story") delete groups[id];
+  else groups[id] = group;
+}
 
 export function VideoStudioScreen({ id }: { id: string }) {
   return <WithSong id={id}>{(song) => <Studio song={song} />}</WithSong>;
 }
 
 type Tool = "photos" | "effects" | "lyrics" | "dedicate" | "length";
-const TOOLS: { id: Tool; label: string; icon: typeof Video }[] = [
-  { id: "photos", label: "Photos", icon: ImageIcon },
-  { id: "effects", label: "Effects", icon: SquareStack },
-  { id: "lyrics", label: "Lyrics", icon: Type },
-  { id: "dedicate", label: "Dedicate", icon: Heart },
-  { id: "length", label: "Length", icon: Clock },
+const TOOLS: { id: Tool; label: AppKey<"studioParts">; icon: typeof Video }[] = [
+  { id: "photos", label: "toolPhotos", icon: ImageIcon },
+  { id: "effects", label: "toolEffects", icon: SquareStack },
+  { id: "lyrics", label: "toolLyrics", icon: Type },
+  { id: "dedicate", label: "toolDedicate", icon: Heart },
+  { id: "length", label: "toolLength", icon: Clock },
 ];
 
 /** The whole screen, over the app's own menus: the studio is a place of its own, left by its back link. */
@@ -110,15 +120,19 @@ function usePlayback(song: Song, startMs: number, durationMs: number, withMusic:
 }
 
 function Studio({ song }: { song: Song }) {
+  const w = useT("studioParts");
   const s = useStudio(song);
-  const { settings, set, photos, transitions } = s;
+  const { settings, set, photos, seq, transitions } = s;
   const [tool, setTool] = useState<Tool>(() => (photos.length ? "effects" : "photos"));
-  const [selected, setSelected] = useState<number | null>(null);
+  /** The photo picked on the strip, by id (all its turns show it). */
+  const [selected, setSelected] = useState<string | null>(null);
   const [gap, setGap] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
 
   const plan = s.plan.plan;
-  const turns = useMemo(() => turnsOf(photos, plan), [photos, plan]);
+  const turns = useMemo(() => turnsOf(seq, plan), [seq, plan]);
+  /** The photos by their first turn, in the video's order (opening, story, closing): the order the strip and the Photos panel move them in. */
+  const placed = seq.filter((t) => !t.again);
   const withMusic = plan ? plan.withMusic : !!song.audio?.full;
   const durationMs = turns.at(-1)?.endMs ?? 0;
   const startMs = plan?.withMusic ? plan.startMs : 0;
@@ -154,7 +168,7 @@ function Studio({ song }: { song: Song }) {
   }, []);
 
   const pickPhoto = (i: number) => {
-    setSelected(i);
+    setSelected(turns[i]?.photo.id ?? null);
     setGap(null);
     setTool("photos");
     pb.seek((turns[i]?.startMs ?? 0) + 1);
@@ -166,27 +180,49 @@ function Studio({ song }: { song: Song }) {
     // Just before the change, to see it come.
     pb.seek(Math.max(0, (turns[i + 1]?.startMs ?? 0) - 1));
   };
+  /**
+   * Moves the photo at place `from` (among `placed`) to place `to`, or leaves it out (null). Moved among
+   * the opening or closing photos it joins them; moved to the edge of a group it stays in its own when it can.
+   */
   const move = (from: number, to: number | null) => {
-    const ids = photos.map((p) => p.id);
-    const [id] = ids.splice(from, 1);
-    if (to !== null) ids.splice(to, 0, id);
-    set({ chosen: ids });
-    setSelected(to);
+    const list = placed.map((t) => ({ id: t.photo.id, group: t.group }));
+    const [moved] = list.splice(from, 1);
+    const groups = { ...settings.groups };
+    if (to === null) {
+      delete groups[moved.id];
+      set({ chosen: list.map((x) => x.id), groups });
+      setSelected(null);
+      return;
+    }
+    list.splice(to, 0, moved);
+    const lo = to > 0 ? GROUP_RANK.indexOf(list[to - 1].group) : 0;
+    const hi = to < list.length - 1 ? GROUP_RANK.indexOf(list[to + 1].group) : GROUP_RANK.length - 1;
+    regroup(groups, moved.id, GROUP_RANK[Math.max(lo, Math.min(hi, GROUP_RANK.indexOf(moved.group)))]);
+    set({ chosen: list.map((x) => x.id), groups });
+    setSelected(moved.id);
+  };
+  /** Puts a photo in a group: the opening ones first, the closing ones last, each group in its order. */
+  const setGroup = (id: string, group: PhotoGroup) => {
+    const groups = { ...settings.groups };
+    regroup(groups, id, group);
+    const ids = placed.map((t) => t.photo.id);
+    const of = (x: string) => GROUP_RANK.indexOf(x === id ? group : (groups[x] ?? "story"));
+    set({ chosen: [...ids].sort((a, b) => of(a) - of(b)), groups });
   };
   const setGapValue = (t: VideoTransition) => {
-    if (gap === null || gap >= photos.length - 1) return;
-    set({ gaps: { ...settings.gaps, [gapKey(photos[gap], photos[gap + 1])]: t } });
+    if (gap === null || gap >= seq.length - 1) return;
+    set({ gaps: { ...settings.gaps, [gapKey(seq[gap].photo, seq[gap + 1].photo)]: t } });
   };
 
   const summary = [
     !withMusic
-      ? "Without music"
+      ? w("withoutMusic")
       : settings.length === "full"
-        ? "Whole song"
+        ? w("wholeSong")
         : settings.length === "custom" && settings.range
-          ? `From ${formatMs(settings.range.startMs)} to ${formatMs(settings.range.endMs)}`
-          : "30-second clip, from the chorus",
-    photos.length === 1 ? "1 photo" : `${photos.length} photos`,
+          ? w("fromTo", { from: formatMs(settings.range.startMs), to: formatMs(settings.range.endMs) })
+          : w("clip"),
+    photos.length === 1 ? w("onePhoto") : w("manyPhotos", { count: photos.length }),
     durationMs ? formatMs(durationMs) : "",
   ]
     .filter(Boolean)
@@ -202,7 +238,8 @@ function Studio({ song }: { song: Song }) {
     <Button onClick={download} disabled={saving} className="max-sm:h-10 max-sm:px-4 max-sm:text-sm">
       {saving ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Download className="size-4" aria-hidden />}
       <span>
-        <span className="max-sm:hidden">Download </span>MP4
+        <span className="max-sm:hidden">{w("downloadMp4")}</span>
+        <span className="sm:hidden">MP4</span>
       </span>
     </Button>
   ) : (
@@ -212,18 +249,29 @@ function Studio({ song }: { song: Song }) {
       className="max-sm:h-10 max-sm:px-4 max-sm:text-sm"
     >
       {s.drawing || s.starting || s.making ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Video className="size-4" aria-hidden />}
-      {s.making ? `Making… ${s.video?.progress ?? 0}%` : s.drawing ? "Making pictures…" : "Make video"}
+      {s.making ? w("makingPercent", { percent: s.video?.progress ?? 0 }) : s.drawing ? w("makingPictures") : w("makeVideo")}
     </Button>
   );
 
   const panel =
     tool === "photos" ? (
-      <PhotosPanel song={song} chosen={settings.chosen} onChoose={(chosen) => set({ chosen })} photos={photos} selected={selected} onMove={move} onRemoved={() => setSelected(null)} />
+      <PhotosPanel
+        song={song}
+        chosen={settings.chosen}
+        onChoose={(chosen) => set({ chosen })}
+        placed={placed}
+        selected={selected}
+        onMove={move}
+        onGroup={setGroup}
+        returns={settings.returns}
+        onReturns={(returns) => set({ returns })}
+        onRemoved={() => setSelected(null)}
+      />
     ) : tool === "effects" ? (
       <EffectsPanel
         settings={settings}
         set={set}
-        photos={photos}
+        photos={seq.map((x) => x.photo)}
         gap={gap}
         gapValue={gap !== null ? (transitions[gap] ?? settings.transition) : settings.transition}
         onGap={setGapValue}
@@ -251,17 +299,17 @@ function Studio({ song }: { song: Song }) {
         )}
       >
         <header className="flex items-center gap-2 px-1 [grid-area:head] sm:gap-4 sm:border-b sm:border-line sm:px-5">
-          <Link href={songHref} className="inline-flex min-h-11 min-w-11 items-center gap-1.5 rounded-full px-2.5 text-[15px] font-medium text-muted transition-colors duration-150 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent sm:max-w-[30%]" aria-label={`Back to ${song.title}`}>
+          <Link href={songHref} className="inline-flex min-h-11 min-w-11 items-center gap-1.5 rounded-full px-2.5 text-[15px] font-medium text-muted transition-colors duration-150 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent sm:max-w-[30%]" aria-label={w("backTo", { title: song.title })}>
             <ArrowLeft className="size-4 shrink-0 max-sm:hidden" aria-hidden />
             <ChevronLeft className="size-5 shrink-0 text-fg sm:hidden" aria-hidden />
             <span className="truncate max-sm:hidden">{song.title}</span>
           </Link>
-          <h1 className="flex-1 text-[17px] font-bold sm:text-center">Video studio</h1>
-          <span className="text-[13px] text-muted max-md:hidden">{s.making ? s.video?.step || "Making your video…" : "Changes are kept"}</span>
+          <h1 className="flex-1 text-[17px] font-bold sm:text-center">{w("title")}</h1>
+          <span className="text-[13px] text-muted max-md:hidden">{s.making ? s.video?.step || w("makingVideo") : w("changesKept")}</span>
           <div className="pr-2 sm:pr-0">{action}</div>
         </header>
 
-        <nav aria-label="Tools" className="grid grid-cols-5 border-t border-line pb-[env(safe-area-inset-bottom)] [grid-area:rail] sm:flex sm:flex-col sm:gap-1 sm:border-t-0 sm:border-r sm:px-2 sm:py-3">
+        <nav aria-label={w("tools")} className="grid grid-cols-5 border-t border-line pb-[env(safe-area-inset-bottom)] [grid-area:rail] sm:flex sm:flex-col sm:gap-1 sm:border-t-0 sm:border-r sm:px-2 sm:py-3">
           {TOOLS.map(({ id, label, icon: Icon }) => {
             const on = tool === id;
             return (
@@ -280,7 +328,7 @@ function Studio({ song }: { song: Song }) {
                 )}
               >
                 <Icon className="size-5 sm:size-[22px]" aria-hidden />
-                {label}
+                {w(label)}
               </button>
             );
           })}
@@ -289,16 +337,16 @@ function Studio({ song }: { song: Song }) {
         <main className="relative flex h-[min(46dvh,380px)] items-center justify-center bg-fg/[0.03] py-3 [grid-area:stage] sm:h-auto sm:py-6">
           {!ready ? (
             <div className="max-w-xs px-6 text-center">
-              <p className="font-semibold">The song isn&apos;t ready yet.</p>
-              <p className="mt-1 text-sm text-muted">Make the video once its music is made.</p>
+              <p className="font-semibold">{w("notReady")}</p>
+              <p className="mt-1 text-sm text-muted">{w("notReadyBody")}</p>
               <Link href={songHref} className="mt-4 inline-block font-semibold text-accent hover:underline">
-                Back to the song
+                {w("backToSong")}
               </Link>
             </div>
           ) : s.current ? (
             <div className="flex h-full flex-col items-center gap-3">
-              <video src={s.current.url} controls playsInline autoPlay={false} className="aspect-[9/16] h-full max-h-full min-h-0 rounded-[20px] bg-black object-contain" aria-label={`${song.title}, your video`} />
-              <p className="text-[13px] text-muted">Your video is ready. It&apos;s on the song page too. Change anything to make a new one.</p>
+              <video src={s.current.url} controls playsInline autoPlay={false} className="aspect-[9/16] h-full max-h-full min-h-0 rounded-[20px] bg-black object-contain" aria-label={w("yourVideo", { title: song.title })} />
+              <p className="text-[13px] text-muted">{w("videoReady")}</p>
             </div>
           ) : photos.length ? (
             <StudioPreview
@@ -329,29 +377,29 @@ function Studio({ song }: { song: Song }) {
           ) : s.drawing ? (
             <div role="status" className="max-w-xs px-6 text-center">
               <Loader2 className="mx-auto size-8 animate-spin text-accent" aria-hidden />
-              <p className="mt-3 font-semibold">Making pictures from your lyrics</p>
-              <p className="mt-1 text-sm text-muted">One for each part of the song. Up to a minute, then your video is made from them.</p>
+              <p className="mt-3 font-semibold">{w("drawingTitle")}</p>
+              <p className="mt-1 text-sm text-muted">{w("drawingBody")}</p>
             </div>
           ) : canDraw ? (
             <div className="max-w-sm px-6 text-center">
               <span className="mx-auto grid size-14 place-items-center rounded-2xl bg-accent/10 text-accent">
                 <Sparkles className="size-7" aria-hidden />
               </span>
-              <p className="mt-3 text-lg font-bold">Make a video from this song</p>
-              <p className="mt-1 text-sm text-muted">No photos needed. The AI makes a picture for each part of your song from its lyrics, then puts them to the music.</p>
+              <p className="mt-3 text-lg font-bold">{w("fromSongTitle")}</p>
+              <p className="mt-1 text-sm text-muted">{w("fromSongBody")}</p>
               <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:justify-center">
                 <Button disabled={s.starting || s.making} onClick={() => void s.fromSong()}>
-                  <Sparkles className="size-4" aria-hidden /> Make video from this song
+                  <Sparkles className="size-4" aria-hidden /> {w("fromSongButton")}
                 </Button>
                 <Button variant="secondary" onClick={() => setTool("photos")}>
-                  <ImagePlus className="size-4" aria-hidden /> Use my photos
+                  <ImagePlus className="size-4" aria-hidden /> {w("useMyPhotos")}
                 </Button>
               </div>
             </div>
           ) : (
             <div className="max-w-xs px-6 text-center">
-              <p className="font-semibold">Add photos to start</p>
-              <p className="mt-1 text-sm text-muted">{s.sung ? "Your own, or pictures the AI makes from the lyrics, one for each part." : "This song has no lyrics, so add your own photos."}</p>
+              <p className="font-semibold">{w("addToStart")}</p>
+              <p className="mt-1 text-sm text-muted">{s.sung ? w("addToStartSung") : w("addToStartUnsung")}</p>
             </div>
           )}
           {s.making && (
@@ -359,24 +407,24 @@ function Studio({ song }: { song: Song }) {
               <div className="flex items-center justify-between gap-3 text-sm">
                 <span className="flex min-w-0 items-center gap-2 font-semibold">
                   <Loader2 className="size-4 shrink-0 animate-spin text-accent" aria-hidden />
-                  <span className="truncate">{s.video?.step || "Making your video…"}</span>
+                  <span className="truncate">{s.video?.step || w("makingVideo")}</span>
                 </span>
                 <span className="text-muted tabular-nums">{s.video?.progress ?? 0}%</span>
               </div>
               <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-line" aria-hidden>
                 <div className="h-full rounded-full bg-accent transition-[width] duration-700" style={{ width: `${Math.max(3, s.video?.progress ?? 0)}%` }} />
               </div>
-              <p className="mt-2 text-xs text-muted">A minute or two. You can leave; it keeps going.</p>
+              <p className="mt-2 text-xs text-muted">{w("makingWait")}</p>
             </div>
           )}
           {(s.failed || s.error != null) && !s.making && (
             <p role="alert" className="absolute inset-x-4 bottom-4 mx-auto max-w-sm rounded-2xl bg-card/95 p-3 text-center text-[13px] text-warning shadow-card">
-              {s.error != null ? errorMessage(s.error) : `The video couldn't be made${s.failed?.error ? `: ${s.failed.error}` : "."} Try again.`}
+              {s.error != null ? errorMessage(s.error) : s.failed?.error ? w("failedWhy", { error: s.failed.error }) : w("failed")}
             </p>
           )}
         </main>
 
-        <aside aria-label={TOOLS.find((x) => x.id === tool)?.label} className="min-h-0 overflow-y-auto overscroll-contain border-t border-line px-4 pt-4 pb-6 [grid-area:panel] max-sm:[&>div>h3:first-of-type]:mt-0 sm:border-t-0 sm:border-l sm:p-5">
+        <aside aria-label={w(TOOLS.find((x) => x.id === tool)?.label ?? "tools")} className="min-h-0 overflow-y-auto overscroll-contain border-t border-line px-4 pt-4 pb-6 [grid-area:panel] max-sm:[&>div>h3:first-of-type]:mt-0 sm:border-t-0 sm:border-l sm:p-5">
           {panel}
         </aside>
 
@@ -386,10 +434,11 @@ function Studio({ song }: { song: Song }) {
               turns={turns}
               transitions={transitions}
               t={pb.t}
-              selected={selected}
+              selectedId={selected}
               gap={gap}
               onPhoto={pickPhoto}
               onGap={pickGap}
+              onMove={move}
               onAdd={() => {
                 setTool("photos");
                 setSelected(null);
@@ -397,7 +446,7 @@ function Studio({ song }: { song: Song }) {
               summary={summary}
             />
           ) : (
-            <p className="text-[13px] text-muted">Your photos will line up here, each with its part of the song.</p>
+            <p className="text-[13px] text-muted">{w("stripEmpty")}</p>
           )}
         </div>
       </div>

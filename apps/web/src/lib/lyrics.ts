@@ -1,5 +1,6 @@
 /** Lyrics the user picks, edits or types in the Create flow (port of apps/mobile/lib/state/create_song_form.dart). */
 import { lyricsChars, PASTE_LIMITS, STYLE_TEXT_MAX, type LyricDraftLine, type SongLyrics } from "@songmate/shared";
+import { tr } from "@/lib/words";
 
 /**
  * Limits from the API's SongLyricsSchema / CreateSongInputSchema. The idea box takes `boxMax` so pasted
@@ -27,7 +28,7 @@ export function cleanLyrics(lyrics: SongLyrics, isDuet: boolean): SongLyrics {
   const lines: LyricDraftLine[] = [];
   for (const l of lyrics.lines) {
     const text = l.text.trim().replace(/\s+/g, " ").slice(0, LIMITS.lineMax);
-    if (text) lines.push({ section: l.section, text, part: isDuet ? l.part : "both" });
+    if (text) lines.push({ section: l.section, text, part: isDuet ? l.part : "both", ...(l.spoken && { spoken: true }) });
   }
   return { title: lyrics.title.trim().slice(0, LIMITS.titleMax), lines: lines.slice(0, LIMITS.linesMax) };
 }
@@ -43,10 +44,10 @@ export function thoughtsFor(thoughts: string, lyrics: SongLyrics): string {
 
 /** Why `lyrics` can't be used yet, or null when they're fine. */
 export function lyricsProblem(lyrics: SongLyrics | null): string | null {
-  if (!lyrics) return "Pick or write your lyrics first";
-  if (!lyrics.title.trim()) return "Give your song a title";
-  if (!lyrics.lines.some((l) => l.text.trim())) return "Write at least one line";
+  if (!lyrics) return tr("makeLib", "lyricsPickFirst");
+  if (!lyrics.title.trim()) return tr("makeLib", "lyricsNeedTitle");
+  if (!lyrics.lines.some((l) => l.text.trim())) return tr("makeLib", "lyricsNeedLine");
   const chars = lyricsChars(lyrics);
-  if (chars > LIMITS.charsMax) return `Too long for one song: ${count(chars)} of ${count(LIMITS.charsMax)} characters. Remove a few lines.`;
+  if (chars > LIMITS.charsMax) return tr("makeLib", "lyricsTooLong", { count: count(chars), max: count(LIMITS.charsMax) });
   return null;
 }

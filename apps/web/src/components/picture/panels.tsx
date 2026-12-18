@@ -4,6 +4,7 @@ import { SHAYARI_FONTS, type ShayariFontId } from "@/lib/shayariFonts";
 import type { Backdrop } from "@/lib/pictureText";
 import { Segmented, cx } from "@/components/ui";
 import { MenuSection, PANEL_COLORS, Slider, Swatches, TEXT_COLORS } from "@/components/picture/controls";
+import { useT } from "@/lib/i18n";
 
 /** The Font menu: the style (family), the size and the colour of the words. */
 export function FontPanel({
@@ -23,10 +24,11 @@ export function FontPanel({
   color: string | null;
   onColor: (c: string | null) => void;
 }) {
+  const t = useT("pictureParts");
   return (
     <>
-      <MenuSection title="Style">
-        <div role="group" aria-label="Font style" className="grid grid-cols-3 gap-2">
+      <MenuSection title={t("style")}>
+        <div role="group" aria-label={t("fontStyle")} className="grid grid-cols-3 gap-2">
           {fonts.map((f) => (
             <button
               key={f}
@@ -43,11 +45,11 @@ export function FontPanel({
           ))}
         </div>
       </MenuSection>
-      <MenuSection title="Size">
-        <Slider label="Text size" value={size} min={60} max={100} onChange={onSize} low="Smaller" high="Biggest that fits" />
+      <MenuSection title={t("size")}>
+        <Slider label={t("textSize")} value={size} min={60} max={100} onChange={onSize} low={t("smaller")} high={t("biggestFits")} />
       </MenuSection>
-      <MenuSection title="Colour">
-        <Swatches label="Text colour" value={color} onChange={onColor} colors={TEXT_COLORS} auto="Auto" />
+      <MenuSection title={t("colour")}>
+        <Swatches label={t("textColour")} value={color} onChange={onColor} colors={TEXT_COLORS} auto={t("auto")} />
       </MenuSection>
     </>
   );
@@ -75,28 +77,29 @@ export function FilterPanel({
   backdropColor?: string;
   onBackdropColor?: (c: string) => void;
 }) {
+  const t = useT("pictureParts");
   return (
     <>
-      <MenuSection title={blur === undefined ? "Background" : "Photo"}>
+      <MenuSection title={blur === undefined ? t("background") : t("photo")}>
         <div className="space-y-4">
-          {blur !== undefined && onBlur && <Slider label="Blur" value={blur} onChange={onBlur} low="Sharp" high="Blurred" />}
-          <Slider label="Light" value={light} onChange={onLight} low="Dark" high="Light" />
+          {blur !== undefined && onBlur && <Slider label={t("blur")} value={blur} onChange={onBlur} low={t("sharp")} high={t("blurred")} />}
+          <Slider label={t("light")} value={light} onChange={onLight} low={t("lightLow")} high={t("lightHigh")} />
         </div>
       </MenuSection>
       {backdrop && onBackdrop && (
-        <MenuSection title="Behind the words">
+        <MenuSection title={t("behindWords")}>
           <Segmented
-            label="Behind the words"
+            label={t("behindWords")}
             value={backdrop}
             onChange={onBackdrop}
             options={[
-              { value: "none", label: "Nothing", caption: "Words on the photo" },
-              { value: "opaque", label: "Opaque", caption: "A solid panel" },
+              { value: "none", label: t("nothing"), caption: t("wordsOnPhoto") },
+              { value: "opaque", label: t("opaque"), caption: t("solidPanel") },
             ]}
           />
           {backdrop === "opaque" && backdropColor && onBackdropColor && (
             <div className="mt-3">
-              <Swatches label="Panel colour" value={backdropColor} onChange={(c) => c && onBackdropColor(c)} colors={PANEL_COLORS} />
+              <Swatches label={t("panelColour")} value={backdropColor} onChange={(c) => c && onBackdropColor(c)} colors={PANEL_COLORS} />
             </div>
           )}
         </MenuSection>

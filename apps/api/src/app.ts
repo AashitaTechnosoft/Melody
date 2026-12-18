@@ -4,9 +4,9 @@ import type { Context } from 'hono';
 import { cors } from 'hono/cors';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
-import { bestTranspose, buildLines, cleanBlendGenres, fitLyrics, HISTORY_PAGE_SIZE, keptWords, lyricsPlainText, newSong, relayoutSong, scoreTake, SHAYARI_LIMITS, songBpm, tidyLyrics, transposeKey } from './shared.ts';
+import { bestTranspose, buildLines, cleanBlendGenres, fitLyrics, HISTORY_PAGE_SIZE, lyricsPlainText, newSong, relayoutSong, sameWords, scoreTake, SHAYARI_LIMITS, songBpm, splitInstructions, tidyLyrics, tooLongText, transposeKey } from './shared.ts';
 import type { CreateSongInput, Exercise, Generation, GenerationKind, Photo, ProgressPoint, Song, SongPhotos, VoiceKind, VoiceProfile } from './shared.ts';
-import { PHOTO_LIMITS } from './shared.ts';
+import { PHOTO_LIMITS, photoRef } from './shared.ts';
 import type { Config } from './config.ts';
 import { EmailTakenError, GUEST_USER_ID, sessionExpiry } from './repo.ts';
 import type { NewAccount, Repo, StoredTake, User } from './repo.ts';
@@ -42,6 +42,10 @@ import type { ToolRunner } from './tools/runner.ts';
 import { listVoices } from './tools/voices.ts';
 import { fixLineTimes, LineTimesError } from './line-times.ts';
 import { MAX_PHOTOS_PER_USER, photoRoutes } from './photos/routes.ts';
+import { storyI18nRoutes, storyTranslations } from './story-i18n.ts';
+import type { StoryTranslator } from './story-i18n.ts';
+import { appI18nRoutes } from './app-i18n.ts';
+import type { AppTranslator } from './app-i18n.ts';
 import { makePictures, type Painter } from './photos/pictures.ts';
 import type { PhotoVideoMaker } from './photos/videos.ts';
 import {
@@ -135,11 +139,19 @@ export interface AppDeps {
   painter?: Painter;
   /** Sends sign-in codes by email (email-code.ts loadMailer). Unset: no email codes, and their routes answer 404. */
   mailer?: Mailer;
+  /** Translates the landing page's words into the languages not written by hand (OpenAI). Unset: GET /api/i18n/story answers 503 for them. */
+  storyTranslate?: StoryTranslator;
+  /** Translate every language missing for the current words as soon as the app starts (a long-running server), so no visitor waits for one. */
+  storyWarm?: boolean;
+  /** Translates the web app's words (APP_AREAS) into the languages not written by hand (OpenAI). Unset: GET /api/i18n/app answers 503 for them. */
+  appTranslate?: AppTranslator;
+  /** Like storyWarm, for the app's words. */
+  appWarm?: boolean;
 }
 
 const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 /** Reachable without a token on private-guest servers: signing in, and audio that players load by its unguessable URL. */
-const OPEN_PATH = /^\/api\/(auth\/(signup|login|logout|guest|google|email\/(start|verify)|passkey\/(register|login)\/(options|verify))\/?$|auth-options\/?$|audio\/mock\/|media\/)/;
+const OPEN_PATH = /^\/api\/(auth\/(signup|login|logout|guest|google|email\/(start|verify)|passkey\/(register|login)\/(options|verify))\/?$|auth-options\/?$|i18n\/(story|app)\/?$|audio\/mock\/|media\/)/;
 /** Signing in or making an account: a session that ended must not get in the way. */
 const SIGNUP_PATH = /^\/api\/auth\/(signup|google|email\/(start|verify)|passkey\/(register|login)\/(options|verify))\/?$/;
 /** How long a passkey prompt may stay open. */
@@ -901,7 +913,7 @@ export function createApp(deps: AppDeps) {
   /** The photos as a song keeps them; the background only when it is one of them. */
   const keptPhotos = (photos: Photo[], background: string | null | undefined): SongPhotos | undefined =>
     photos.length
-      ? { list: photos.map(({ id, url, width, height }) => ({ id, url, width, height })), background: background && photos.some((p) => p.id === background) ? background : null }
+      ? { list: photos.map(photoRef), background: background && photos.some((p) => p.id === background) ? background : null }
       : undefined;
 
   // Creating a song is what costs a credit (billing.ts). Send an `Idempotency-Key` header to make retries
@@ -979,21 +991,27 @@ export function createApp(deps: AppDeps) {
     return c.json({ ...output, generationId });
   });
 
-  // The person's own lyrics in lines and sections, their words kept. The rules do it; the AI only when the
-  // rules can't find the song's shape (one paragraph, run-on lines), and its answer is used only if it kept
-  // the person's words. Free, and not kept in the history: nothing new was written.
+  // The person's own lyrics in lines and sections, their words kept exactly. The rules do it; the AI only
+  // when the rules can't find the song's shape (one paragraph, run-on lines), and its answer is used only if
+  // it sings the very same words in the same order. Lyrics longer than one song are refused, never cut.
+  // Free, and not kept in the history: nothing new was written. Instructions for the song written in with
+  // the lyrics ("[COMPOSITION & VOICE INSTRUCTIONS] …") come back in `instructions`: never sung, never sent
+  // to the AI with the lyrics.
   app.post('/api/lyrics/tidy', async (c) => {
     const { text, isDuet } = await body(c, TidyLyricsBodySchema);
     const rules = tidyLyrics(text, isDuet);
+    if (rules.report.cut) throw new HttpError(422, 'lyrics_too_long', tooLongText(rules.report.cut));
     if (!rules.lyrics.lines.length) throw new HttpError(422, 'no_lyrics', 'We found no lyric lines in that text.');
-    const byRules = { lyrics: rules.lyrics, report: rules.report, by: 'rules' as const };
+    const instructions = rules.instructions ? { instructions: rules.instructions } : {};
+    const byRules = { lyrics: rules.lyrics, report: rules.report, by: 'rules' as const, ...instructions };
     if (!rules.messy || ai.mode === 'off') return c.json(byRules);
     try {
-      const out = await ai.tidyLyrics({ text, isDuet });
+      const out = await ai.tidyLyrics({ text: rules.instructions ? splitInstructions(text).lyrics : text, isDuet });
       const { lines, cut } = fitLyrics(out.lines.map((l) => ({ ...l, part: isDuet ? l.part : ('both' as const) })));
-      const lyrics = { title: out.title.trim() || rules.lyrics.title, lines };
-      if (lines.length && keptWords(text, lyrics, lyricsPlainText(rules.lyrics))) return c.json({ lyrics, report: { ...rules.report, split: 0, cut }, by: 'ai' as const });
-      console.warn('[tidy] the AI changed the words; the rules tidied them instead');
+      // A title the person gave is kept as they wrote it; the AI only names a song that came without one.
+      const lyrics = { title: (!rules.titleGiven && out.title.trim()) || rules.lyrics.title, lines };
+      if (!cut && sameWords(rules.lyrics, lyrics)) return c.json({ lyrics, report: { ...rules.report, split: 0 }, by: 'ai' as const, ...instructions });
+      console.warn('[tidy] the AI changed, left out or added words; the rules tidied them instead');
     } catch (err) {
       console.warn('[tidy] AI:', err instanceof Error ? err.message : err);
     }
@@ -1182,7 +1200,7 @@ export function createApp(deps: AppDeps) {
     if (list.length + found.length > PHOTO_LIMITS.videoMax) {
       throw new HttpError(409, 'too_many_photos', `A song keeps at most ${PHOTO_LIMITS.videoMax} photos. Remove some first.`);
     }
-    const added = fresh.map((id) => found.find((p) => p.id === id)!).map(({ id, url, width, height }) => ({ id, url, width, height }));
+    const added = fresh.map((id) => photoRef(found.find((p) => p.id === id)!));
     const saved = await repo.setSongPhotos(uid(c), song.id, { list: [...list, ...added], background: song.photos?.background ?? null });
     if (!saved) throw notFound('Song', song.id);
     return c.json(await jobs.settle(uid(c), saved));
@@ -1229,6 +1247,7 @@ export function createApp(deps: AppDeps) {
     const song = await getSongOr404(c, c.req.param('id'));
     if (song.status === 'generating') throw new HttpError(409, 'song_generating', 'The song is being generated. Try again when the job has finished.');
     const { section, instruction } = await body(c, RegenerateSectionBodySchema);
+    if (song.lyricsLocked) throw new HttpError(409, 'lyrics_locked', 'These are your own words, kept exactly as you wrote them. Unlock them to let the AI rewrite a section.');
     const block = firstBlock(song.lines, section);
     if (!block.length) throw new HttpError(400, 'section_not_found', `This song has no ${section} section.`);
     const fresh = await ai.rewriteSection(song, section, instruction);
@@ -1610,6 +1629,12 @@ export function createApp(deps: AppDeps) {
   const photoApi = photoRoutes({ repo, ai, storage, videos: deps.photoVideos, store: storeAudio });
   app.route('/api/photos', photoApi.photos);
   app.route('/api/photo-videos', photoApi.videos);
+
+  // ---------- the app's words in every language (landing page: /story; everything: /app) ----------
+
+  const story = storyTranslations({ repo, translate: deps.storyTranslate, warm: deps.storyWarm });
+  app.route('/api/i18n', storyI18nRoutes(story));
+  app.route('/api/i18n', appI18nRoutes({ repo, translate: deps.appTranslate, warm: deps.appWarm, story }));
 
   // ---------- coach ----------
 

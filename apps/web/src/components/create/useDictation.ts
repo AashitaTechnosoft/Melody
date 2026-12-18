@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { holdAppSounds } from "@/lib/audio/appSounds";
 import { getAudioContext, micErrorMessage, openMicStream } from "@/lib/audio/mic";
 import { useVoiceRecorder } from "@/components/voice/useVoiceRecorder";
+import { tr } from "@/lib/words";
 
 export type DictationStatus = "idle" | "starting" | "recording" | "writing";
 
@@ -127,7 +128,7 @@ export function useDictation(onText: (text: string) => void, { script }: { scrip
     release();
     if (run.current !== mine) return;
     if (audio && loudTicks.current >= SPEECH_TICKS) return send(audio);
-    setError(new Error("We didn't hear anything. Check your mic and try again."));
+    setError(new Error(tr("createParts", "heardNothing")));
     setStatus("idle");
   }, [release, send, stopRec, stopTimer]);
 
@@ -166,7 +167,7 @@ export function useDictation(onText: (text: string) => void, { script }: { scrip
     if (!startRec(stream)) {
       meter?.close();
       release();
-      setError(new Error("This browser can't record sound. Try the latest Chrome, Edge, Safari or Firefox."));
+      setError(new Error(tr("createParts", "cantRecord")));
       setStatus("idle");
       return;
     }

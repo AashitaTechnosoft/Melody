@@ -6,6 +6,7 @@ import { formatMs, MidiError, readMidi, writeMidi, type MidiData, type MidiNote 
 import { saveFile } from "@/lib/tools";
 import { InlineError } from "@/components/ApiState";
 import { Button, Notice, Segmented, Toggle, cx } from "@/components/ui";
+import { useT } from "@/lib/i18n";
 import { isDirty, lastEnd, MAX_NOTES, openState, reduce, toData, type EditAction } from "./edit";
 import { NotePlayer } from "./notePlayer";
 import { KEYS_W, PianoRoll, type Mode } from "./PianoRoll";
@@ -20,6 +21,12 @@ const DIVISIONS = [
   { value: 8, label: "1/32" },
 ];
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
+/** The MIDI reader's own messages (packages/shared midi.ts), to show them in the language on screen. */
+const MIDI_ERRORS = {
+  "This MIDI file is cut short.": "cutShort",
+  "This MIDI file is damaged.": "damaged",
+  "This is not a MIDI file.": "notMidi",
+} as const;
 
 /** Edit notes on a piano grid, listen to them, and take them away as a MIDI file. */
 export function NoteEditor({
@@ -36,6 +43,7 @@ export function NoteEditor({
   /** Without it, the notes can only be downloaded. */
   onSave?: (data: MidiData) => Promise<void>;
 }) {
+  const t = useT("notesEditor");
   const [state, dispatch] = useReducer(reduce, initial, openState);
   const [mode, setMode] = useState<Mode>("select");
   const [division, setDivision] = useState(4);
@@ -137,10 +145,10 @@ export function NoteEditor({
         });
       } catch {
         setPlaying(false);
-        setError(new Error(along ? "The song couldn't be played. Turn off “Play the song too” to hear the notes." : "Sound can't be played in this browser."));
+        setError(new Error(along ? t("songFailed") : t("soundFailed")));
       }
     },
-    [getPlayer],
+    [getPlayer, t],
   );
 
   const toggle = () => (playing ? stop() : void play(withSong));
@@ -159,14 +167,14 @@ export function NoteEditor({
   const save = async () => {
     if (!onSave || saving) return;
     const { notes, bpm } = state;
-    if (!notes.length) return setError(new Error("Keep at least one note."));
+    if (!notes.length) return setError(new Error(t("keepOne")));
     setSaving(true);
     setError(null);
     setNote(null);
     try {
       await onSave(toData({ notes, bpm }));
       dispatch({ type: "saved", notes, bpm });
-      setNote("Saved.");
+      setNote(t("saved"));
     } catch (err) {
       setError(err);
     } finally {
@@ -184,18 +192,19 @@ export function NoteEditor({
     setError(null);
     setNote(null);
     try {
-      if (f.size > MAX_FILE_BYTES) throw new MidiError("This file is too big to be a MIDI file.");
+      if (f.size > MAX_FILE_BYTES) throw new MidiError(t("tooBig"));
       const data = readMidi(new Uint8Array(await f.arrayBuffer()));
-      if (!data.notes.length) throw new MidiError("There are no notes in this file.");
+      if (!data.notes.length) throw new MidiError(t("noNotes"));
       const notes = data.notes.slice(0, MAX_NOTES);
-      if (dirty && !window.confirm("Open this file and lose your changes?")) return;
+      if (dirty && !window.confirm(t("askOpen"))) return;
       stop();
       pos.current = 0;
       dispatch({ type: "open", data: { bpm: Math.min(400, Math.max(20, data.bpm)), notes } });
       setOpened((n) => n + 1);
-      if (notes.length < data.notes.length) setNote(`Only the first ${MAX_NOTES.toLocaleString("en")} notes were opened.`);
+      if (notes.length < data.notes.length) setNote(t("onlyFirst", { count: MAX_NOTES.toLocaleString("en") }));
     } catch (err) {
-      setError(err instanceof MidiError ? err : new Error("This file couldn't be read."));
+      const known = err instanceof MidiError ? (MIDI_ERRORS as Record<string, (typeof MIDI_ERRORS)[keyof typeof MIDI_ERRORS]>)[err.message] : undefined;
+      setError(err instanceof MidiError ? (known ? new MidiError(t(known)) : err) : new Error(t("unreadable")));
     }
   };
 
@@ -238,30 +247,30 @@ export function NoteEditor({
       {songUrl && <audio ref={song} src={songUrl} preload="metadata" />}
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button onClick={toggle} disabled={!state.notes.length} aria-label={playing ? "Pause" : "Play"} className="!px-4">
+        <Button onClick={toggle} disabled={!state.notes.length} aria-label={playing ? t("pause") : t("play")} className="!px-4">
           {playing ? <Pause className="size-5" aria-hidden /> : <Play className="size-5" aria-hidden />}
           <span ref={clock} className="min-w-10 text-left tabular-nums">
             0:00
           </span>
         </Button>
         <div className="flex">
-          <IconButton label="Undo" disabled={!state.past.length} onClick={() => dispatch({ type: "undo" })} icon={<Undo2 />} />
-          <IconButton label="Redo" disabled={!state.future.length} onClick={() => dispatch({ type: "redo" })} icon={<Redo2 />} />
+          <IconButton label={t("undo")} disabled={!state.past.length} onClick={() => dispatch({ type: "undo" })} icon={<Undo2 />} />
+          <IconButton label={t("redo")} disabled={!state.future.length} onClick={() => dispatch({ type: "redo" })} icon={<Redo2 />} />
         </div>
         <div className="flex">
-          <IconButton label="Smaller" disabled={zoom === 0} onClick={() => setZoom((z) => z - 1)} icon={<ZoomOut />} />
-          <IconButton label="Bigger" disabled={zoom === ZOOMS.length - 1} onClick={() => setZoom((z) => z + 1)} icon={<ZoomIn />} />
+          <IconButton label={t("smaller")} disabled={zoom === 0} onClick={() => setZoom((z) => z - 1)} icon={<ZoomOut />} />
+          <IconButton label={t("bigger")} disabled={zoom === ZOOMS.length - 1} onClick={() => setZoom((z) => z + 1)} icon={<ZoomIn />} />
         </div>
         <div className="ml-auto flex flex-wrap gap-2">
           <Button variant="secondary" className="max-sm:!px-3.5" onClick={() => file.current?.click()}>
-            <FolderOpen className="size-4" aria-hidden /> <span className="max-sm:sr-only">Open file</span>
+            <FolderOpen className="size-4" aria-hidden /> <span className="max-sm:sr-only">{t("openFile")}</span>
           </Button>
           <Button variant="secondary" className="max-sm:!px-3.5" onClick={download} disabled={!state.notes.length}>
-            <Download className="size-4" aria-hidden /> <span className="max-sm:sr-only">MIDI file</span>
+            <Download className="size-4" aria-hidden /> <span className="max-sm:sr-only">{t("midiFile")}</span>
           </Button>
           {onSave && (
             <Button onClick={() => void save()} disabled={!dirty || saving}>
-              {saving ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Save className="size-4" aria-hidden />} Save
+              {saving ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Save className="size-4" aria-hidden />} {t("save")}
             </Button>
           )}
         </div>
@@ -271,7 +280,7 @@ export function NoteEditor({
           accept=".mid,.midi,audio/midi,audio/x-midi"
           className="sr-only"
           tabIndex={-1}
-          aria-label="MIDI file"
+          aria-label={t("midiFile")}
           onChange={(e) => {
             void open(e.target.files?.[0]);
             e.target.value = "";
@@ -282,18 +291,18 @@ export function NoteEditor({
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
         <div className="w-full sm:w-80">
           <Segmented
-            label="Mouse or finger"
+            label={t("mouseOrFinger")}
             value={mode}
             onChange={setMode}
             options={[
-              { value: "select", label: "Select", icon: <MousePointer2 className="size-4" aria-hidden /> },
-              { value: "draw", label: "Draw", icon: <Pencil className="size-4" aria-hidden /> },
-              { value: "erase", label: "Erase", icon: <Eraser className="size-4" aria-hidden /> },
+              { value: "select", label: t("select"), icon: <MousePointer2 className="size-4" aria-hidden /> },
+              { value: "draw", label: t("draw"), icon: <Pencil className="size-4" aria-hidden /> },
+              { value: "erase", label: t("erase"), icon: <Eraser className="size-4" aria-hidden /> },
             ]}
           />
         </div>
         <label className="flex items-center gap-2 text-sm text-muted">
-          Grid
+          {t("grid")}
           <select value={division} onChange={(e) => setDivision(Number(e.target.value))} className="h-11 rounded-xl bg-card px-3 text-fg">
             {DIVISIONS.map((d) => (
               <option key={d.value} value={d.value}>
@@ -303,7 +312,7 @@ export function NoteEditor({
           </select>
         </label>
         <label className="flex items-center gap-2 text-sm text-muted">
-          Tempo
+          {t("tempo")}
           <input
             inputMode="decimal"
             value={bpmText ?? String(state.bpm)}
@@ -315,7 +324,7 @@ export function NoteEditor({
             className="h-11 w-20 rounded-xl bg-card px-3 text-fg tabular-nums"
           />
         </label>
-        <Toggle checked={snap} onChange={setSnap} label="Stick to the grid" />
+        <Toggle checked={snap} onChange={setSnap} label={t("snap")} />
         {songUrl && (
           <Toggle
             checked={withSong}
@@ -323,7 +332,7 @@ export function NoteEditor({
               setWithSong(on);
               if (playing) void play(on);
             }}
-            label="Play the song too"
+            label={t("playSong")}
           />
         )}
       </div>
@@ -331,7 +340,7 @@ export function NoteEditor({
       {error != null && <InlineError error={error} />}
       {note && !dirty && <Notice>{note}</Notice>}
 
-      <div tabIndex={0} role="group" aria-label={`Notes: ${state.notes.length}, ${chosen.length} selected`} className="rounded-[18px]">
+      <div tabIndex={0} role="group" aria-label={t("notesLabel", { count: state.notes.length, selected: chosen.length })} className="rounded-[18px]">
         <PianoRoll
           key={opened}
           notes={state.notes}
@@ -353,19 +362,19 @@ export function NoteEditor({
       <div className="flex min-h-11 flex-wrap items-center gap-x-4 gap-y-2">
         {chosen.length ? (
           <>
-            <span className="text-sm text-muted tabular-nums">{chosen.length} selected</span>
+            <span className="text-sm text-muted tabular-nums">{t("selected", { count: chosen.length })}</span>
             <div className="flex">
-              <IconButton label="Higher" onClick={() => dispatch({ type: "move", dMs: 0, dMidi: 1 })} icon={<ArrowUp />} />
-              <IconButton label="Lower" onClick={() => dispatch({ type: "move", dMs: 0, dMidi: -1 })} icon={<ArrowDown />} />
-              <IconButton label="Delete" onClick={() => dispatch({ type: "remove" })} icon={<Trash2 />} />
+              <IconButton label={t("higher")} onClick={() => dispatch({ type: "move", dMs: 0, dMidi: 1 })} icon={<ArrowUp />} />
+              <IconButton label={t("lower")} onClick={() => dispatch({ type: "move", dMs: 0, dMidi: -1 })} icon={<ArrowDown />} />
+              <IconButton label={t("delete")} onClick={() => dispatch({ type: "remove" })} icon={<Trash2 />} />
             </div>
             <Loudness key={[...state.selected].join()} value={loudness} onChange={(value) => dispatch({ type: "velocity", value })} />
           </>
         ) : (
-          <span className="text-sm text-muted">{mode === "draw" ? "Click the grid to add a note." : mode === "erase" ? "Click a note to delete it." : "Click a note to select it. Double-click the grid to add one."}</span>
+          <span className="text-sm text-muted">{mode === "draw" ? t("drawHint") : mode === "erase" ? t("eraseHint") : t("selectHint")}</span>
         )}
         <Button variant="ghost" size="sm" className="ml-auto !h-11" disabled={!state.notes.length} onClick={() => dispatch({ type: "quantize", division })}>
-          <Grid3x3 className="size-4" aria-hidden /> {chosen.length ? "Line up selected" : "Line up all"}
+          <Grid3x3 className="size-4" aria-hidden /> {chosen.length ? t("lineUpSelected") : t("lineUpAll")}
         </Button>
       </div>
     </div>
@@ -374,6 +383,7 @@ export function NoteEditor({
 
 /** How hard the chosen notes are played. One undo step per drag. */
 function Loudness({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+  const t = useT("notesEditor");
   const [draft, setDraft] = useState<number | null>(null);
   const commit = () => {
     if (draft !== null) onChange(draft);
@@ -381,7 +391,7 @@ function Loudness({ value, onChange }: { value: number; onChange: (v: number) =>
   };
   return (
     <label className="flex items-center gap-2 text-sm text-muted">
-      Loudness
+      {t("loudness")}
       <input type="range" min={1} max={127} value={draft ?? value} onChange={(e) => setDraft(Number(e.target.value))} onPointerUp={commit} onKeyUp={commit} onBlur={commit} className="sm-range w-32" />
     </label>
   );

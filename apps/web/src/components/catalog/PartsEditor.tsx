@@ -8,12 +8,14 @@ import { cacheSong } from "@/lib/data";
 import { partColor, tint } from "@/lib/theme";
 import { soloSinger } from "@/lib/versions";
 import { Button, Card, Notice, cx } from "@/components/ui";
+import { useT } from "@/lib/i18n";
 
-const CHOICES: { part: Part; label: string }[] = [
-  { part: "male", label: "Him" },
-  { part: "female", label: "Her" },
-  { part: "both", label: "Both" },
-];
+/** `label`: a key in the catalogParts area. */
+const CHOICES = [
+  { part: "male", label: "him" },
+  { part: "female", label: "her" },
+  { part: "both", label: "both" },
+] as const satisfies readonly { part: Part; label: string }[];
 
 /** Lines with the same words (a chorus sung again) are sung by the same voice. */
 const sameWords = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
@@ -31,6 +33,7 @@ function shownParts(song: Song): Part[] {
  * Close / Cancel (which drops unsaved changes).
  */
 export function PartsEditor({ song, onDone }: { song: Song; onDone?: () => void }) {
+  const t = useT("catalogParts");
   const initial = useMemo(() => shownParts(song), [song]);
   const [parts, setParts] = useState<Part[]>(initial);
   const [saving, setSaving] = useState(false);
@@ -65,13 +68,13 @@ export function PartsEditor({ song, onDone }: { song: Song; onDone?: () => void 
             <button
               type="button"
               onClick={() => toggle(i)}
-              aria-label={playing === i ? "Stop" : `Play line ${i + 1}`}
+              aria-label={playing === i ? t("stop") : t("playLine", { n: i + 1 })}
               className="grid size-9 shrink-0 place-items-center rounded-full bg-fg/[0.06] text-fg transition-colors duration-150 hover:bg-fg/[0.1] focus-visible:outline-2 focus-visible:outline-accent"
             >
               {playing === i ? <Square className="size-3.5" fill="currentColor" /> : <Play className="size-4" />}
             </button>
             <p className="min-w-0 flex-1 text-[15px] leading-snug break-words">{line.text}</p>
-            <div role="group" aria-label={`Who sings line ${i + 1}`} className="flex shrink-0 gap-1 rounded-[12px] bg-fg/[0.05] p-0.5">
+            <div role="group" aria-label={t("whoSingsLine", { n: i + 1 })} className="flex shrink-0 gap-1 rounded-[12px] bg-fg/[0.05] p-0.5">
               {CHOICES.map(({ part, label }) => {
                 const on = parts[i] === part;
                 return (
@@ -83,7 +86,7 @@ export function PartsEditor({ song, onDone }: { song: Song; onDone?: () => void 
                     className={cx("h-8 min-w-11 rounded-[10px] px-2 text-[13px] transition-colors duration-150", on ? "font-semibold" : "text-muted hover:text-fg")}
                     style={on ? { color: partColor[part], background: tint(partColor[part], 16) } : undefined}
                   >
-                    {label}
+                    {t(label)}
                   </button>
                 );
               })}
@@ -100,17 +103,17 @@ export function PartsEditor({ song, onDone }: { song: Song; onDone?: () => void 
         {(changed || !verified) && (
           <Button onClick={save} disabled={saving}>
             {saving && <Loader2 className="size-4 animate-spin" aria-hidden />}
-            {changed ? "Save" : "These are right"}
+            {changed ? t("save") : t("theseRight")}
           </Button>
         )}
         {changed && (
           <Button variant="ghost" onClick={() => setParts(initial)} disabled={saving}>
-            Undo changes
+            {t("undoChanges")}
           </Button>
         )}
         {onDone && (
           <Button variant="ghost" onClick={onDone} disabled={saving}>
-            {changed ? "Cancel" : "Close"}
+            {changed ? t("cancel") : t("close")}
           </Button>
         )}
       </div>

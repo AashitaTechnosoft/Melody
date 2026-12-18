@@ -8,6 +8,8 @@ import { cacheSong, keys } from "@/lib/data";
 import { invalidate } from "@/lib/query";
 import { ImportProgress } from "@/components/catalog/ImportProgress";
 import { Button, Notice } from "@/components/ui";
+import { useT } from "@/lib/i18n";
+import { tr } from "@/lib/words";
 
 const POLL_MS = 1000;
 /** Re-times started in this tab, by song, so leaving the page and coming back shows the progress again. */
@@ -18,6 +20,7 @@ const running = new Map<string, string>();
  * The song can still be sung meanwhile; a failure leaves it as it was.
  */
 export function Retime({ song }: { song: Song }) {
+  const t = useT("catalogParts");
   const [jobId, setJobId] = useState<string | null>(() => running.get(song.id) ?? null);
   const [job, setJob] = useState<JobView | null>(null);
   const [starting, setStarting] = useState(false);
@@ -60,12 +63,12 @@ export function Retime({ song }: { song: Song }) {
         if (j.status === "done") {
           if (j.song) cacheSong(j.song);
           invalidate(keys.songs, keys.song(song.id));
-          return end({ ok: true, text: "Re-timed. The lyrics now follow this recording." });
+          return end({ ok: true, text: tr("catalogParts", "retimed") });
         }
-        if (j.status === "failed") return end({ ok: false, text: `${j.error || "Re-timing didn't work."} The song is as it was.` });
+        if (j.status === "failed") return end({ ok: false, text: j.error ? tr("catalogParts", "retimeFailed", { error: j.error }) : tr("catalogParts", "retimeFailedPlain") });
       } catch (err) {
         if (ctrl.signal.aborted) return;
-        if (err instanceof ApiError && err.status === 404) return end({ ok: false, text: "Re-timing stopped. The song is as it was." });
+        if (err instanceof ApiError && err.status === 404) return end({ ok: false, text: tr("catalogParts", "retimeStopped") });
         // Network trouble: keep asking.
       }
       timer = setTimeout(tick, POLL_MS);
@@ -80,8 +83,8 @@ export function Retime({ song }: { song: Song }) {
   if (jobId)
     return (
       <div className="mt-6">
-        <ImportProgress job={job} title="Re-timing the lyrics" />
-        <p className="mt-2 text-sm text-muted">You can still sing the song as it is meanwhile.</p>
+        <ImportProgress job={job} title={t("retimingTitle")} />
+        <p className="mt-2 text-sm text-muted">{t("stillSing")}</p>
       </div>
     );
   return (
@@ -92,9 +95,9 @@ export function Retime({ song }: { song: Song }) {
         </Notice>
       )}
       <p className="flex flex-wrap items-center gap-x-1 text-sm text-muted">
-        Lyrics out of sync?
+        {t("outOfSync")}
         <Button variant="ghost" size="sm" onClick={start} disabled={starting} className="text-muted">
-          <RefreshCw className="size-4" aria-hidden /> Re-time
+          <RefreshCw className="size-4" aria-hidden /> {t("retime")}
         </Button>
       </p>
     </div>

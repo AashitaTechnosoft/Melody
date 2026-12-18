@@ -1,11 +1,21 @@
 import {
+  APP_AREAS,
   bestTranspose,
+  GENRE_GROUPS,
+  GENRES,
+  INSTRUMENTS,
+  LANGUAGES,
+  MOODS,
+  PASTE_LIMITS,
+  RHYTHMS,
   formatMs,
   isUserLine,
-  partLabel,
   transposeKey,
   VOICE_TYPE_RANGES,
+  type AppKey,
   type Genre,
+  type Language,
+  type Mood,
   type Part,
   type Rhythm,
   type SectionKind,
@@ -15,90 +25,41 @@ import {
 } from "@songmate/shared";
 import type { Instrument } from "@songmate/shared";
 import { c } from "@/lib/theme";
+import { currentLang, tr } from "@/lib/words";
 
-export const SECTION_LABEL: Record<SectionKind, string> = {
-  intro: "Intro",
-  verse: "Verse",
-  prechorus: "Pre-chorus",
-  chorus: "Chorus",
-  bridge: "Bridge",
-  outro: "Outro",
-};
+/**
+ * A record whose values are looked up in the language on screen each time one is read, so the labels below
+ * keep their old shape (`GENRE_LABEL[g]`, `Object.keys(SECTION_LABEL)`) and still follow the language.
+ */
+function wordsFor<K extends string, V>(keys: readonly K[], word: (k: K) => V): Record<K, V> {
+  const base = Object.fromEntries(keys.map((k) => [k, k])) as Record<string, unknown>;
+  return new Proxy(base, { get: (t, p) => (typeof p === "string" && Object.hasOwn(t, p) ? word(p as K) : Reflect.get(t, p)) }) as Record<K, V>;
+}
 
-export const CHOICE_LABEL: Record<SingChoice, string> = {
-  male: "Male part",
-  female: "Female part",
-  both: "Both parts",
-  solo: "Solo (full song)",
-};
+const SECTIONS = ["intro", "verse", "prechorus", "chorus", "bridge", "outro"] as const satisfies readonly SectionKind[];
 
-export const GENRE_LABEL: Record<Genre, string> = {
-  pop: "Pop",
-  bollywood: "Bollywood",
-  acoustic: "Acoustic",
-  rnb: "R&B",
-  rock: "Rock",
-  lofi: "Lo-fi",
-  edm: "EDM",
-  ghazal: "Classical ghazal",
-  filmiGhazal: "Filmi ghazal",
-  modernGhazal: "Modern ghazal",
-  sufiGhazal: "Sufi ghazal",
-  dancePop: "Dance pop",
-  house: "House",
-  disco: "Disco",
-  bollywoodRomantic: "Bollywood romantic",
-  bollywoodDance: "Bollywood dance",
-  bollywood90s: "90s Bollywood",
-  retroBollywood: "Retro Bollywood",
-  qawwali: "Qawwali",
-  sufiRock: "Sufi rock",
-  bhangra: "Bhangra",
-  punjabiPop: "Punjabi pop",
-  garba: "Garba",
-  rajasthaniFolk: "Rajasthani folk",
-  baul: "Baul",
-  indieFolk: "Indie folk",
-  hindustani: "Hindustani classical",
-  thumri: "Thumri",
-  bhajan: "Bhajan",
-  indianFusion: "Indian fusion",
-  softRock: "Soft rock",
-  country: "Country",
-  blues: "Blues",
-  hipHop: "Hip-hop",
-  jazz: "Jazz",
-  reggae: "Reggae",
-};
+export const SECTION_LABEL: Record<SectionKind, string> = wordsFor(SECTIONS, (k) => tr("makeLib", `section_${k}`));
+
+export const CHOICE_LABEL: Record<SingChoice, string> = wordsFor(["male", "female", "both", "solo"] as const, (k) => tr("makeLib", `choice_${k}`));
+
+export const GENRE_LABEL: Record<Genre, string> = wordsFor(GENRES, (g) => tr("songsStyles", `genre_${g}`));
 
 /** Rhythm picker labels; `beat` is the cycle or meter shown under the name. */
-export const RHYTHM_LABEL: Record<Rhythm, { label: string; beat: string }> = {
-  auto: { label: "Auto", beat: "fits the genre" },
-  keherwa: { label: "Keherwa", beat: "8 beats" },
-  dadra: { label: "Dadra", beat: "6 beats · 6/8" },
-  rupak: { label: "Rupak", beat: "7 beats" },
-  teentaal: { label: "Teentaal", beat: "16 beats" },
-  straight: { label: "Straight", beat: "4/4" },
-  swing: { label: "Swing", beat: "shuffle" },
-  waltz: { label: "Waltz", beat: "3/4" },
-};
+export const RHYTHM_LABEL: Record<Rhythm, { label: string; beat: string }> = wordsFor(RHYTHMS, (r) => ({ label: tr("songsStyles", `rhythm_${r}`), beat: tr("songsStyles", `beat_${r}`) }));
 
-export const INSTRUMENT_LABEL: Record<Instrument, string> = {
-  drums: "Drums",
-  tabla: "Tabla",
-  dholak: "Dholak",
-  harmonium: "Harmonium",
-  sitar: "Sitar",
-  santoor: "Santoor",
-  sarangi: "Sarangi",
-  shehnai: "Shehnai",
-  flute: "Flute",
-  guitar: "Guitar",
-  piano: "Piano",
-  strings: "Strings",
-  bass: "Bass",
-  synth: "Synth",
-};
+export const INSTRUMENT_LABEL: Record<Instrument, string> = wordsFor(INSTRUMENTS, (i) => tr("songsStyles", `instrument_${i}`));
+
+/** "Happy", in the language on screen. */
+export const moodLabel = (mood: string) => (MOODS.includes(mood as Mood) ? tr("songsStyles", `mood_${mood as Mood}`) : cap(mood));
+
+/** The language a song is sung in ("Hindi"), in the language on screen. */
+export const languageLabel = (language: string) => (LANGUAGES.includes(language as Language) ? tr("songsStyles", `language_${language as Language}`) : cap(language));
+
+/** A group of styles (GENRE_GROUPS' id, or "all"), in the language on screen. */
+export function genreGroupLabel(id: string): string {
+  const key = `group_${id}`;
+  return key in APP_AREAS.songsStyles.en ? tr("songsStyles", key as AppKey<"songsStyles">) : (GENRE_GROUPS.find((g) => g.id === id)?.label ?? id);
+}
 
 export const isCatalog = (song: Pick<Song, "source">) => song.source === "catalog";
 
@@ -122,14 +83,14 @@ export function singHref(song: Pick<Song, "id">, choice: SingChoice, transpose?:
 
 /** One muted line under a song title: the artist of a catalog song, else its style. */
 export function songSubtitle(song: Song): string {
-  return isCatalog(song) ? song.catalog?.artist || "Song" : styleLabel(song);
+  return isCatalog(song) ? song.catalog?.artist || tr("makeLib", "song") : styleLabel(song);
 }
 
 /** "Filmi ghazal" (or "Pop + Sufi rock" for a blend), plus the rhythm when chosen and "Light" for the soft feel. */
 export function styleLabel(song: Pick<Song, "genre" | "rhythm" | "light" | "blendGenres">): string {
   const parts = [[song.genre, ...(song.blendGenres ?? [])].map((g) => GENRE_LABEL[g] ?? g).join(" + ")];
   if (song.rhythm && song.rhythm !== "auto") parts.push(RHYTHM_LABEL[song.rhythm]?.label ?? song.rhythm);
-  if (song.light) parts.push("Light");
+  if (song.light) parts.push(tr("makeLib", "styleLight"));
   return parts.join(" · ");
 }
 
@@ -173,7 +134,9 @@ export function keyAfter(song: Song, semitones: number) {
 }
 
 export function formatShift(n: number) {
-  return n === 0 ? "original key" : `${n > 0 ? "+" : "−"}${Math.abs(n)} semitone${Math.abs(n) === 1 ? "" : "s"}`;
+  if (n === 0) return tr("makeLib", "shiftOriginal");
+  const one = Math.abs(n) === 1;
+  return n > 0 ? tr("makeLib", one ? "shiftUpOne" : "shiftUpMany", { count: n }) : tr("makeLib", one ? "shiftDownOne" : "shiftDownMany", { count: -n });
 }
 
 /** Default part from the profile's voice type. */
@@ -184,10 +147,9 @@ export function defaultChoice(song: Song, profile: VoiceProfile | null): SingCho
 }
 
 export function choiceExplainer(song: Song, choice: SingChoice): string {
-  if (!song.isDuet || choice === "solo") return "You sing every line. The AI plays the backing track, with a quiet guide melody if you want one.";
-  if (choice === "both") return "You sing every line, both parts. The AI keeps the band playing and shadows you with a soft guide.";
-  const other = choice === "male" ? "female" : "male";
-  return `You sing the ${partLabel[choice]} lines and the shared "Both" lines. The AI partner sings the ${partLabel[other]} lines in a ${other} voice.`;
+  if (!song.isDuet || choice === "solo") return tr("makeLib", "explainSolo");
+  if (choice === "both") return tr("makeLib", "explainBoth");
+  return tr("makeLib", choice === "male" ? "explainMale" : "explainFemale");
 }
 
 export function songDuration(song: Song) {
@@ -196,16 +158,23 @@ export function songDuration(song: Song) {
 
 export function formatDate(iso: string) {
   try {
-    return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+    return new Date(iso).toLocaleDateString(currentLang(), { month: "short", day: "numeric", timeZone: "UTC" });
   } catch {
     return iso.slice(0, 10);
   }
 }
 
 export function voiceTypeLabel(profile: VoiceProfile) {
-  return VOICE_TYPE_RANGES[profile.voiceType].label;
+  return profile.voiceType in VOICE_TYPE_RANGES ? tr("makeLib", `voice_${profile.voiceType}`) : profile.voiceType;
 }
 
 export function scoreColor(score: number) {
   return score >= 80 ? c.success : score >= 60 ? c.warning : c.danger;
+}
+
+/** Why lyrics longer than one song are not taken, in the language on screen (the person takes lines out). */
+export function lyricsTooLongText(cut: number): string {
+  return cut === 1
+    ? tr("makeLib", "lyricsTooLongOne", { max: PASTE_LIMITS.linesMax })
+    : tr("makeLib", "lyricsTooLongMany", { max: PASTE_LIMITS.linesMax, count: cut });
 }

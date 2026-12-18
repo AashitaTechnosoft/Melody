@@ -1,0 +1,45 @@
+import { defineArea } from '../define.ts';
+
+/** The person's shayari list (/app/shayari) and one saved shayari's page (/app/shayari/…). */
+export const shayariScreen = defineArea({
+  about:
+    'The "My shayari" list and one saved shayari\'s page in Melody, a song-making app. "Shayari" is Urdu/Hindi short poetry: keep the word as it is (in the language\'s script). Shayari is made into a card with a background and a font, which can be sent to someone.',
+  en: {
+    eyebrow: 'Create',
+    title: 'My shayari',
+    newShayari: 'New shayari',
+    loadFailed: 'Couldn’t load your shayari',
+    emptyTitle: 'No shayari yet',
+    emptyBody: 'Write one from a thought, make it a beautiful card and send it to someone.',
+    write: 'Write shayari',
+    archived: 'Archived shayari',
+    draft: 'Draft',
+    tileMeta: '{language} · {count} lines · {date}',
+    back: 'My shayari',
+    openFailed: 'Couldn’t open this shayari',
+    yourShayari: 'Your shayari',
+    askDelete: 'Delete this shayari for good?',
+    deleting: 'Deleting…',
+    delete: 'Delete',
+    keep: 'Keep it',
+  },
+  hi: {
+    eyebrow: 'बनाइए',
+    title: 'मेरी शायरी',
+    newShayari: 'नई शायरी',
+    loadFailed: 'आपकी शायरी लोड नहीं हो सकी',
+    emptyTitle: 'अभी कोई शायरी नहीं',
+    emptyBody: 'किसी ख़याल से शायरी लिखें, उसे सुंदर कार्ड बनाएँ और किसी को भेजें।',
+    write: 'शायरी लिखें',
+    archived: 'आर्काइव की गई शायरी',
+    draft: 'ड्राफ़्ट',
+    tileMeta: '{language} · {count} लाइनें · {date}',
+    back: 'मेरी शायरी',
+    openFailed: 'यह शायरी खुल नहीं सकी',
+    yourShayari: 'आपकी शायरी',
+    askDelete: 'यह शायरी हमेशा के लिए मिटाएँ?',
+    deleting: 'मिटा रहे हैं…',
+    delete: 'मिटाएँ',
+    keep: 'रहने दें',
+  },
+});

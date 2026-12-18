@@ -1,4 +1,7 @@
+"use client";
+
 import { c, tint } from "@/lib/theme";
+import { useT } from "@/lib/i18n";
 
 /**
  * Tuner-style arc. `cents` is the offset from the reference note (±100 shown),
@@ -20,6 +23,7 @@ export function PitchMeter({
   tolerance?: number;
   size?: number;
 }) {
+  const t = useT("practiceLib");
   const w = size;
   const h = size * 0.62;
   const cx = w / 2;
@@ -61,11 +65,11 @@ export function PitchMeter({
         {note ?? "–"}
       </span>
       <div className="mt-2 flex items-center gap-3 text-sm">
-        <span className="text-faint">flat</span>
+        <span className="text-faint">{t("flat")}</span>
         <span className="min-w-24 text-center font-medium tabular-nums" style={{ color }}>
-          {cents == null ? caption ?? "sing…" : `${cents > 0 ? "+" : ""}${Math.round(cents)}¢`}
+          {cents == null ? caption ?? t("sing") : `${cents > 0 ? "+" : ""}${Math.round(cents)}¢`}
         </span>
-        <span className="text-faint">sharp</span>
+        <span className="text-faint">{t("sharp")}</span>
       </div>
     </div>
   );

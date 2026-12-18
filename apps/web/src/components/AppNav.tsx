@@ -6,15 +6,17 @@ import { usePathname } from "next/navigation";
 import { ChevronRight, Home, LogIn, Mic, PlusCircle, Settings, SlidersHorizontal, User } from "lucide-react";
 import type { ApiUser } from "@/lib/api";
 import { useAccount } from "@/lib/data";
+import { useT, type T } from "@/lib/i18n";
+import { LanguagePicker } from "./site/LanguagePicker";
 import { Logo } from "./brand";
 import { ThemeToggle } from "./ThemeToggle";
 import { cx } from "./ui";
 
 const NAV = [
-  { href: "/app", label: "Home", icon: Home },
-  { href: "/app/search", label: "Sing", icon: Mic },
-  { href: "/app/create", label: "Create", icon: PlusCircle },
-  { href: "/app/tools", label: "Tools", icon: SlidersHorizontal },
+  { href: "/app", key: "home", icon: Home },
+  { href: "/app/search", key: "sing", icon: Mic },
+  { href: "/app/create", key: "create", icon: PlusCircle },
+  { href: "/app/tools", key: "tools", icon: SlidersHorizontal },
 ] as const;
 
 /** The profile is reached from the account card (sidebar) or the avatar (phone top bar), not the nav. */
@@ -31,13 +33,14 @@ function isActive(path: string | null, href: string) {
 }
 
 /** The name a user is shown by: their display name, else the start of their email. */
-function shownName(user: ApiUser): string {
-  if (user.isGuest) return "Guest singer";
-  return user.displayName.trim() || user.email?.split("@")[0] || "You";
+function shownName(user: ApiUser, t: T<"nav">): string {
+  if (user.isGuest) return t("guestSinger");
+  return user.displayName.trim() || user.email?.split("@")[0] || t("you");
 }
 
 /** A round badge with the first letter of the user's name (accounts have no photo yet); a person icon for guests. */
 function Avatar({ user, className }: { user: ApiUser; className?: string }) {
+  const t = useT("nav");
   if (user.isGuest) {
     return (
       <span aria-hidden className={cx("grid shrink-0 place-items-center rounded-full bg-fg/[0.08] text-muted", className)}>
@@ -45,7 +48,7 @@ function Avatar({ user, className }: { user: ApiUser; className?: string }) {
       </span>
     );
   }
-  const initial = Array.from(shownName(user))[0]?.toLocaleUpperCase() ?? "?";
+  const initial = Array.from(shownName(user, t))[0]?.toLocaleUpperCase() ?? "?";
   return (
     <span aria-hidden className={cx("grid shrink-0 place-items-center rounded-full bg-accent2 font-bold text-bg select-none", className)}>
       {initial}
@@ -62,6 +65,7 @@ const sideLink = (active: boolean) =>
 function SidebarInner({ path }: { path: string | null }) {
   // Plan and credits come from GET /api/me and are shown only while billing is on.
   const { user, plan, billing, billingEnabled } = useAccount();
+  const t = useT("nav");
   const settingsActive = isActive(path, "/app/settings");
   const profileActive = isActive(path, PROFILE);
   return (
@@ -69,13 +73,13 @@ function SidebarInner({ path }: { path: string | null }) {
       <div className="px-2.5 pt-1 pb-8">
         <Logo href="/" />
       </div>
-      <nav className="flex flex-col gap-0.5" aria-label="Main">
-        {NAV.map(({ href, label, icon: Icon }) => {
+      <nav className="flex flex-col gap-0.5" aria-label={t("navLabel")}>
+        {NAV.map(({ href, key, icon: Icon }) => {
           const active = isActive(path, href);
           return (
             <Link key={href} href={href} aria-current={active ? "page" : undefined} className={sideLink(active)}>
               <Icon className={cx("size-[18px] transition-colors duration-150", active ? "text-accent" : "text-faint group-hover:text-muted")} strokeWidth={1.75} />
-              {label}
+              {t(key)}
             </Link>
           );
         })}
@@ -84,9 +88,15 @@ function SidebarInner({ path }: { path: string | null }) {
         {billingEnabled && billing && (
           <Link href="/app/settings" className="block border-t border-line px-2.5 pt-4 transition-colors duration-150 hover:text-fg">
             <p className="text-sm font-medium text-fg">
-              {plan === "pro" || billing.unlimited ? "Melody Pro" : `${billing.songCredits} free song${billing.songCredits === 1 ? "" : "s"} left`}
+              {plan === "pro" || billing.unlimited
+                ? t("proPlan")
+                : billing.songCredits === 1
+                  ? t("freeSongLeft")
+                  : t("freeSongsLeft", { count: billing.songCredits })}
             </p>
-            <p className="mt-0.5 text-xs text-muted">{plan === "pro" || billing.unlimited ? "Unlimited songs" : `${billing.dailyFreeCredits} new each day`}</p>
+            <p className="mt-0.5 text-xs text-muted">
+              {plan === "pro" || billing.unlimited ? t("unlimitedSongs") : t("newEachDay", { count: billing.dailyFreeCredits })}
+            </p>
           </Link>
         )}
         <div className="flex flex-col gap-0.5 border-t border-line pt-3">
@@ -101,8 +111,8 @@ function SidebarInner({ path }: { path: string | null }) {
             >
               <Avatar user={user} className="size-10 text-[15px]" />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[15px] font-semibold text-fg">{shownName(user)}</span>
-                <span className="block text-[13px] text-muted">View profile</span>
+                <span className="block truncate text-[15px] font-semibold text-fg">{shownName(user, t)}</span>
+                <span className="block text-[13px] text-muted">{t("viewProfile")}</span>
               </span>
               <ChevronRight className="size-4 text-faint transition-colors duration-150 group-hover:text-muted" strokeWidth={2} />
             </Link>
@@ -110,15 +120,18 @@ function SidebarInner({ path }: { path: string | null }) {
           {user?.isGuest && (
             <Link href="/signin" className={sideLink(false)}>
               <LogIn className="size-[18px] text-faint group-hover:text-muted" strokeWidth={1.75} />
-              Sign in
+              {t("signin")}
             </Link>
           )}
           <div className="flex items-center gap-1">
             <Link href="/app/settings" aria-current={settingsActive ? "page" : undefined} className={cx(sideLink(settingsActive), "flex-1")}>
               <Settings className={cx("size-[18px]", settingsActive ? "text-accent" : "text-faint group-hover:text-muted")} strokeWidth={1.75} />
-              Settings
+              {t("settings")}
             </Link>
             <ThemeToggle />
+          </div>
+          <div className="px-1 pt-1">
+            <LanguagePicker up />
           </div>
         </div>
       </div>
@@ -127,11 +140,12 @@ function SidebarInner({ path }: { path: string | null }) {
 }
 
 function BottomInner({ path }: { path: string | null }) {
+  const t = useT("nav");
   if (path?.endsWith("/sing")) return null;
   return (
-    <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-bg pb-[env(safe-area-inset-bottom)] lg:hidden">
+    <nav aria-label={t("navLabel")} className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-bg pb-[env(safe-area-inset-bottom)] lg:hidden">
       <div className="mx-auto grid max-w-lg grid-cols-4">
-        {NAV.map(({ href, label, icon: Icon }) => {
+        {NAV.map(({ href, key, icon: Icon }) => {
           const active = isActive(path, href);
           return (
             <Link
@@ -141,7 +155,7 @@ function BottomInner({ path }: { path: string | null }) {
               className="flex flex-col items-center gap-1 py-2.5 text-[11px] font-medium"
             >
               <Icon className={cx("size-[22px] transition-colors duration-150", active ? "text-accent" : "text-faint")} strokeWidth={1.75} />
-              <span className={active ? "text-fg" : "text-faint"}>{label}</span>
+              <span className={active ? "text-fg" : "text-faint"}>{t(key)}</span>
             </Link>
           );
         })}
@@ -166,18 +180,20 @@ function TopBarInner({ path }: { path: string | null }) {
   // On short phones the sing studio needs the whole screen; its back button leads out.
   const singing = path?.endsWith("/sing");
   const { user } = useAccount();
+  const t = useT("nav");
   return (
     <header className={cx("sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line bg-bg px-4 lg:hidden [&>a]:min-h-11", singing && "max-lg:[@media(max-height:719px)]:hidden")}>
       <Logo href="/app" />
       <div className="flex items-center gap-2">
         <ThemeToggle />
+        <LanguagePicker compact />
         {user?.isGuest && (
-          <Link href="/signin" className="flex h-11 items-center rounded-md px-2 text-[15px] font-medium text-muted transition-colors duration-150 hover:text-fg">
-            Sign in
+          <Link href="/signin" className="flex h-11 items-center rounded-md px-2 text-[15px] font-medium whitespace-nowrap text-muted transition-colors duration-150 hover:text-fg">
+            {t("signin")}
           </Link>
         )}
         {user ? (
-          <Link href={PROFILE} aria-label="Your profile" className="-m-1 grid size-11 place-items-center rounded-full">
+          <Link href={PROFILE} aria-label={t("yourProfile")} className="-m-1 grid size-11 place-items-center rounded-full">
             <Avatar user={user} className={cx("size-[34px] text-sm", isActive(path, PROFILE) && "ring-2 ring-accent ring-offset-2 ring-offset-bg")} />
           </Link>
         ) : (

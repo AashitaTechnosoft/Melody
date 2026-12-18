@@ -6,8 +6,9 @@ import { Menu, X } from "lucide-react";
 import { Logo } from "@/components/brand";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { InstallButton } from "@/components/pwa/InstallApp";
-
-export type NavItem = { href: string; label: string };
+import { LanguagePicker } from "@/components/site/LanguagePicker";
+import { useT } from "@/lib/i18n";
+import { SITE_NAV } from "@/lib/siteNav";
 
 const link = "min-h-11 items-center whitespace-nowrap text-[15px] font-medium text-muted transition-colors hover:text-fg";
 
@@ -16,9 +17,17 @@ const link = "min-h-11 items-center whitespace-nowrap text-[15px] font-medium te
  * Below `md` the page links fold into a menu so the bar stays one line on a phone; below `sm`
  * Sign in and Install move into that menu too, so the bar fits a 320px screen.
  * The bar is a fixed 4rem tall: the landing hero fills the rest of the first screen by that height.
+ *
+ * Every word is in the app's language. The language picker sits just before Sign in and stays in the bar
+ * on every screen size; the header is the positioned box, so its menu can hang from the header's edges on
+ * phones.
  */
-export function SiteHeader({ nav }: { nav: NavItem[] }) {
+export function SiteHeader() {
   const [open, setOpen] = useState(false);
+  const t = useT("nav");
+  const navLabel = t("navLabel");
+  const signin = t("signin");
+  const nav = SITE_NAV.map((n) => ({ href: n.href, label: t(n.key) }));
 
   useEffect(() => {
     if (!open) return;
@@ -31,7 +40,7 @@ export function SiteHeader({ nav }: { nav: NavItem[] }) {
     <header className="relative z-30">
       <div className="mx-auto flex h-16 max-w-6xl items-center gap-2 px-3 sm:gap-3 sm:px-6 md:gap-6 lg:gap-8">
         <Logo />
-        <nav aria-label="Main" className="hidden items-center gap-5 md:flex lg:gap-6">
+        <nav aria-label={navLabel} className="hidden items-center gap-5 md:flex lg:gap-6">
           {nav.map((n) => (
             <Link key={n.href} href={n.href} className={`${link} inline-flex`}>
               {n.label}
@@ -42,15 +51,18 @@ export function SiteHeader({ nav }: { nav: NavItem[] }) {
           <InstallButton className="hidden sm:block md:hidden lg:block" />
           <InstallButton className="hidden md:block lg:hidden" variant="icon" />
           <ThemeToggle className="!m-0 max-sm:!w-10" />
+          <div className="flex items-center max-sm:mx-1">
+            <LanguagePicker />
+          </div>
           <Link href="/signin" className={`${link} hidden px-2 sm:inline-flex`}>
-            Sign in
+            {signin}
           </Link>
           <button
             type="button"
             onClick={() => setOpen((v) => !v)}
             aria-expanded={open}
             aria-controls="site-menu"
-            aria-label={open ? "Close menu" : "Menu"}
+            aria-label={open ? t("close") : t("menu")}
             className="grid size-10 place-items-center rounded-full text-muted hover:bg-fg/[0.05] hover:text-fg sm:size-11 md:hidden"
           >
             {open ? <X className="size-5" aria-hidden /> : <Menu className="size-5" aria-hidden />}
@@ -58,8 +70,8 @@ export function SiteHeader({ nav }: { nav: NavItem[] }) {
         </div>
       </div>
       {open && (
-        <nav id="site-menu" aria-label="Main" className="animate-fade-up border-b border-line bg-bg px-3 pb-4 sm:px-6 md:hidden">
-          {[...nav, { href: "/signin", label: "Sign in" }].map((n) => (
+        <nav id="site-menu" aria-label={navLabel} className="animate-fade-up border-b border-line bg-bg px-3 pb-4 sm:px-6 md:hidden">
+          {[...nav, { href: "/signin", label: signin }].map((n) => (
             <Link key={n.href} href={n.href} onClick={() => setOpen(false)} className={`${link} flex w-full border-t border-line first:border-t-0`}>
               {n.label}
             </Link>

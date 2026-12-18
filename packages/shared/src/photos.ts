@@ -6,6 +6,7 @@
 
 import type { Language, Song } from './types.ts';
 import type { ShayariLanguage } from './shayari.ts';
+import type { PhotoTakenFrom } from './photo-age.ts';
 
 export const PHOTO_LIMITS = {
   /** Photos one idea can have. */
@@ -36,6 +37,10 @@ export interface Photo {
   /** What the AI sees in it, one short line; edited or cleared by the person. Empty: nothing to add to the idea. */
   description: string;
   createdAt: string;
+  /** When it was taken (photo-age.ts: "YYYY", "YYYY-MM-DD" or with the time); missing: not known. */
+  takenAt?: string;
+  /** Where `takenAt` came from: the camera's record, or the AI's guess from the picture. */
+  takenFrom?: PhotoTakenFrom;
 }
 
 /** A photo as a song keeps it. */
@@ -44,7 +49,13 @@ export interface PhotoRef {
   url: string;
   width: number;
   height: number;
+  /** As on the Photo, so a video can show them oldest first. */
+  takenAt?: string;
+  takenFrom?: PhotoTakenFrom;
 }
+
+/** The photo as a song keeps it. */
+export const photoRef = ({ id, url, width, height, takenAt, takenFrom }: PhotoRef): PhotoRef => ({ id, url, width, height, ...(takenAt && { takenAt, takenFrom }) });
 
 /** The photos a song was made with, in the person's order. */
 export interface SongPhotos {
@@ -161,6 +172,76 @@ export const LYRIC_BACKS: readonly LyricBack[] = ['band', 'shadow'];
 export const wordKey = (lineId: string, index: number) => `${lineId}:${index}`;
 export const LYRIC_MARK_LIMITS = { words: 300, lines: 300 } as const;
 
+/**
+ * Which part of a video a photo is in: the opening (over the song's start, a spoken or music intro: say the
+ * person who made the song), the story (the song itself, oldest first: say the person it is for) or the
+ * closing (its last part). A photo can open and close both.
+ */
+export type PhotoGroup = 'opening' | 'story' | 'closing';
+/** The most times the opening photos come back in the middle of the story. */
+export const PHOTO_RETURNS_MAX = 2;
+/** The most turns a video has: each photo opening and closing, and the opening ones coming back. */
+export const VIDEO_TURNS_MAX = 2 * PHOTO_LIMITS.videoMax + PHOTO_RETURNS_MAX;
+
+/**
+ * The photos by their part of the video, as indexes into the video's photos: the opening ones (over the
+ * spoken or music intro), the story (the song itself) and the closing ones (over its last part). A photo
+ * can open and close both. `returns`: times an opening photo comes back in the story (0 to PHOTO_RETURNS_MAX).
+ */
+export interface PhotoOrder {
+  opening: number[];
+  story: number[];
+  closing: number[];
+  returns: number;
+}
+
+/** Every photo in the story, in order: a video without groups. */
+export const storyOnly = (photos: number): PhotoOrder => ({ opening: [], story: Array.from({ length: Math.max(0, Math.floor(photos)) }, (_, i) => i), closing: [], returns: 0 });
+
+/**
+ * The groups for photos given as ids: `opening` and `closing` pick from them (unknown ids are ignored), the
+ * rest are the story; each group keeps the photos' order.
+ */
+export function photoOrder(ids: string[], groups: { opening?: string[]; closing?: string[]; returns?: number } = {}): PhotoOrder {
+  const opens = new Set(groups.opening ?? []);
+  const closes = new Set(groups.closing ?? []);
+  const all = ids.map((id, i) => ({ id, i }));
+  const opening = all.filter((p) => opens.has(p.id)).map((p) => p.i);
+  const closing = all.filter((p) => closes.has(p.id)).map((p) => p.i);
+  const story = all.filter((p) => !opens.has(p.id) && !closes.has(p.id)).map((p) => p.i);
+  return { opening, story, closing, returns: Math.max(0, Math.min(PHOTO_RETURNS_MAX, Math.floor(groups.returns ?? 0))) };
+}
+
+/** One turn of a video: which photo (by its index among the video's photos), in which group; `again` when an opening photo comes back. */
+export interface VideoTurn {
+  photoIndex: number;
+  group: PhotoGroup;
+  again?: boolean;
+}
+
+/**
+ * The video's turns in order: the opening photos, the story with an opening photo coming back `returns`
+ * times (evenly spread, never first or last; only with two story photos or more), then the closing ones.
+ */
+export function videoTurns(order: PhotoOrder): VideoTurn[] {
+  const story: VideoTurn[] = order.story.map((i) => ({ photoIndex: i, group: 'story' }));
+  const r = order.opening.length && story.length >= 2 ? Math.min(order.returns, story.length - 1) : 0;
+  const middle: VideoTurn[] = [];
+  let k = 1;
+  story.forEach((t, i) => {
+    middle.push(t);
+    // After the story photo at each (k / (r + 1)) of the way through.
+    while (k <= r && i + 1 === Math.max(1, Math.round((story.length * k) / (r + 1)))) {
+      middle.push({ photoIndex: order.opening[(k - 1) % order.opening.length], group: 'opening', again: true });
+      k++;
+    }
+  });
+  return [...order.opening.map((i): VideoTurn => ({ photoIndex: i, group: 'opening' })), ...middle, ...order.closing.map((i): VideoTurn => ({ photoIndex: i, group: 'closing' }))];
+}
+
+/** How many turns a video of these groups has: each photo once, a photo in both groups twice, plus its returns. */
+export const turnCount = (order: PhotoOrder) => videoTurns(order).length;
+
 /** Who a video is for: "For Maa · from Kirtika" at the top, and a short message under it. */
 export interface VideoDedication {
   to?: string;
@@ -195,8 +276,13 @@ export interface MakePhotoVideoInput {
   motion?: VideoMotion;
   /** Defaults to 'flash'. Means nothing with one photo. */
   transition?: VideoTransition;
-  /** One per gap between photos (photos − 1), in order; overrides `transition`. */
+  /** One per gap between turns (turns − 1: photos − 1 without groups), in order; overrides `transition`. */
   transitions?: VideoTransition[];
+  /** Photos (of `photoIds`) that open the video, and that close it (a photo can do both); the rest are the story. Each group keeps photoIds' order. */
+  opening?: string[];
+  closing?: string[];
+  /** Times an opening photo comes back in the middle of the story, 0 to PHOTO_RETURNS_MAX. Defaults to 0. */
+  returns?: number;
   /** The lyrics' face. Defaults to 'sans'. */
   font?: VideoFont;
   /** The colour sung words turn. Defaults to 'gold'. */
@@ -222,6 +308,9 @@ export interface MakePhotoVideoInput {
 /** One photo's turn in a video, in ms from the video's start. */
 export interface PhotoVideoSegment {
   photoId: string;
+  /** Its part of the video (missing from older servers: 'story'); `again`: an opening photo come back in the story. */
+  group?: PhotoGroup;
+  again?: boolean;
   startMs: number;
   endMs: number;
   /** The part of the song it opens on ("Verse 1", "Chorus", "Music"), or the sung part after a shorter music break; "" without a song. */
@@ -233,7 +322,7 @@ export interface PhotoVideoPlan {
   /** Where in the song the video starts. */
   startMs: number;
   durationMs: number;
-  /** In the photos' order, back to back from 0 to durationMs. */
+  /** Turn by turn (each photo once, in the photos' order, without groups), back to back from 0 to durationMs. */
   segments: PhotoVideoSegment[];
   /** False when the song has no music to play (the video is silent, a few seconds a photo). */
   withMusic: boolean;

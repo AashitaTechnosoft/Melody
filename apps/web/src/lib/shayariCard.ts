@@ -6,6 +6,7 @@
 import { isRtl, type ShayariGloss, type ShayariLanguage, type ShayariTheme } from "@songmate/shared";
 import { drawPhoto, isLight, makeCanvas, PICTURE_SHAPES, shadePicture, wrapText, type PictureShape } from "@/lib/lyricPicture";
 import { fontFor, fontStack, loadShayariFont, SHAYARI_FONTS, type ShayariFontId } from "@/lib/shayariFonts";
+import { tr } from "@/lib/words";
 import {
   colorOf,
   drawPanel,
@@ -91,22 +92,33 @@ export interface ShayariDesign {
 export const DEFAULT_PANEL = "#111114";
 
 /** The drawn backgrounds, with a CSS look-alike for their buttons. */
-export const BACKGROUNDS: { id: Exclude<ShayariBackground, "photo">; label: string; swatch: string }[] = [
-  { id: "night", label: "Chaand raat", swatch: "linear-gradient(160deg,#0b1026,#1b2550 55%,#2c1f4a)" },
-  { id: "rose", label: "Gulaab", swatch: "linear-gradient(135deg,#fde2e4,#f8b4c0 55%,#e98aa0)" },
-  { id: "sunset", label: "Shaam", swatch: "linear-gradient(180deg,#2b1055,#7a2d6b 45%,#e2595b 75%,#f7a35c)" },
-  { id: "parchment", label: "Purana kaagaz", swatch: "radial-gradient(circle,#f3e7cb,#c9a979)" },
-  { id: "rain", label: "Baarish", swatch: "linear-gradient(170deg,#1f2a3a,#3d5068 50%,#56708c)" },
-  { id: "sea", label: "Samandar", swatch: "linear-gradient(180deg,#13233f,#3f6e8c 55%,#f0b77d 74%,#1d4e6b 76%,#0b2436)" },
-  { id: "mehfil", label: "Mehfil", swatch: "radial-gradient(circle,#7a1626,#3a0710)" },
-  { id: "plain", label: "Saada", swatch: "#fbf8f3" },
+/** A picker option whose label is looked up when read (area "shayariParts", key = id), so it follows the language on screen. */
+function option<I extends "night" | "rose" | "sunset" | "parchment" | "rain" | "sea" | "mehfil" | "plain" | "flourish" | "line" | "stars" | "none", R extends object>(id: I, rest: R) {
+  return {
+    id,
+    ...rest,
+    get label() {
+      return tr("shayariParts", id);
+    },
+  };
+}
+
+export const BACKGROUNDS: { id: Exclude<ShayariBackground, "photo">; readonly label: string; swatch: string }[] = [
+  option("night", { swatch: "linear-gradient(160deg,#0b1026,#1b2550 55%,#2c1f4a)" }),
+  option("rose", { swatch: "linear-gradient(135deg,#fde2e4,#f8b4c0 55%,#e98aa0)" }),
+  option("sunset", { swatch: "linear-gradient(180deg,#2b1055,#7a2d6b 45%,#e2595b 75%,#f7a35c)" }),
+  option("parchment", { swatch: "radial-gradient(circle,#f3e7cb,#c9a979)" }),
+  option("rain", { swatch: "linear-gradient(170deg,#1f2a3a,#3d5068 50%,#56708c)" }),
+  option("sea", { swatch: "linear-gradient(180deg,#13233f,#3f6e8c 55%,#f0b77d 74%,#1d4e6b 76%,#0b2436)" }),
+  option("mehfil", { swatch: "radial-gradient(circle,#7a1626,#3a0710)" }),
+  option("plain", { swatch: "#fbf8f3" }),
 ];
 
-export const ORNAMENTS: { id: ShayariOrnament; label: string }[] = [
-  { id: "flourish", label: "Flourish" },
-  { id: "line", label: "Line" },
-  { id: "stars", label: "Stars" },
-  { id: "none", label: "None" },
+export const ORNAMENTS: { id: ShayariOrnament; readonly label: string }[] = [
+  option("flourish", {}),
+  option("line", {}),
+  option("stars", {}),
+  option("none", {}),
 ];
 
 const BY_THEME: Record<ShayariTheme, Exclude<ShayariBackground, "photo">> = {

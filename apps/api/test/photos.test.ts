@@ -40,8 +40,8 @@ async function setup(opts: { ffmpeg?: Ffmpeg; ai?: MockAi; painter?: Painter } =
     const r = await ctx.call('POST', '/api/auth/signup', { email, password: 'correct horse' });
     const headers = { Authorization: `Bearer ${r.json.token}` };
     const call = (method: string, path: string, body?: unknown) => ctx.call(method, path, body, headers);
-    const upload = async (bytes: Uint8Array, type = 'image/png') => {
-      const res = await ctx.app.request('/api/photos', { method: 'POST', headers: { ...headers, 'Content-Type': type }, body: new Blob([bytes as Uint8Array<ArrayBuffer>]) });
+    const upload = async (bytes: Uint8Array, type = 'image/png', query = '') => {
+      const res = await ctx.app.request(`/api/photos${query}`, { method: 'POST', headers: { ...headers, 'Content-Type': type }, body: new Blob([bytes as Uint8Array<ArrayBuffer>]) });
       return { status: res.status, json: (await res.json()) as any };
     };
     return { id: r.json.user.id as string, headers, call, upload };
@@ -90,6 +90,41 @@ test('a photo is stored, described by the AI, listed, edited and deleted', async
   // Again, and an id that can't be one: still 204.
   assert.equal((await a.call('DELETE', `/api/photos/${up.json.id}`)).status, 204);
   assert.equal((await a.call('DELETE', '/api/photos/nope')).status, 204);
+});
+
+test('a photo is dated by the camera, or by the AI when it has no date or is a photo of an old print', async () => {
+  const { signUp, ai } = await setup();
+  const a = await signUp('a@example.test');
+  const year = new Date().getUTCFullYear();
+
+  ai.photoYear = year - 1;
+  const camera = (await a.upload(png(800, 600), 'image/png', '?takenAt=' + `${year - 1}-04-05T06:07:08`)).json;
+  assert.equal(camera.takenAt, `${year - 1}-04-05T06:07:08`);
+  assert.equal(camera.takenFrom, 'camera');
+
+  // A phone photo of a print from long ago: the camera's date is when the copy was made.
+  ai.photoYear = 1985;
+  const print = (await a.upload(png(800, 600), 'image/png', `?takenAt=${year - 1}-04-05`)).json;
+  assert.equal(print.takenAt, '1985');
+  assert.equal(print.takenFrom, 'ai');
+
+  // No camera date (a forwarded photo), or one that can't be: the AI's year.
+  ai.photoYear = 1999;
+  assert.equal((await a.upload(png(800, 600))).json.takenAt, '1999');
+  assert.equal((await a.upload(png(800, 600), 'image/png', '?takenAt=soon')).json.takenAt, '1999');
+
+  // Nothing tells (a screenshot): no date.
+  ai.photoYear = null;
+  const plain = (await a.upload(png(800, 600))).json;
+  assert.equal(plain.takenAt, undefined);
+  assert.equal(plain.takenFrom, undefined);
+
+  // The date stays with the photo, and goes with it onto a song.
+  assert.equal((await a.call('GET', '/api/photos')).json.find((p: any) => p.id === print.id).takenAt, '1985');
+  const song = (await a.call('POST', '/api/songs/draft', { ...draftInput, photoIds: [camera.id] })).json;
+  assert.deepEqual(song.photos.list.map((p: any) => [p.takenAt, p.takenFrom]), [[`${year - 1}-04-05T06:07:08`, 'camera']]);
+  const more = (await a.call('POST', `/api/songs/${song.id}/photos`, { photoIds: [print.id, plain.id] })).json;
+  assert.deepEqual(more.photos.list.map((p: any) => p.takenAt ?? null), [`${year - 1}-04-05T06:07:08`, '1985', null]);
 });
 
 test('uploads that are not photos, too big, or from the shared guest are refused', async () => {
@@ -644,6 +679,19 @@ test('the plan says which photo shows when, on which part, before anything is ma
     assert.equal(custom.segments.at(-1).endMs, 26_000);
     assert.equal((await a.call('POST', '/api/photo-videos/plan', { photoIds: ids, songId: song.id, length: 'custom' })).status, 400);
     assert.equal((await a.call('POST', '/api/photo-videos/plan', { photoIds: ids, songId: song.id, length: 'custom', range: { startMs: 9000, endMs: 9000 } })).status, 400);
+    // Groups: the first photo opens over the 6 s intro and comes back once in the story; the last closes.
+    const four = [...ids, (await a.upload(png(100, 100))).json.id];
+    const groups = { photoIds: four, songId: song.id, length: 'full', opening: [four[0]], closing: [four[3]], returns: 1 };
+    const grouped = (await a.call('POST', '/api/photo-videos/plan', groups)).json;
+    assert.deepEqual(
+      grouped.segments.map((s: any) => [s.photoId, s.group, !!s.again]),
+      [[four[0], 'opening', false], [four[1], 'story', false], [four[0], 'opening', true], [four[2], 'story', false], [four[3], 'closing', false]],
+    );
+    assert.equal(grouped.segments[0].endMs, 6000);
+    // One transition per gap between turns: 4 here, 5 is too many.
+    assert.equal((await a.call('POST', '/api/photo-videos/plan', { ...groups, transitions: ['cut', 'fade', 'flash', 'cut'] })).status, 200);
+    assert.equal((await a.call('POST', '/api/photo-videos/plan', { ...groups, transitions: ['cut', 'fade', 'flash', 'cut', 'fade'] })).status, 400);
+    assert.equal((await a.call('POST', '/api/photo-videos/plan', { ...groups, returns: 3 })).status, 400);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

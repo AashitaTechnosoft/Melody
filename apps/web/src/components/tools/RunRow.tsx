@@ -7,12 +7,14 @@ import { isActiveRun, runHref } from "@/lib/tools";
 import { useHydrated } from "@/lib/store";
 import { relativeDate } from "@/components/songs/songTarget";
 import { ToolFallbackIcon, toolName, toolText } from "./toolInfo";
+import { useT } from "@/lib/i18n";
 
 export function RunRow({ run }: { run: ToolRun }) {
+  const t = useT("toolForms");
   const hydrated = useHydrated();
   const Icon = toolText(run.tool)?.icon ?? ToolFallbackIcon;
   const active = isActiveRun(run);
-  const state = active ? `${run.step} · ${run.progress}%` : run.status === "failed" ? "Didn't work" : hydrated ? relativeDate(run.createdAt) : "";
+  const state = active ? `${run.step} · ${run.progress}%` : run.status === "failed" ? t("didntWork") : hydrated ? relativeDate(run.createdAt) : "";
   return (
     <li>
       <Link
@@ -23,7 +25,7 @@ export function RunRow({ run }: { run: ToolRun }) {
           {active ? <Loader2 className="size-5 animate-spin text-accent" /> : <Icon className="size-5" strokeWidth={1.75} />}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-semibold">{run.source.name ?? "My recording"}</span>
+          <span className="block truncate font-semibold">{run.source.name ?? t("myRecording")}</span>
           <span className="block truncate text-sm text-muted tabular-nums">
             {toolName(run.tool)}
             {state && <span className={run.status === "failed" ? "text-danger" : undefined}> · {state}</span>}

@@ -12,30 +12,34 @@ import { useSearchOff } from "@/components/catalog/session";
 import { useGenerationProgress } from "@/components/songs/generation";
 import { relativeDate, songTarget } from "@/components/songs/songTarget";
 import { CreateArt, PitchLaneArt } from "@/components/site/art";
+import { FounderNote } from "@/components/story/FounderStory";
 import { Skeleton, cx } from "@/components/ui";
+import { useT } from "@/lib/i18n";
 
 const noop = () => () => {};
+/** The greeting's key for the hour now. */
 function greeting() {
   const h = new Date().getHours();
-  return h < 5 ? "Late night session" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+  return h < 5 ? "lateNight" : h < 12 ? "morning" : h < 17 ? "afternoon" : "evening";
 }
 
 const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
 export function HomeScreen() {
+  const t = useT("homeScreen");
   const account = useAccount();
   const searchOff = useSearchOff();
   const songsQ = useSongs();
   const shayarisQ = useShayaris();
-  const hello = useSyncExternalStore(noop, greeting, () => "Hello");
+  const hello = t(useSyncExternalStore<"lateNight" | "morning" | "afternoon" | "evening" | "hello">(noop, greeting, () => "hello"));
   const streak = account.user?.streakDays ?? 0;
 
   // The two ways in: the landing-page animation on wider screens, an icon tile on phones.
   const ways = [
     {
       href: "/app/search",
-      title: "Sing a song",
-      sub: searchOff ? "Sing along to the songs you make" : "Find any song and sing along",
+      title: t("singTitle"),
+      sub: searchOff ? t("singSubOwn") : t("singSubAny"),
       art: <PitchLaneArt />,
       icon: <Mic className="size-[26px] text-accent" aria-hidden />,
       tile: "bg-accent/15",
@@ -43,8 +47,8 @@ export function HomeScreen() {
     {
       // "Create" rather than "Create a song": the create page makes a song or a shayari.
       href: "/app/create",
-      title: "Create",
-      sub: "A song or shayari from a thought or photo",
+      title: t("createTitle"),
+      sub: t("createSub"),
       art: <CreateArt />,
       icon: <PlusCircle className="size-[26px] text-accent2" aria-hidden />,
       tile: "bg-accent2/15",
@@ -77,7 +81,7 @@ export function HomeScreen() {
           <p className="flex shrink-0 items-center gap-1.5 pb-1 text-sm text-muted">
             <Flame className="size-4 text-accent3" aria-hidden />
             <span>
-              <span className="font-semibold text-fg tabular-nums">{streak}</span>-day streak
+              {t.rich("streak", { count: <span className="font-semibold text-fg tabular-nums">{streak}</span> })}
             </span>
           </p>
         )}
@@ -113,13 +117,15 @@ export function HomeScreen() {
         ))}
       </div>
 
+      <FounderNote />
+
       {wip.length > 0 && (
         <section aria-labelledby="home-wip">
           <h2 id="home-wip" className="mb-3 text-lg font-bold tracking-[-0.02em] sm:text-xl">
-            In progress
+            {t("inProgress")}
           </h2>
           <ul className="space-y-2">{wip.map((w) => w.row)}</ul>
-          <p className="mt-3 hidden text-sm text-faint sm:block">This list shows only while something is being made or waiting. Finished songs are under Sing.</p>
+          <p className="mt-3 hidden text-sm text-faint sm:block">{t("inProgressNote")}</p>
         </section>
       )}
     </div>
@@ -148,6 +154,7 @@ function WipRow({ href, tile, icon, title, line, extra, end }: { href: string; t
 const pill = "inline-flex min-h-11 items-center rounded-full px-4 text-[15px] font-semibold";
 
 function MakingRow({ song }: { song: Song }) {
+  const t = useT("homeScreen");
   const { label, progress } = useGenerationProgress(song);
   const pct = progress == null ? null : Math.round(progress * 100);
   return (
@@ -155,13 +162,13 @@ function MakingRow({ song }: { song: Song }) {
       href={songTarget(song)}
       tile="bg-accent/15 text-accent"
       icon={<AudioLines className="size-5 sm:size-6" strokeWidth={2} />}
-      title={song.title || "Untitled"}
+      title={song.title || t("untitled")}
       line={pct == null ? label : `${label} · ${pct}%`}
       extra={
         <span
           className="mt-1.5 block h-[3px] max-w-80 overflow-hidden rounded-full bg-line sm:mt-2 sm:h-1"
           role="progressbar"
-          aria-label={`Making ${song.title || "your song"}`}
+          aria-label={song.title ? t("making", { title: song.title }) : t("makingYourSong")}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={pct ?? undefined}
@@ -174,39 +181,41 @@ function MakingRow({ song }: { song: Song }) {
           )}
         </span>
       }
-      end={<span className="rounded-full bg-accent/12 px-2.5 py-1.5 text-[13px] font-semibold text-accent">Song</span>}
+      end={<span className="rounded-full bg-accent/12 px-2.5 py-1.5 text-[13px] font-semibold text-accent">{t("song")}</span>}
     />
   );
 }
 
 function DraftRow({ song }: { song: Song }) {
+  const t = useT("homeScreen");
   return (
     <WipRow
       href={songTarget(song)}
       tile="bg-accent2/15 text-accent2"
       icon={<Text className="size-5 sm:size-6" strokeWidth={2} />}
-      title={song.title || "Untitled"}
+      title={song.title || t("untitled")}
       line={
         <>
-          <span className="sm:hidden">Lyrics ready · tap to make the song</span>
-          <span className="hidden sm:inline">Lyrics ready, song not made yet · {songSubtitle(song)}</span>
+          <span className="sm:hidden">{t("lyricsReadyTap")}</span>
+          <span className="hidden sm:inline">{t("lyricsReadyWide", { sub: songSubtitle(song) })}</span>
         </>
       }
-      end={<span className={cx(pill, "bg-fg text-bg")}>Make song</span>}
+      end={<span className={cx(pill, "bg-fg text-bg")}>{t("makeSong")}</span>}
     />
   );
 }
 
 function ShayariRow({ shayari: s }: { shayari: Shayari }) {
+  const t = useT("homeScreen");
   const hydrated = useHydrated();
   return (
     <WipRow
       href={`/app/shayari/${s.id}`}
       tile="bg-accent3/15 text-accent3"
       icon={<span className="translate-y-[0.22em] font-serif text-[32px] leading-none sm:text-[38px]">&ldquo;</span>}
-      title={s.title || s.lines.find((l) => l.trim()) || "Untitled shayari"}
-      line={["Shayari draft", hydrated && `edited ${relativeDate(s.updatedAt)}`].filter(Boolean).join(" · ")}
-      end={<span className={cx(pill, "bg-fg/[0.08] text-fg")}>Open</span>}
+      title={s.title || s.lines.find((l) => l.trim()) || t("untitledShayari")}
+      line={hydrated ? t("shayariDraftEdited", { when: relativeDate(s.updatedAt) }) : t("shayariDraft")}
+      end={<span className={cx(pill, "bg-fg/[0.08] text-fg")}>{t("open")}</span>}
     />
   );
 }

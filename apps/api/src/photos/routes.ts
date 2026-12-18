@@ -12,7 +12,7 @@ import { HttpError, notFound } from '../errors.ts';
 import { GUEST_USER_ID } from '../repo.ts';
 import type { Repo } from '../repo.ts';
 import { MakePhotoVideoBodySchema, PhotoIdSchema, UpdatePhotoBodySchema, WriteFromPhotosBodySchema } from '../schemas.ts';
-import { PHOTO_LIMITS } from '../shared.ts';
+import { cleanTakenAt, exifTakenAt, PHOTO_LIMITS, photoTakenAt } from '../shared.ts';
 import type { Photo } from '../shared.ts';
 import type { AudioStorage, PutOptions } from '../storage/storage.ts';
 import { baseContentType } from '../storage/storage.ts';
@@ -72,7 +72,9 @@ export function photoRoutes(deps: PhotoRoutesDeps) {
   });
 
   // The photo as raw bytes (image/jpeg, image/png or image/webp). The web app sends a JPEG scaled down
-  // to PHOTO_LIMITS.uploadSide; what the file really is comes from its own header.
+  // to PHOTO_LIMITS.uploadSide; what the file really is comes from its own header. Scaling drops the
+  // camera's record, so the web app sends the date from it as ?takenAt= (photo-age.ts); a file sent as it
+  // is still has its record.
   photos.post('/', async (c) => {
     signedIn(c);
     const type = baseContentType(c.req.header('Content-Type'));
@@ -91,9 +93,10 @@ export function photoRoutes(deps: PhotoRoutesDeps) {
 
     const id = randomUUID();
     const url = await deps.store(`photos/${id}.${IMAGE_EXT[info.type]}`, bytes, IMAGE_MIME[info.type], { userId: uid(c) });
-    // Without an AI, or when it can't say, the photo is kept with no description.
-    const description = (await ai.describePhoto({ mediaType: IMAGE_MIME[info.type], base64: Buffer.from(bytes).toString('base64') })) ?? '';
-    const photo: Photo = { id, url, width: info.width, height: info.height, description, createdAt: new Date().toISOString() };
+    // Without an AI, or when it can't say, the photo is kept with no description, dated by the camera alone.
+    const look = await ai.describePhoto({ mediaType: IMAGE_MIME[info.type], base64: Buffer.from(bytes).toString('base64') });
+    const taken = photoTakenAt(cleanTakenAt(c.req.query('takenAt')) ?? exifTakenAt(bytes), look?.takenYear);
+    const photo: Photo = { id, url, width: info.width, height: info.height, description: look?.description ?? '', createdAt: new Date().toISOString(), ...taken };
     await repo.savePhoto(uid(c), photo);
     return c.json(photo, 201);
   });

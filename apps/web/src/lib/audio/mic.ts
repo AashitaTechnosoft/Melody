@@ -1,6 +1,7 @@
 "use client";
 
 import { detectPitch, hzToMidi, PitchSmoother } from "@songmate/shared";
+import { tr } from "@/lib/words";
 
 let sharedCtx: AudioContext | null = null;
 
@@ -41,17 +42,17 @@ export function micErrorMessage(err: unknown): string {
         : "unknown";
   switch (kind) {
     case "denied":
-      return "Microphone access is blocked. Allow the mic for this site in your browser's address bar, then try again.";
+      return tr("practiceLib", "micDenied");
     case "notfound":
-      return "We couldn't find a microphone. Plug in a headset or check your sound settings.";
+      return tr("practiceLib", "micNotFound");
     case "busy":
-      return "Your microphone is being used by another app. Close it and try again.";
+      return tr("practiceLib", "micBusy");
     case "insecure":
-      return "The microphone only works on a secure page (https or localhost).";
+      return tr("practiceLib", "micInsecure");
     case "unsupported":
-      return "This browser doesn't support live microphone input. Try the latest Chrome, Edge, Safari or Firefox.";
+      return tr("practiceLib", "micUnsupported");
     default:
-      return "Something went wrong starting the microphone. Please try again.";
+      return tr("practiceLib", "micUnknown");
   }
 }
 

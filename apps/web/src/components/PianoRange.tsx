@@ -1,4 +1,7 @@
+"use client";
+
 import { midiToName } from "@songmate/shared";
+import { useT } from "@/lib/i18n";
 
 const BLACK = new Set([1, 3, 6, 8, 10]);
 
@@ -39,6 +42,7 @@ export function PianoRange({
   height?: number;
   showLabels?: boolean;
 }) {
+  const t = useT("practiceLib");
   const fitted = low != null && high != null ? fitOctaves(low, high) : [36, 84];
   const from = fromProp ?? fitted[0];
   const to = toProp ?? fitted[1];
@@ -61,8 +65,10 @@ export function PianoRange({
 
   const label =
     low != null && high != null
-      ? `Range ${midiToName(low)} to ${midiToName(high)}${comfortLow != null && comfortHigh != null ? `, comfortable ${midiToName(comfortLow)} to ${midiToName(comfortHigh)}` : ""}`
-      : "Piano";
+      ? comfortLow != null && comfortHigh != null
+        ? t("rangeComfortLabel", { low: midiToName(low), high: midiToName(high), comfortLow: midiToName(comfortLow), comfortHigh: midiToName(comfortHigh) })
+        : t("rangeLabel", { low: midiToName(low), high: midiToName(high) })
+      : t("piano");
 
   return (
     <div>

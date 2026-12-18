@@ -6,7 +6,7 @@ import { SITE_WITHOUT_OWN_VOICE, SITE_WITHOUT_SEARCH } from "@/components/catalo
 import { RangeKeyboard } from "./RangeKeyboard";
 
 /*
- * Below the hero: one screen on a grey band holding the three things SongMate does as three equal
+ * Below the hero: one screen on a grey band holding the three things Melody does as three equal
  * panels (drawing, title, one line, a link), with a hairline between them: side by side on wide
  * screens, stacked on phones. Then the smaller features as one quiet line. The owner found the earlier
  * seven-tile grid cluttered and asked for one page with clear separation, so keep it to three.
@@ -58,7 +58,7 @@ export function FeatureTiles() {
     <>
       <section id="features" aria-labelledby="features-title" className="motion-always flex min-h-svh items-center bg-card px-6 py-20">
         <h2 id="features-title" className="sr-only">
-          What SongMate does
+          What Melody does
         </h2>
         <div className="mx-auto grid w-full max-w-6xl divide-y divide-line-strong md:grid-cols-3 md:divide-x md:divide-y-0">
           {PAGES.map(({ id, href, title, line, art }) => (

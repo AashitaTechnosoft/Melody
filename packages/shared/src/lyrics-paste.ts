@@ -11,8 +11,11 @@
 import type { LyricDraftLine, Part, SectionKind, SongLyrics } from './types.ts';
 
 export const PASTE_LIMITS = {
-  /** What the idea box takes: pasted lyrics with chords, timestamps and blank lines still in them. */
-  boxMax: 4000,
+  /**
+   * What the idea box takes: pasted lyrics with chords, timestamps, blank lines and song instructions still
+   * in them (Pankaj sir's lyrics with their instructions came to 4,844).
+   */
+  boxMax: 8000,
   /** A thought sent to the AI (CreateSongInputSchema.thoughts). */
   thoughtMax: 2000,
   /** Lines in one song (SongLyricsSchema). */
@@ -50,6 +53,10 @@ export interface TidyResult {
    * blocks or repeats): the AI should tidy it (POST /api/lyrics/tidy).
    */
   messy: boolean;
+  /** Instructions for the song that were written in with the lyrics (splitInstructions); empty when none. */
+  instructions: string;
+  /** The person gave the title ("Title: …", or one short line above the first section header): keep it as written. */
+  titleGiven: boolean;
 }
 
 /** POST /api/lyrics/tidy's answer: `by` says whether the rules or the AI tidied them. */
@@ -57,6 +64,8 @@ export interface TidyLyricsResult {
   lyrics: SongLyrics;
   report: TidyReport;
   by: 'rules' | 'ai';
+  /** Instructions for the song taken out of the text (splitInstructions), for CreateSongInput.instructions. Absent: none. */
+  instructions?: string;
 }
 
 // ---------- lines ----------
@@ -120,6 +129,8 @@ const PART_WORDS: Record<string, Part> = {
   '\u0926\u094B\u0928\u094B\u0902': 'both',
 };
 const STRONG_PART = new Set(['male', 'female', 'both', 'duet', '\u092a\u0941\u0930\u0941\u0937', '\u092e\u0939\u093f\u0932\u093e', '\u0926\u094b\u0928\u094b\u0902']);
+/** Words that make a section spoken ("[Spoken Intro]", "Outro (narration)"). */
+const SPOKEN_WORDS = new Set(['spoken', 'speech', 'speaking', 'narration', 'narrated', 'narrator', 'recited', 'recitation', 'dialogue', 'monologue', 'voiceover', '\u092C\u094B\u0932\u0915\u0930', '\u0938\u0902\u0935\u093E\u0926']);
 /** Words a header may hold besides sections and voices ("Male and Female", "Pre-Chorus"). */
 const FILLER = new Set(['and', 'n', 'part', 'section', 'repeat', 'rpt', 'pre', 'post', 'the', 'vocals', 'vocal', 'singer', 'by']);
 
@@ -127,9 +138,11 @@ interface Header {
   section?: SectionKind;
   part?: Part;
   repeat: number;
+  /** Said, not sung ("[Spoken Intro]"). */
+  spoken?: boolean;
 }
 
-/** A line that only names a section and/or who sings: "[Chorus x2]", "Verse 2 (Female):", "अंतरा", "M:". */
+/** A line that only names a section and/or who sings: "[Chorus x2]", "Verse 2 (Female):", "अंतरा", "M:", "[Spoken Intro]". */
 export function parseHeader(raw: string): Header | null {
   let s = raw.normalize('NFC').trim();
   if (!s || s.length > 60) return null;
@@ -142,10 +155,12 @@ export function parseHeader(raw: string): Header | null {
   const parts = new Set<Part>();
   let repeat = 1;
   let unknown = 0;
+  let spoken = false;
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     const rep = /^(?:[x\u00D7](\d)|(\d)[x\u00D7])$/.exec(t);
     if (rep) repeat = Number(rep[1] ?? rep[2]);
+    else if (SPOKEN_WORDS.has(t) || (t === 'word' && tokens[i - 1] === 'spoken')) spoken = true;
     else if (t === 'pre' && tokens[i + 1] === 'chorus') {
       section = 'prechorus';
       i++;
@@ -163,7 +178,117 @@ export function parseHeader(raw: string): Header | null {
   // Only who sings: framed ("M:", "(Female)"), or plain words no lyric line is made of ("Male", "Both").
   if (!section && !framed && !tokens.every((t) => STRONG_PART.has(t) || FILLER.has(t))) return null;
   const part = parts.has('both') || (parts.has('male') && parts.has('female')) ? 'both' : [...parts][0];
-  return { section, part, repeat: Math.min(repeat, 4) };
+  return { section, part, repeat: Math.min(repeat, 4), ...(spoken && { spoken }) };
+}
+
+/**
+ * A line with section headers inside it, as lyrics pasted in one paragraph come ("…मेरा रेयान। [मुखड़ा] मेरे
+ * रेयान…"): cut at each "[header]", the header on its own row. Chords in brackets ("[Am]") stay.
+ */
+function splitInlineHeaders(row: string): string[] {
+  const out: string[] = [];
+  let from = 0;
+  for (const m of row.matchAll(/\[([^\[\]\n]{1,58})\]/g)) {
+    if (CHORD.test(m[1].trim()) || !parseHeader(m[0])) continue;
+    const before = row.slice(from, m.index).trim();
+    if (before) out.push(before);
+    out.push(m[0]);
+    from = m.index + m[0].length;
+  }
+  if (!from) return [row];
+  const rest = row.slice(from).trim();
+  if (rest) out.push(rest);
+  return out;
+}
+
+// ---------- song instructions ----------
+
+/** The most characters of song instructions kept with a song (Song.instructions). */
+export const INSTRUCTIONS_MAX = 2000;
+
+/** Words that make a header the start of instructions for the song, not lyrics ("[COMPOSITION & VOICE INSTRUCTIONS]", "Notes:"). */
+const INSTRUCTION_WORDS = /\b(?:instructions?|notes?|directions?|composition|production|guidelines?|prompt|brief)\b|निर्देश/i;
+
+/** A header's words name instructions for the song and no section of it ("[Chorus notes]" is a section). */
+function instructionHeader(inner: string): boolean {
+  const words = inner.trim();
+  if (!words || words.length > 60 || words.split(/\s+/).length > 6 || !INSTRUCTION_WORDS.test(words)) return false;
+  return !parseHeader(`[${words}]`)?.section;
+}
+
+/**
+ * Where the lyrics go on after an instruction block that starts at `from`: the next lyric section header,
+ * in brackets anywhere ("…a joyful ending. [Chorus] …") or alone on its line without a colon ("Chorus"), or
+ * the end of the text. A header ending in a colon ("Chorus:") inside the instructions stays theirs.
+ */
+function instructionsEnd(text: string, from: number): number {
+  let end = text.length;
+  for (const m of text.slice(from).matchAll(/\[([^[\]\n]{1,58})\]/g)) {
+    if (!CHORD.test(m[1].trim()) && parseHeader(m[0])?.section) {
+      end = from + m.index;
+      break;
+    }
+  }
+  for (const m of text.slice(from, end).matchAll(/^[ \t]*([^\n:]{1,60}?)[ \t]*$/gm)) {
+    if (m.index && !/^[[({<]/.test(m[1]) && parseHeader(m[1])?.section) return from + m.index;
+  }
+  return end;
+}
+
+/**
+ * Instructions for the song written in with its lyrics, as people paste them ("[COMPOSITION & VOICE
+ * INSTRUCTIONS] Create an original… VOICE: …", "Instructions: slow, female voice", "[Notes]"): taken out,
+ * so they are never sung, and given back as text. A block runs from its header to the next lyric header
+ * or the end; "Notes: …" with words on its own line runs to the next blank line.
+ */
+export function splitInstructions(text: string): { lyrics: string; instructions: string } {
+  const src = text.normalize('NFC').replace(/\r\n?/g, '\n');
+  const starts: { at: number; body: number; paragraph: boolean }[] = [];
+  for (const m of src.matchAll(/[[(]([^[\]()\n]{1,60})[\])]:?/g)) {
+    if (instructionHeader(m[1])) starts.push({ at: m.index, body: m.index + m[0].length, paragraph: false });
+  }
+  for (const m of src.matchAll(/^[ \t]*([^\n:[\]()]{1,60}?)[ \t]*(?::[ \t]*(.*))?$/gm)) {
+    const [, head, after] = m;
+    const alone = after === undefined;
+    // A header alone on its line is taken only in capitals ("COMPOSITION NOTES"); with a colon in any case.
+    if (alone && head !== head.toUpperCase()) continue;
+    if (!instructionHeader(head)) continue;
+    const body = m.index + m[0].length - (after?.length ?? 0);
+    starts.push({ at: m.index, body, paragraph: !!after?.trim() });
+  }
+  if (!starts.length) return { lyrics: text, instructions: '' };
+  starts.sort((a, b) => a.at - b.at);
+
+  const blocks: { at: number; end: number; body: number }[] = [];
+  for (const s of starts) {
+    if (blocks.length && s.at < blocks[blocks.length - 1].end) continue;
+    let end = instructionsEnd(src, s.body);
+    if (s.paragraph) {
+      const blank = /\n[ \t]*\n/.exec(src.slice(s.body));
+      if (blank) end = Math.min(end, s.body + blank.index);
+    }
+    blocks.push({ at: s.at, end, body: s.body });
+  }
+  const instructions = blocks
+    .map((b) => src.slice(b.body, b.end).trim())
+    .filter(Boolean)
+    .join('\n\n');
+  let lyrics = '';
+  let from = 0;
+  for (const b of blocks) {
+    lyrics += src.slice(from, b.at);
+    from = b.end;
+  }
+  lyrics += src.slice(from);
+  return { lyrics: lyrics.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim(), instructions: cutInstructions(instructions) };
+}
+
+/** Instructions within INSTRUCTIONS_MAX, cut between words. */
+export function cutInstructions(text: string): string {
+  const t = text.trim();
+  if (t.length <= INSTRUCTIONS_MAX) return t;
+  const cut = t.slice(0, INSTRUCTIONS_MAX);
+  return cut.slice(0, Math.max(cut.lastIndexOf(' '), INSTRUCTIONS_MAX - 40)).trim();
 }
 
 /** "M: words", "Female - words": who sings this line, and its words. */
@@ -178,7 +303,8 @@ function isChordLine(line: string): boolean {
 
 /** Words of a text, for comparing lyrics. */
 export function lyricWords(text: string): string[] {
-  return text.normalize('NFC').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  // A word starts with a letter or digit: an emoji's variation selector is a mark too, not a word.
+  return text.normalize('NFC').toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu) ?? [];
 }
 
 const key = (text: string) => lyricWords(text).join(' ');
@@ -190,12 +316,16 @@ const ASKING = /\b(?:song (?:about|for|on)|write|make (?:it|a|me)|please|i want|
 
 /**
  * True when the text reads as lyrics rather than a thought: several short lines, especially with
- * section headers, stanza breaks or repeated lines. A one-paragraph text always reads as a thought.
+ * section headers, stanza breaks or repeated lines. A one-paragraph text reads as a thought, unless it has
+ * two or more section headers inside it ("… [मुखड़ा] … [अंतरा 1] …"): tidyLyrics splits those into lines.
  */
 export function looksLikeLyrics(text: string): boolean {
-  const rows = text.replace(/\r\n?/g, '\n').split('\n').map((r) => r.replace(INVISIBLE, '').trim());
+  const asTyped = text.replace(/\r\n?/g, '\n').split('\n').map((r) => r.replace(INVISIBLE, '').trim());
+  const sections = (rows: string[]) => rows.filter((r) => r && parseHeader(r)?.section).length;
+  const split = asTyped.flatMap(splitInlineHeaders);
+  const rows = sections(split) - sections(asTyped) >= 2 ? split : asTyped;
   const filled = rows.filter(Boolean);
-  const headers = filled.filter((r) => parseHeader(r)?.section).length;
+  const headers = sections(filled);
   const lines = filled.filter((r) => !parseHeader(r) && !isChordLine(r.replace(TIMESTAMP, '')));
   if (lines.length < 2) return false;
   if (headers && lines.length >= 2) return true;
@@ -223,6 +353,7 @@ interface Block {
   section?: SectionKind;
   part?: Part;
   repeat: number;
+  spoken?: boolean;
   rows: Row[];
   /** A header with no lines under it: sing the last block of that section again. */
   recall?: boolean;
@@ -284,7 +415,8 @@ function chunk(block: Block): Block[] {
  * Pasted or typed lyrics as a song: timestamps, chords, credits and site text removed, "x2" repeats sung
  * out, long lines split, sections from the text's own headers or from what repeats, and who sings each
  * line in a duet (from "Male:" / "(F)" marks, else verses take turns and choruses are sung together).
- * The words themselves are kept as written.
+ * The words themselves are kept as written. Instructions for the song written in with them are taken out
+ * first and given back in `instructions` (splitInstructions).
  */
 export function tidyLyrics(text: string, isDuet: boolean): TidyResult {
   const report: TidyReport = { chords: 0, timestamps: 0, credits: 0, repeats: 0, split: 0, cut: 0, labelled: false };
@@ -294,14 +426,15 @@ export function tidyLyrics(text: string, isDuet: boolean): TidyResult {
   /** The block lines go into (null after a blank line), and who sings them. */
   const at: { block: Block | null; part?: Part } = { block: null };
   const open = (h?: Header): Block => {
-    const b: Block = { section: h?.section, part: h?.part, repeat: h?.repeat ?? 1, rows: [] };
+    const b: Block = { section: h?.section, part: h?.part, repeat: h?.repeat ?? 1, rows: [], ...(h?.spoken && { spoken: true }) };
     blocks.push(b);
     at.block = b;
     at.part = h?.part;
     return b;
   };
 
-  const rows = text.normalize('NFC').replace(/\r\n?/g, '\n').replace(INVISIBLE, '').split('\n');
+  const { lyrics: words, instructions } = splitInstructions(text);
+  const rows = words.normalize('NFC').replace(/\r\n?/g, '\n').replace(INVISIBLE, '').split('\n').flatMap(splitInlineHeaders);
   // Numbered lines ("1. ", "2) ") lose their numbers only when most lines have them.
   const numbered = rows.filter((r) => /^\s*\d{1,2}[.)]\s+\S/.test(r)).length > rows.filter((r) => r.trim()).length / 2;
 
@@ -327,8 +460,8 @@ export function tidyLyrics(text: string, isDuet: boolean): TidyResult {
     }
     const titled = TITLE_LINE.exec(line);
     if (titled && !blocks.some((b) => b.rows.length)) {
+      // The song's name, kept as its title: not a credit line removed.
       title ||= titled[1].trim();
-      report.credits++;
       continue;
     }
     if (CREDIT.test(line) || SITE_TEXT.test(line)) {
@@ -345,6 +478,7 @@ export function tidyLyrics(text: string, isDuet: boolean): TidyResult {
           c.section = header.section;
           c.part = header.part ?? c.part;
           c.repeat = header.repeat;
+          if (header.spoken) c.spoken = true;
           at.part = c.part;
         } else open(header);
       } else {
@@ -390,6 +524,14 @@ export function tidyLyrics(text: string, isDuet: boolean): TidyResult {
     }
   }
   let filled = blocks.filter((b) => b.rows.length);
+  // One short line with no header above the first section header is the song's title ("मेरा रेयान, मेरी
+  // दुआ ❤️" then "[SPOKEN INTRO]"), as "Title:" would have said.
+  const top = filled[0];
+  if (!title && report.labelled && top && !top.section && top.rows.length === 1 && filled[1]?.section && lyricWords(top.rows[0].text).length <= 8) {
+    title = top.rows[0].text;
+    filled = filled.slice(1);
+  }
+  const titleGiven = !!title;
   const totalLines = filled.reduce((n, b) => n + b.rows.length, 0);
   const unbroken = filled.length === 1 && !report.labelled;
   if (unbroken) filled = chunk(filled[0]);
@@ -401,7 +543,7 @@ export function tidyLyrics(text: string, isDuet: boolean): TidyResult {
   for (const b of filled) {
     const fallback: Part = !isDuet ? 'both' : b.section === 'verse' ? (verse++ % 2 === 0 ? 'male' : 'female') : 'both';
     for (let r = 0; r < b.repeat; r++) {
-      for (const row of b.rows) lines.push({ section: b.section ?? 'verse', text: row.text, part: isDuet ? (row.part ?? b.part ?? fallback) : 'both' });
+      for (const row of b.rows) lines.push({ section: b.section ?? 'verse', text: row.text, part: isDuet ? (row.part ?? b.part ?? fallback) : 'both', ...(b.spoken && { spoken: true }) });
     }
     report.repeats += (b.repeat - 1) * b.rows.length;
   }
@@ -415,8 +557,8 @@ export function tidyLyrics(text: string, isDuet: boolean): TidyResult {
     if (title.length > 40) title = title.split(/\s+/).slice(0, 6).join(' ');
   }
 
-  const messy = runOn || (totalLines > 0 && totalLines < 4 && text.trim().length > 150) || (unbroken && totalLines >= 12 && !filled.some((b) => b.section === 'chorus'));
-  return { lyrics: { title: title.slice(0, PASTE_LIMITS.titleMax), lines: kept }, report, messy };
+  const messy = runOn || (totalLines > 0 && totalLines < 4 && words.trim().length > 150) || (unbroken && totalLines >= 12 && !filled.some((b) => b.section === 'chorus'));
+  return { lyrics: { title: title.slice(0, PASTE_LIMITS.titleMax), lines: kept }, report, messy, instructions, titleGiven };
 }
 
 /** Lines within one song's limits (PASTE_LIMITS): whole lines are left out from the end. */
@@ -445,18 +587,16 @@ export function lyricsPlainText(lyrics: SongLyrics): string {
 }
 
 /**
- * Whether AI-tidied lyrics kept the person's words: nearly every word it wrote is in `original`, and it
- * left out few of the sung words (`sung`: the text without chords and credits, default `original`).
- * Repeats may be sung out or folded, so words are compared as sets.
+ * Whether tidied lyrics sing exactly the person's words: the same words in the same order, nothing added,
+ * left out, repeated or changed. Only case, punctuation, emoji and where the lines break may differ.
  */
-export function keptWords(original: string, tidied: SongLyrics, sung = original): boolean {
-  const theirs = new Set(lyricWords(original));
-  const out = new Set(lyricWords(tidied.lines.map((l) => l.text).join(' ')));
-  const toSing = new Set(lyricWords(sung));
-  if (!out.size || !theirs.size || !toSing.size) return false;
-  let added = 0;
-  for (const w of out) if (!theirs.has(w)) added++;
-  let dropped = 0;
-  for (const w of toSing) if (!out.has(w)) dropped++;
-  return added / out.size <= 0.05 && dropped / toSing.size <= 0.15;
+export function sameWords(theirs: SongLyrics, tidied: SongLyrics): boolean {
+  const a = lyricWords(theirs.lines.map((l) => l.text).join(' '));
+  const b = lyricWords(tidied.lines.map((l) => l.text).join(' '));
+  return a.length > 0 && a.length === b.length && a.every((w, i) => w === b[i]);
+}
+
+/** Why lyrics longer than one song are not taken: the person takes lines out, the app never does. */
+export function tooLongText(cut: number): string {
+  return `These lyrics are longer than one song holds (about 8 minutes, ${PASTE_LIMITS.linesMax} lines). Take out ${cut} line${cut === 1 ? '' : 's'}: we never cut your words.`;
 }

@@ -19,6 +19,8 @@ import { JobRunner } from './jobs.ts';
 import { PushNotifier } from './push.ts';
 import { LiveAi, OffAi } from './ai/service.ts';
 import { openAiCaller } from './ai/openai.ts';
+import { openAiStoryTranslator } from './story-i18n.ts';
+import { openAiAppTranslator } from './app-i18n.ts';
 import { openAiTranscriber } from './ai/transcribe.ts';
 import { openAiPainter } from './photos/pictures.ts';
 import { MockMusicProvider, mockAudioUrls } from './music/mock.ts';
@@ -240,6 +242,12 @@ const app = createApp({
   google: config.googleClientId ? new GoogleVerifier(config.googleClientId) : undefined,
   passkeyOrigins: config.passkeyOrigins,
   mailer,
+  // The landing page in other languages: always OpenAI, whichever provider writes lyrics.
+  storyTranslate: config.aiMode === 'live' && config.openAiApiKey ? openAiStoryTranslator(openAiCaller({ apiKey: config.openAiApiKey, model: config.openAiModel })) : undefined,
+  storyWarm: true,
+  // The rest of the app's words, the same way.
+  appTranslate: config.aiMode === 'live' && config.openAiApiKey ? openAiAppTranslator(openAiCaller({ apiKey: config.openAiApiKey, model: config.openAiModel })) : undefined,
+  appWarm: true,
   // Same protections as the serverless app. X-Real-IP comes from the proxy (nginx overwrites it), and the
   // server must listen only where that proxy can reach it.
   ...(config.publicServer && {

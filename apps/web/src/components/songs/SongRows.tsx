@@ -8,6 +8,7 @@ import { useHydrated } from "@/lib/store";
 import { CHOICE_LABEL, scoreColor } from "@/lib/songs";
 import { c, tint } from "@/lib/theme";
 import { Badge, Card, Skeleton, cx } from "@/components/ui";
+import { useT } from "@/lib/i18n";
 import { SongArt } from "./SongArt";
 import { relativeDate, rowSubtitle, songTarget, statusLabel } from "./songTarget";
 
@@ -25,9 +26,10 @@ export function ListSkeleton({ rows = 4 }: { rows?: number }) {
 }
 
 export function OwnVoiceBadge() {
+  const t = useT("songParts");
   return (
     <Badge color={c.accent}>
-      <Mic className="size-3" aria-hidden /> In your voice
+      <Mic className="size-3" aria-hidden /> {t("inYourVoice")}
     </Badge>
   );
 }
@@ -63,6 +65,7 @@ export function SongRow({ song }: { song: Song }) {
 
 /** `title` is the song's name; leave it out on that song's own page. */
 export function TakeRow({ take, title }: { take: Take; title?: string }) {
+  const t = useT("songParts");
   const hydrated = useHydrated();
   const score = take.score?.overall;
   const tone = score == null ? c.muted : scoreColor(score);
@@ -71,7 +74,7 @@ export function TakeRow({ take, title }: { take: Take; title?: string }) {
     <li>
       <Link href={`/app/takes/${take.id}`} className={rowClass}>
         <span className="grid size-12 shrink-0 place-items-center rounded-full font-semibold tabular-nums" style={{ color: tone, background: tint(tone, 12) }}>
-          <span className="sr-only">Score </span>
+          <span className="sr-only">{t("score")} </span>
           {score ?? "–"}
         </span>
         <span className="min-w-0 flex-1">

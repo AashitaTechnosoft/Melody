@@ -14,6 +14,7 @@ import {
   newTrack,
   PHOTO_LIMITS,
   RHYTHMS,
+  splitInstructions,
   trackText,
   type CreateSongInput,
   type Genre,
@@ -170,6 +171,10 @@ export function withLyrics(f: CreateForm, source: LyricsSource, lyrics: SongLyri
 
 export const isGhazal = (g: Genre) => GHAZAL_GENRES.includes(g);
 
+/** Instructions written in with the box's lyrics ("[COMPOSITION & VOICE INSTRUCTIONS] …"), when the song's own lyrics came from the box. */
+export const ownInstructions = (f: Pick<CreateForm, "picked" | "ownFrom" | "thoughts">): string =>
+  f.picked === "own" && f.ownFrom !== null ? splitInstructions(f.thoughts).instructions : "";
+
 /** The POST /api/songs/draft body (without the voice profile). Own voice needs a voice recording. */
 export function toInput(f: CreateForm, lyrics: SongLyrics, ownVoiceAllowed: boolean): CreateSongInput {
   const clean = cleanLyrics(lyrics, f.isDuet);
@@ -184,6 +189,10 @@ export function toInput(f: CreateForm, lyrics: SongLyrics, ownVoiceAllowed: bool
     rhythm: f.rhythm,
     light: f.light,
     lyrics: clean,
+    // The person's own words are sung exactly as written (Song.lyricsLocked). Left out otherwise, so other songs send the same body as before.
+    ...(f.picked === "own" ? { lyricsLocked: true } : {}),
+    // Never sung: read for the music (tempo, voice, names, feeling). Left out when there are none.
+    ...(ownInstructions(f) ? { instructions: ownInstructions(f) } : {}),
     // Always in the same order, so the same choices send the same body (and idempotency key).
     instruments: INSTRUMENTS.filter((i) => f.instruments.includes(i)),
     ownVoice: f.ownVoice && ownVoiceAllowed,
@@ -224,7 +233,7 @@ function parseLyrics(v: unknown): SongLyrics | null {
   if (!Array.isArray(o.lines)) return null;
   const lines = o.lines.map((l): LyricDraftLine => {
     const x = obj(l);
-    return { section: text(x.section) in SECTION_LABEL ? (x.section as LyricDraftLine["section"]) : "verse", text: text(x.text), part: oneOf(["male", "female", "both"], x.part, "both") };
+    return { section: text(x.section) in SECTION_LABEL ? (x.section as LyricDraftLine["section"]) : "verse", text: text(x.text), part: oneOf(["male", "female", "both"], x.part, "both"), ...(x.spoken === true && { spoken: true }) };
   });
   return { title: text(o.title), lines };
 }

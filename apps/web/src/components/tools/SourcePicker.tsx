@@ -12,6 +12,7 @@ import { InlineError } from "@/components/ApiState";
 import { SongArt } from "@/components/songs/SongArt";
 import { Button, Segmented, Skeleton, cx } from "@/components/ui";
 import { AudioPlayer } from "./AudioPlayer";
+import { useT } from "@/lib/i18n";
 
 type Tab = "songs" | "results" | "upload";
 
@@ -20,7 +21,7 @@ export function SourcePicker({
   choices,
   value,
   onChange,
-  label = "What to work on",
+  label,
   here,
 }: {
   choices: SourceChoices;
@@ -30,6 +31,7 @@ export function SourcePicker({
   /** This page's address, to come back to after signing in. */
   here: string;
 }) {
+  const t = useT("toolForms");
   const [tab, setTab] = useState<Tab>("songs");
 
   if (value)
@@ -42,7 +44,7 @@ export function SourcePicker({
             <span className="block text-sm text-muted tabular-nums">{formatMs(value.durationMs)}</span>
           </span>
           <Button variant="secondary" size="sm" className="!h-11" onClick={() => onChange(null)}>
-            Change
+            {t("change")}
           </Button>
         </div>
         {value.url && <AudioPlayer src={value.url} label={value.name} />}
@@ -52,13 +54,13 @@ export function SourcePicker({
   return (
     <div>
       <Segmented
-        label={label}
+        label={label ?? t("whatToWorkOn")}
         value={tab}
         onChange={setTab}
         options={[
-          { value: "songs", label: "Songs" },
-          { value: "results", label: "Earlier results" },
-          { value: "upload", label: "My recording" },
+          { value: "songs", label: t("songs") },
+          { value: "results", label: t("earlierResults") },
+          { value: "upload", label: t("myRecording") },
         ]}
       />
       <div className="mt-3">
@@ -71,7 +73,7 @@ export function SourcePicker({
         ) : (
           <Options
             items={tab === "songs" ? choices.songs : choices.results}
-            empty={tab === "songs" ? "No finished songs yet. Create one, or use a recording." : "Nothing yet. What the tools make shows up here."}
+            empty={tab === "songs" ? t("noSongs") : t("noResults")}
             onPick={onChange}
           />
         )}
@@ -112,6 +114,7 @@ function Options({ items, empty, onPick }: { items: PickedSource[]; empty: strin
 }
 
 function UploadBox({ onDone, here }: { onDone: (s: PickedSource) => void; here: string }) {
+  const t = useT("toolForms");
   const me = useMe();
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -121,17 +124,20 @@ function UploadBox({ onDone, here }: { onDone: (s: PickedSource) => void; here: 
   if (me.data?.user.isGuest)
     return (
       <p className="rounded-[18px] bg-card px-5 py-8 text-sm text-muted">
-        <Link href={`/signin?next=${encodeURIComponent(here)}`} className="font-semibold text-accent hover:underline">
-          Sign in
-        </Link>{" "}
-        to use your own recordings.
+        {t.rich("signInFirst", {
+          link: (
+            <Link href={`/signin?next=${encodeURIComponent(here)}`} className="font-semibold text-accent hover:underline">
+              {t("signIn")}
+            </Link>
+          ),
+        })}
       </p>
     );
 
   const take = async (file: File | undefined) => {
     if (!file || busy) return;
     const audio = asAudio(file);
-    if (!audio) return setError(new Error("Choose a sound file: MP3, WAV, FLAC, M4A, AAC, OGG or WebM."));
+    if (!audio) return setError(new Error(t("chooseSoundFile")));
     setBusy(true);
     setError(null);
     try {
@@ -156,9 +162,9 @@ function UploadBox({ onDone, here }: { onDone: (s: PickedSource) => void; here: 
       }}
       className={cx("rounded-[18px] px-5 py-8 transition-colors duration-150", over ? "bg-accent/[0.12]" : "bg-card")}
     >
-      <p className="mb-4 text-sm text-muted">MP3, WAV, FLAC, M4A, AAC, OGG or WebM, up to 10 minutes. Use only recordings you have the right to use.</p>
+      <p className="mb-4 text-sm text-muted">{t("uploadRules")}</p>
       <Button variant="secondary" disabled={busy || me.loading} onClick={() => input.current?.click()}>
-        {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Upload className="size-4" aria-hidden />} {busy ? "Uploading" : "Choose a file"}
+        {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Upload className="size-4" aria-hidden />} {busy ? t("uploading") : t("chooseFile")}
       </Button>
       <input
         ref={input}
@@ -166,7 +172,7 @@ function UploadBox({ onDone, here }: { onDone: (s: PickedSource) => void; here: 
         accept={`audio/*,${AUDIO_ENDINGS}`}
         className="sr-only"
         tabIndex={-1}
-        aria-label="Sound file"
+        aria-label={t("soundFile")}
         onChange={(e) => {
           void take(e.target.files?.[0]);
           e.target.value = "";

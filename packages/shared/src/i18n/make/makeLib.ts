@@ -1,0 +1,135 @@
+import { defineArea } from '../define.ts';
+
+/** Words the song helpers give many screens: section names, parts, versions, key shifts, voice types, lyric checks, video errors, picture shapes. */
+export const makeLib = defineArea({
+  about:
+    'Short words used across Melody, a song-making and singing app: names of song sections (shown as labels above lyrics), which part a singer sings in a duet, the versions a song can be sung in, key changes in semitones, voice types (bass to soprano), checks on lyrics before a song is made, errors while making a lyric video, and the shapes of a picture. Keep each one short. "Duet" and "Solo" are song types.',
+  en: {
+    section_intro: 'Intro',
+    section_verse: 'Verse',
+    section_prechorus: 'Pre-chorus',
+    section_chorus: 'Chorus',
+    section_bridge: 'Bridge',
+    section_outro: 'Outro',
+
+    choice_male: 'Male part',
+    choice_female: 'Female part',
+    choice_both: 'Both parts',
+    choice_solo: 'Solo (full song)',
+
+    styleLight: 'Light',
+    song: 'Song',
+    duet: 'Duet',
+    solo: 'Solo',
+
+    shiftOriginal: 'original key',
+    shiftUpOne: '+1 semitone',
+    shiftUpMany: '+{count} semitones',
+    shiftDownOne: '−1 semitone',
+    shiftDownMany: '−{count} semitones',
+
+    explainSolo: 'You sing every line. The AI plays the backing track, with a quiet guide melody if you want one.',
+    explainBoth: 'You sing every line, both parts. The AI keeps the band playing and shadows you with a soft guide.',
+    explainMale: 'You sing the male lines and the shared "Both" lines. The AI partner sings the female lines in a female voice.',
+    explainFemale: 'You sing the female lines and the shared "Both" lines. The AI partner sings the male lines in a male voice.',
+
+    voice_bass: 'Bass',
+    voice_baritone: 'Baritone',
+    voice_tenor: 'Tenor',
+    voice_alto: 'Alto',
+    voice_mezzo: 'Mezzo-soprano',
+    voice_soprano: 'Soprano',
+
+    versionMalePart: 'Male part',
+    versionMalePartCaption: 'You sing his lines, the original voice sings hers',
+    versionFemalePart: 'Female part',
+    versionFemalePartCaption: 'You sing her lines, the original voice sings his',
+    versionBothParts: 'Both parts',
+    versionBothPartsCaption: 'You sing every line',
+    versionMale: 'Male version',
+    versionFemale: 'Female version',
+    versionOriginalHe: 'Original key, as he sings it',
+    versionOriginalShe: 'Original key, as she sings it',
+    versionHigher: '{count} semitones higher, for a female voice',
+    versionLower: '{count} semitones lower, for a male voice',
+
+    lyricsPickFirst: 'Pick or write your lyrics first',
+    lyricsNeedTitle: 'Give your song a title',
+    lyricsNeedLine: 'Write at least one line',
+    lyricsTooLong: 'Too long for one song: {count} of {max} characters. Remove a few lines.',
+
+    videoNoMusic: 'This song has no music yet.',
+    videoCantMake: "This browser can't make videos. Try the latest Chrome or Safari.",
+    videoCantLoad: 'The song could not be loaded. Check your connection and try again.',
+
+    shapeSquare: 'Square',
+    shapePortrait: 'Portrait',
+    shapeStory: 'Story',
+    lyricsTooLongOne: 'These lyrics are longer than one song holds (about 8 minutes, {max} lines). Take out 1 line: we never cut your words.',
+    lyricsTooLongMany: 'These lyrics are longer than one song holds (about 8 minutes, {max} lines). Take out {count} lines: we never cut your words.',
+  },
+  hi: {
+    section_intro: 'इंट्रो',
+    section_verse: 'अंतरा',
+    section_prechorus: 'प्री-कोरस',
+    section_chorus: 'मुखड़ा',
+    section_bridge: 'ब्रिज',
+    section_outro: 'आउट्रो',
+
+    choice_male: 'पुरुष भाग',
+    choice_female: 'महिला भाग',
+    choice_both: 'दोनों भाग',
+    choice_solo: 'सोलो (पूरा गाना)',
+
+    styleLight: 'हल्का',
+    song: 'गाना',
+    duet: 'ड्यूएट',
+    solo: 'सोलो',
+
+    shiftOriginal: 'असली सुर',
+    shiftUpOne: '+1 सेमीटोन',
+    shiftUpMany: '+{count} सेमीटोन',
+    shiftDownOne: '−1 सेमीटोन',
+    shiftDownMany: '−{count} सेमीटोन',
+
+    explainSolo: 'हर लाइन आप गाते हैं। AI बैकिंग ट्रैक बजाता है, और चाहें तो धीमी गाइड धुन भी।',
+    explainBoth: 'हर लाइन, दोनों भाग, आप गाते हैं। AI बैंड बजाता रहता है और धीमी गाइड से आपका साथ देता है।',
+    explainMale: 'आप पुरुष लाइनें और साझा "दोनों" लाइनें गाते हैं। AI साथी महिला लाइनें महिला आवाज़ में गाता है।',
+    explainFemale: 'आप महिला लाइनें और साझा "दोनों" लाइनें गाते हैं। AI साथी पुरुष लाइनें पुरुष आवाज़ में गाता है।',
+
+    voice_bass: 'बेस',
+    voice_baritone: 'बैरिटोन',
+    voice_tenor: 'टेनर',
+    voice_alto: 'ऑल्टो',
+    voice_mezzo: 'मेज़ो-सोप्रानो',
+    voice_soprano: 'सोप्रानो',
+
+    versionMalePart: 'पुरुष भाग',
+    versionMalePartCaption: 'पुरुष की लाइनें आप गाते हैं, महिला की लाइनें असली आवाज़ में',
+    versionFemalePart: 'महिला भाग',
+    versionFemalePartCaption: 'महिला की लाइनें आप गाते हैं, पुरुष की लाइनें असली आवाज़ में',
+    versionBothParts: 'दोनों भाग',
+    versionBothPartsCaption: 'हर लाइन आप गाते हैं',
+    versionMale: 'पुरुष वर्ज़न',
+    versionFemale: 'महिला वर्ज़न',
+    versionOriginalHe: 'असली सुर, जैसे वह गाता है',
+    versionOriginalShe: 'असली सुर, जैसे वह गाती है',
+    versionHigher: '{count} सेमीटोन ऊँचा, महिला आवाज़ के लिए',
+    versionLower: '{count} सेमीटोन नीचा, पुरुष आवाज़ के लिए',
+
+    lyricsPickFirst: 'पहले अपने लिरिक्स चुनें या लिखें',
+    lyricsNeedTitle: 'अपने गाने को नाम दें',
+    lyricsNeedLine: 'कम से कम एक लाइन लिखें',
+    lyricsTooLong: 'एक गाने के लिए बहुत लंबा: {max} में से {count} अक्षर। कुछ लाइनें हटाएँ।',
+
+    videoNoMusic: 'इस गाने का संगीत अभी नहीं बना।',
+    videoCantMake: 'यह ब्राउज़र वीडियो नहीं बना सकता। नया Chrome या Safari आज़माएँ।',
+    videoCantLoad: 'गाना लोड नहीं हो सका। अपना कनेक्शन जाँचें और फिर कोशिश करें।',
+
+    shapeSquare: 'चौकोर',
+    shapePortrait: 'पोर्ट्रेट',
+    shapeStory: 'स्टोरी',
+    lyricsTooLongOne: 'ये लिरिक्स एक गाने से लंबे हैं (लगभग 8 मिनट, {max} लाइनें)। 1 लाइन हटाएँ: हम आपके शब्द कभी नहीं काटते।',
+    lyricsTooLongMany: 'ये लिरिक्स एक गाने से लंबे हैं (लगभग 8 मिनट, {max} लाइनें)। {count} लाइनें हटाएँ: हम आपके शब्द कभी नहीं काटते।',
+  },
+});

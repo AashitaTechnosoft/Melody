@@ -268,6 +268,28 @@ test('draft: defaults, and bad lyrics / instruments are rejected', async () => {
   }
 });
 
+test('own lyrics locked: kept exactly, never rewritten by the AI until unlocked', async () => {
+  const { call } = makeApp({ ai: new MockAi() });
+  const r = await call('POST', '/api/songs/draft', { ...draftInput, lyrics: myLyrics, lyricsLocked: true });
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  const song = r.json as Song;
+  assert.equal(song.lyricsLocked, true);
+  assert.deepEqual(song.lines.map((l) => l.text), myLyrics.lines.map((l) => l.text));
+  const refused = await call('POST', `/api/songs/${song.id}/regenerate-section`, { section: 'chorus' });
+  assert.equal(refused.status, 409);
+  assert.equal(refused.json.error.code, 'lyrics_locked');
+  assert.deepEqual((await call('GET', `/api/songs/${song.id}`)).json.lines.map((l: { text: string }) => l.text), myLyrics.lines.map((l) => l.text));
+  // Their own hand may still edit them; unlocking lets the AI rewrite.
+  const unlocked = await call('PUT', `/api/songs/${song.id}`, { lyricsLocked: false });
+  assert.equal(unlocked.status, 200);
+  assert.ok(!unlocked.json.lyricsLocked);
+  assert.equal((await call('POST', `/api/songs/${song.id}/regenerate-section`, { section: 'chorus' })).status, 200);
+  // Without lyrics there is nothing to lock.
+  const written = await call('POST', '/api/songs/draft', { ...draftInput, lyricsLocked: true });
+  assert.equal(written.status, 201);
+  assert.equal(written.json.lyricsLocked, undefined);
+});
+
 test('draft with ownVoice but no voice recording is a 409; the shared guest is told to sign in', async () => {
   const ctx = makeApp();
   const shared = await ctx.call('POST', '/api/songs/draft', { ...draftInput, ownVoice: true });
@@ -492,4 +514,23 @@ test('samples: a Hindi draft and a rewritten Hindi section stay Hindi', async ()
       }
     }
   }
+});
+
+test('own instructions: kept with the song, its tempo from them, validated', async () => {
+  const { call } = makeApp({ ai: new MockAi() });
+  const instructions = 'Warm female voice. Tempo: approximately 96 BPM. Begin with soft piano and flute.';
+  const r = await call('POST', '/api/songs/draft', { ...draftInput, genre: 'bollywood', tempo: 'fast', lyrics: myLyrics, lyricsLocked: true, instructions });
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  const song = r.json as Song;
+  assert.equal(song.instructions, instructions);
+  assert.equal(song.bpm, 96);
+  assert.deepEqual(song.lines.map((l) => l.text), myLyrics.lines.map((l) => l.text));
+  assert.equal((await call('GET', `/api/songs/${song.id}`)).json.instructions, instructions);
+  // A tempo outside the genre's range is moved into it; blank instructions are left out.
+  const slow = await call('POST', '/api/songs/draft', { ...draftInput, genre: 'bollywood', lyrics: myLyrics, instructions: 'Tempo 50 bpm' });
+  assert.equal(slow.json.bpm, 84);
+  const blank = await call('POST', '/api/songs/draft', { ...draftInput, lyrics: myLyrics, instructions: '   ' });
+  assert.equal(blank.json.instructions, undefined);
+  const long = await call('POST', '/api/songs/draft', { ...draftInput, lyrics: myLyrics, instructions: 'x'.repeat(2001) });
+  assert.equal(long.status, 400);
 });

@@ -12,6 +12,8 @@ import type { Box, Place, TextMark } from "@/lib/pictureText";
 import { SHAYARI_FONTS } from "@/lib/shayariFonts";
 import { groupSections, SECTION_LABEL } from "@/lib/songs";
 import { Button, Chip, Notice, Segmented, cx } from "@/components/ui";
+import { useLang, useT } from "@/lib/i18n";
+import type { AppKey } from "@songmate/shared";
 import { FilterPanel, FontPanel } from "@/components/picture/panels";
 import { PreviewCanvas } from "@/components/picture/PreviewCanvas";
 import { WordStyler } from "@/components/picture/WordStyler";
@@ -19,6 +21,8 @@ import { WordStyler } from "@/components/picture/WordStyler";
 const INPUT = "w-full rounded-[14px] bg-fg/[0.06] px-4 py-3 text-[15px] text-fg placeholder:text-faint focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-accent";
 
 function useSections(song: Song) {
+  // Section names follow the language on screen.
+  const { shown } = useLang();
   return useMemo(() => {
     const groups = groupSections(song.lines.filter((l) => l.text.trim()));
     const total = new Map<string, number>();
@@ -34,7 +38,8 @@ function useSections(song: Song) {
         lines: g.items.map(({ line }) => ({ id: line.id, text: line.text.trim() })),
       };
     });
-  }, [song.lines]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `shown` changes the section names
+  }, [song.lines, shown]);
 }
 
 /**
@@ -71,12 +76,12 @@ type Where = { box: Box; center: Place };
 const DESIGN_MAX = 16 * 1024;
 
 type Tool = "lines" | "dedicate" | "photo" | "text" | "shape";
-const TOOLS: { id: Tool; label: string; icon: typeof Type }[] = [
-  { id: "lines", label: "Lyrics", icon: AlignLeft },
-  { id: "dedicate", label: "Dedicate", icon: Heart },
-  { id: "photo", label: "Photo", icon: ImageIcon },
-  { id: "text", label: "Text", icon: Type },
-  { id: "shape", label: "Shape", icon: RectangleVertical },
+const TOOLS: { id: Tool; label: AppKey<"songPicture">; icon: typeof Type }[] = [
+  { id: "lines", label: "toolLyrics", icon: AlignLeft },
+  { id: "dedicate", label: "toolDedicate", icon: Heart },
+  { id: "photo", label: "toolPhoto", icon: ImageIcon },
+  { id: "text", label: "toolText", icon: Type },
+  { id: "shape", label: "toolShape", icon: RectangleVertical },
 ];
 
 function Panel({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {
@@ -92,6 +97,7 @@ function Panel({ title, sub, children }: { title: string; sub?: string; children
 }
 
 function Maker({ song, onClose }: { song: Song; onClose: () => void }) {
+  const t = useT("songPicture");
   const sections = useSections(song);
   const canvas = useRef<HTMLCanvasElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -228,7 +234,7 @@ function Maker({ song, onClose }: { song: Song; onClose: () => void }) {
       patch({ photo: true, focus: { x: 0.5, y: 0.5 } });
       void keepPhoto(`song:${song.id}`, opened);
     } catch {
-      setNote({ tone: "error", text: "This photo could not be opened. Try a JPG or PNG." });
+      setNote({ tone: "error", text: t("photoCantOpen") });
     }
   };
   const removePhoto = () => {
@@ -260,14 +266,14 @@ function Maker({ song, onClose }: { song: Song; onClose: () => void }) {
 
   /** Saves the whole look with the song (the photo stays on this device). */
   const saveDraft = async () => {
-    if (new Blob([designKey]).size > DESIGN_MAX) return setNote({ tone: "error", text: "The design is too large to save." });
+    if (new Blob([designKey]).size > DESIGN_MAX) return setNote({ tone: "error", text: t("tooLarge") });
     setSaving(true);
     setNote(null);
     const key = designKey;
     try {
       await saveSongPicture(song.id, design as unknown as Record<string, unknown>);
       setSavedKey(key);
-      setNote({ tone: "info", text: "Draft saved. Open Dedicate a picture on this song again to carry on: everything you set here comes back." });
+      setNote({ tone: "info", text: t("draftSavedNote") });
     } catch (err) {
       setNote({ tone: "error", text: errorMessage(err) });
     } finally {
@@ -284,17 +290,15 @@ function Maker({ song, onClose }: { song: Song; onClose: () => void }) {
         on
           ? {
               tone: "info",
-              text: (
-                <>
-                  Song archived. You&apos;ll find it in{" "}
+              text: t.rich("archivedNote", {
+                link: (
                   <Link href="/app/create/history?view=archived" className="font-semibold text-accent hover:underline">
-                    Song history
+                    {t("songHistory")}
                   </Link>
-                  , where you can bring it back.
-                </>
-              ),
+                ),
+              }),
             }
-          : { tone: "info", text: "Song back in your songs." },
+          : { tone: "info", text: t("unarchivedNote") },
       );
     } catch (err) {
       setNote({ tone: "error", text: errorMessage(err) });
@@ -323,7 +327,7 @@ function Maker({ song, onClose }: { song: Song; onClose: () => void }) {
       a.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
     }
-    setNote({ tone: "info", text: files.length > 1 ? `Saving ${files.length} pictures. If your browser asks, allow multiple downloads.` : "Picture downloaded." });
+    setNote({ tone: "info", text: files.length > 1 ? t("savingMany", { count: files.length }) : t("downloaded") });
   };
 
   const share = async () => {
@@ -332,7 +336,7 @@ function Maker({ song, onClose }: { song: Song; onClose: () => void }) {
       await navigator.share({ files, title: song.title });
     } catch (err) {
       // Closing the share menu is not a failure.
-      if (!(err instanceof DOMException && err.name === "AbortError")) setNote({ tone: "error", text: "Sharing didn't work. Download the picture and send it instead." });
+      if (!(err instanceof DOMException && err.name === "AbortError")) setNote({ tone: "error", text: t("shareFailed") });
     }
   };
 
@@ -340,9 +344,9 @@ function Maker({ song, onClose }: { song: Song; onClose: () => void }) {
     if (!files?.length) return;
     try {
       await navigator.clipboard.write([new ClipboardItem({ "image/png": files[current] })]);
-      setNote({ tone: "info", text: "Picture copied. Paste it in a chat or email." });
+      setNote({ tone: "info", text: t("copied") });
     } catch {
-      setNote({ tone: "error", text: "Copying didn't work. Download the picture instead." });
+      setNote({ tone: "error", text: t("copyFailed") });
     }
   };
 
@@ -355,10 +359,10 @@ function Maker({ song, onClose }: { song: Song; onClose: () => void }) {
 
   const panel =
     tool === "lines" ? (
-      <Panel title="Lyrics" sub={`${chosen.size} ${chosen.size === 1 ? "line" : "lines"} on the picture`}>
+      <Panel title={t("toolLyrics")} sub={chosen.size === 1 ? t("linesOnPictureOne") : t("linesOnPictureMany", { count: chosen.size })}>
         <div className="flex flex-wrap gap-2">
           <Chip active={allChosen} onClick={() => toggle(allIds, !allChosen)}>
-            All
+            {t("all")}
           </Chip>
           {sections.map((s) => {
             const ids = s.lines.map((l) => l.id);
@@ -372,15 +376,15 @@ function Maker({ song, onClose }: { song: Song; onClose: () => void }) {
         </div>
         {sections.filter((s) => s.lines.some((l) => chosen.has(l.id))).length > 1 && (
           <Segmented
-            label="Pictures"
+            label={t("pictures")}
             value={design.split}
             onChange={(split) => {
               patch({ split });
               setPage(0);
             }}
             options={[
-              { value: false, label: "All in one picture" },
-              { value: true, label: "One per paragraph" },
+              { value: false, label: t("allInOne") },
+              { value: true, label: t("onePerParagraph") },
             ]}
           />
         )}
@@ -403,41 +407,41 @@ function Maker({ song, onClose }: { song: Song; onClose: () => void }) {
         </div>
       </Panel>
     ) : tool === "dedicate" ? (
-      <Panel title="Dedicate" sub="Who it is for, who from, and a few words.">
+      <Panel title={t("toolDedicate")} sub={t("dedicateSub")}>
         <div className="grid grid-cols-2 gap-2">
           <label className="block">
-            <span className="mb-1.5 block text-[13px] font-semibold text-muted">For</span>
-            <input className={INPUT} value={design.to} maxLength={40} onChange={(e) => patch({ to: e.target.value })} placeholder="Name" />
+            <span className="mb-1.5 block text-[13px] font-semibold text-muted">{t("forLabel")}</span>
+            <input className={INPUT} value={design.to} maxLength={40} onChange={(e) => patch({ to: e.target.value })} placeholder={t("name")} />
           </label>
           <label className="block">
-            <span className="mb-1.5 block text-[13px] font-semibold text-muted">From</span>
-            <input className={INPUT} value={design.from} maxLength={40} onChange={(e) => patch({ from: e.target.value })} placeholder="Your name" />
+            <span className="mb-1.5 block text-[13px] font-semibold text-muted">{t("fromLabel")}</span>
+            <input className={INPUT} value={design.from} maxLength={40} onChange={(e) => patch({ from: e.target.value })} placeholder={t("yourName")} />
           </label>
         </div>
         <label className="block">
           <span className="mb-1.5 flex justify-between text-[13px] font-semibold text-muted">
-            Message <span className="font-normal tabular-nums">{design.message.length}/120</span>
+            {t("message")} <span className="font-normal tabular-nums">{design.message.length}/120</span>
           </span>
-          <textarea className={`${INPUT} resize-none`} rows={2} value={design.message} maxLength={120} onChange={(e) => patch({ message: e.target.value })} placeholder="Short message (optional)" />
+          <textarea className={`${INPUT} resize-none`} rows={2} value={design.message} maxLength={120} onChange={(e) => patch({ message: e.target.value })} placeholder={t("messagePlaceholder")} />
         </label>
       </Panel>
     ) : tool === "photo" ? (
-      <Panel title="Photo" sub="Your photo stays on this device.">
+      <Panel title={t("toolPhoto")} sub={t("photoSub")}>
         <div className="flex gap-2">
           <Button variant="secondary" className="flex-1" onClick={() => fileInput.current?.click()}>
-            <ImagePlus className="size-4" aria-hidden /> {photo ? "Change photo" : "Choose photo"}
+            <ImagePlus className="size-4" aria-hidden /> {photo ? t("changePhoto") : t("choosePhoto")}
           </Button>
           {(photo || design.photo) && (
             <Button variant="ghost" onClick={removePhoto}>
-              <X className="size-4" aria-hidden /> Remove
+              <X className="size-4" aria-hidden /> {t("remove")}
             </Button>
           )}
         </div>
         {design.photo && !photo && (
           <Notice tone="info">
-            Your photo stays on the device it was chosen on.{" "}
+            {t("photoElsewhere")}{" "}
             <button type="button" className="font-semibold text-accent hover:underline" onClick={() => fileInput.current?.click()}>
-              Choose it again
+              {t("chooseAgain")}
             </button>
           </Notice>
         )}
@@ -453,25 +457,25 @@ function Maker({ song, onClose }: { song: Song; onClose: () => void }) {
         />
       </Panel>
     ) : tool === "text" ? (
-      <Panel title="Text">
+      <Panel title={t("toolText")}>
         <FontPanel fonts={songFonts(language)} font={fontId} onFont={(font) => patch({ font })} size={design.size} onSize={(size) => patch({ size })} color={design.color} onColor={(color) => patch({ color })} />
         <section>
-          <h4 className="mb-2 text-[13px] font-semibold tracking-wide text-muted uppercase">Style words</h4>
+          <h4 className="mb-2 text-[13px] font-semibold tracking-wide text-muted uppercase">{t("styleWords")}</h4>
           {styleLines.length ? (
             <WordStyler lines={styleLines} marks={design.marks} onChange={setMarks} family={SHAYARI_FONTS[fontId].family ?? undefined} rtl={language === "urdu"} />
           ) : (
-            <p className="rounded-[14px] bg-fg/[0.04] px-4 py-3 text-sm text-muted">Choose some lines first.</p>
+            <p className="rounded-[14px] bg-fg/[0.04] px-4 py-3 text-sm text-muted">{t("chooseLinesFirst")}</p>
           )}
         </section>
         {photo && design.pos && (
           <Button variant="ghost" size="sm" className="-ml-3" onClick={() => patch({ pos: null })}>
-            <Crosshair className="size-4" aria-hidden /> Put the words back in the middle
+            <Crosshair className="size-4" aria-hidden /> {t("wordsToMiddle")}
           </Button>
         )}
       </Panel>
     ) : (
-      <Panel title="Shape" sub="Square for a chat, tall for a status or a story.">
-        <Segmented label="Shape" value={design.shape} onChange={(shape) => patch({ shape })} options={(Object.keys(PICTURE_SHAPES) as PictureShape[]).map((value) => ({ value, label: PICTURE_SHAPES[value].label }))} />
+      <Panel title={t("toolShape")} sub={t("shapeSub")}>
+        <Segmented label={t("toolShape")} value={design.shape} onChange={(shape) => patch({ shape })} options={(Object.keys(PICTURE_SHAPES) as PictureShape[]).map((value) => ({ value, label: PICTURE_SHAPES[value].label }))} />
       </Panel>
     );
 
@@ -497,34 +501,34 @@ function Maker({ song, onClose }: { song: Song; onClose: () => void }) {
         <button
           type="button"
           onClick={onClose}
-          aria-label={`Close, back to ${song.title}`}
+          aria-label={t("closeBack", { title: song.title })}
           className="inline-flex min-h-11 min-w-11 items-center gap-1.5 rounded-full px-2.5 text-[15px] font-medium text-muted transition-colors duration-150 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent sm:max-w-[30%]"
         >
           <X className="size-5 shrink-0 text-fg sm:size-4 sm:text-current" aria-hidden />
           <span className="truncate max-sm:hidden">{song.title}</span>
         </button>
         <h1 id="lyric-picture-title" className="flex-1 text-[17px] font-bold sm:text-center">
-          Dedicate a picture
+          {t("title")}
         </h1>
         <div className="flex gap-2 pr-2 sm:pr-0">
           {canShare ? (
             <Button variant="secondary" disabled={!ready} onClick={() => void share()} className="max-sm:hidden">
-              <Share2 className="size-4" aria-hidden /> Share
+              <Share2 className="size-4" aria-hidden /> {t("share")}
             </Button>
           ) : (
             canCopy && (
               <Button variant="secondary" disabled={!ready} onClick={() => void copy()} className="max-sm:hidden">
-                <Copy className="size-4" aria-hidden /> Copy
+                <Copy className="size-4" aria-hidden /> {t("copy")}
               </Button>
             )
           )}
           <Button disabled={!ready} onClick={() => void download()} className="max-sm:h-10 max-sm:px-4 max-sm:text-sm">
-            <Download className="size-4" aria-hidden /> {many ? `Download ${pages.length}` : "Download PNG"}
+            <Download className="size-4" aria-hidden /> {many ? t("downloadCount", { count: pages.length }) : t("downloadPng")}
           </Button>
         </div>
       </header>
 
-      <nav aria-label="Tools" className="grid grid-cols-5 border-t border-line pb-[env(safe-area-inset-bottom)] [grid-area:rail] sm:flex sm:flex-col sm:gap-1 sm:border-t-0 sm:border-r sm:px-2 sm:py-3">
+      <nav aria-label={t("tools")} className="grid grid-cols-5 border-t border-line pb-[env(safe-area-inset-bottom)] [grid-area:rail] sm:flex sm:flex-col sm:gap-1 sm:border-t-0 sm:border-r sm:px-2 sm:py-3">
         {TOOLS.map(({ id, label, icon: Icon }) => {
           const on = tool === id;
           return (
@@ -539,7 +543,7 @@ function Maker({ song, onClose }: { song: Song; onClose: () => void }) {
               )}
             >
               <Icon className="size-5 sm:size-[22px]" aria-hidden />
-              {label}
+              {t(label)}
             </button>
           );
         })}
@@ -550,7 +554,7 @@ function Maker({ song, onClose }: { song: Song; onClose: () => void }) {
           canvasRef={canvas}
           w={w}
           h={h}
-          label="Preview of your lyric picture"
+          label={t("preview")}
           className="max-h-[calc(min(46dvh,400px)-3.5rem)] sm:max-h-[calc(100dvh-64px-6.5rem)]"
           box={where?.box ?? null}
           center={where?.center}
@@ -561,25 +565,25 @@ function Maker({ song, onClose }: { song: Song; onClose: () => void }) {
         />
         {many ? (
           <div className="flex items-center justify-center gap-3 text-sm">
-            <Button variant="ghost" className="!px-3" aria-label="Previous picture" disabled={current === 0} onClick={() => setPage(current - 1)}>
+            <Button variant="ghost" className="!px-3" aria-label={t("previous")} disabled={current === 0} onClick={() => setPage(current - 1)}>
               <ChevronLeft className="size-5" aria-hidden />
             </Button>
             <span className="min-w-28 text-center tabular-nums" aria-live="polite">
-              {pages[current].label} · {current + 1} of {pages.length}
+              {pages[current].label ? t("pageOf", { label: pages[current].label, n: current + 1, count: pages.length }) : t("pageOfNoLabel", { n: current + 1, count: pages.length })}
             </span>
-            <Button variant="ghost" className="!px-3" aria-label="Next picture" disabled={current === pages.length - 1} onClick={() => setPage(current + 1)}>
+            <Button variant="ghost" className="!px-3" aria-label={t("next")} disabled={current === pages.length - 1} onClick={() => setPage(current + 1)}>
               <ChevronRight className="size-5" aria-hidden />
             </Button>
           </div>
         ) : (
-          photo && <p className="text-center text-[13px] text-muted max-sm:hidden">Drag the lyrics to move them. Drag the photo around them to move the photo.</p>
+          photo && <p className="text-center text-[13px] text-muted max-sm:hidden">{t("dragHint")}</p>
         )}
       </main>
 
-      <aside aria-label={TOOLS.find((x) => x.id === tool)?.label} className="min-h-0 overflow-y-auto overscroll-contain border-t border-line px-4 pt-4 pb-6 [grid-area:panel] sm:border-t-0 sm:border-l sm:p-5">
+      <aside aria-label={t(TOOLS.find((x) => x.id === tool)?.label ?? "tools")} className="min-h-0 overflow-y-auto overscroll-contain border-t border-line px-4 pt-4 pb-6 [grid-area:panel] sm:border-t-0 sm:border-l sm:p-5">
         {(empty || !fits) && (
           <Notice tone="warn" className="mb-4">
-            {empty ? "Choose at least one line." : "That's too much for this picture. Choose fewer lines, a taller shape or one picture per paragraph."}
+            {empty ? t("chooseOneLine") : t("tooMuch")}
           </Notice>
         )}
         {panel}
@@ -591,31 +595,31 @@ function Maker({ song, onClose }: { song: Song; onClose: () => void }) {
         <div className="mt-6 flex flex-wrap gap-2 border-t border-line pt-4">
           <Button variant="secondary" size="sm" className="flex-1" disabled={saving || isSaved} onClick={() => void saveDraft()}>
             {saving ? <Loader2 className="size-4 animate-spin" aria-hidden /> : isSaved ? <Check className="size-4" aria-hidden /> : <FileClock className="size-4" aria-hidden />}
-            {saving ? "Saving…" : isSaved ? "Draft saved" : "Save draft"}
+            {saving ? t("saving") : isSaved ? t("draftSaved") : t("saveDraft")}
           </Button>
           {canShare && (
             <Button variant="secondary" size="sm" className="flex-1 sm:hidden" disabled={!ready} onClick={() => void share()}>
-              <Share2 className="size-4" aria-hidden /> Share
+              <Share2 className="size-4" aria-hidden /> {t("share")}
             </Button>
           )}
           {archived ? (
             <Button variant="ghost" size="sm" className="flex-1" disabled={archiving === "busy"} onClick={() => void archive(false)}>
-              <ArchiveRestore className="size-4" aria-hidden /> {archiving === "busy" ? "Restoring…" : "Unarchive song"}
+              <ArchiveRestore className="size-4" aria-hidden /> {archiving === "busy" ? t("restoring") : t("unarchive")}
             </Button>
           ) : (
             <Button variant="ghost" size="sm" className="flex-1" disabled={archiving !== null} aria-expanded={archiving === "confirm"} onClick={() => setArchiving("confirm")}>
-              <Archive className="size-4" aria-hidden /> Archive song
+              <Archive className="size-4" aria-hidden /> {t("archiveSong")}
             </Button>
           )}
         </div>
         {archiving === "confirm" && (
-          <div role="alertdialog" aria-label="Archive this song?" className="mt-2 flex flex-wrap items-center gap-2 rounded-[14px] bg-fg/[0.05] px-4 py-3">
-            <span className="flex-1 text-sm">Archive this song? It leaves your songs and waits in Song history.</span>
+          <div role="alertdialog" aria-label={t("archiveAsk")} className="mt-2 flex flex-wrap items-center gap-2 rounded-[14px] bg-fg/[0.05] px-4 py-3">
+            <span className="flex-1 text-sm">{t("archiveConfirm")}</span>
             <Button variant="danger" size="sm" onClick={() => void archive(true)}>
-              Archive
+              {t("archive")}
             </Button>
             <Button variant="ghost" size="sm" onClick={() => setArchiving(null)}>
-              Keep it
+              {t("keepIt")}
             </Button>
           </div>
         )}

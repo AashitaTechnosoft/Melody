@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { ProgressPoint } from "@songmate/shared";
 import { formatDate } from "@/lib/songs";
 import { c, tint } from "@/lib/theme";
+import { useT } from "@/lib/i18n";
 
 const fmtDay = (d: string) => formatDate(`${d}T12:00:00Z`);
 
@@ -25,6 +26,7 @@ export function LineChart({
   domain?: [number, number];
   label: string;
 }) {
+  const tx = useT("practiceLib");
   const [hover, setHover] = useState<number | null>(null);
   const W = 600;
   const H = height;
@@ -44,7 +46,7 @@ export function LineChart({
         viewBox={`0 0 ${W} ${H}`}
         className="h-auto w-full touch-none"
         role="img"
-        aria-label={`${label}: ${vals.at(0)}${unit} to ${vals.at(-1)}${unit} over ${data.length} days`}
+        aria-label={tx("chartLabel", { label, from: `${vals.at(0)}${unit}`, to: `${vals.at(-1)}${unit}`, count: data.length })}
         onPointerMove={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();
           const px = ((e.clientX - rect.left) / rect.width) * W;
@@ -83,8 +85,7 @@ export function LineChart({
         >
           <div className="text-muted">{fmtDay(data[hover].date)}</div>
           <div className="font-mono font-medium text-fg tabular-nums">
-            {vals[hover]}
-            {unit} {label.toLowerCase()}
+            {tx("chartTip", { value: `${vals[hover]}${unit}`, label: label.toLowerCase() })}
           </div>
         </div>
       )}
@@ -94,6 +95,7 @@ export function LineChart({
 
 /** Single-series bar chart (practice minutes per day) with per-bar hover. */
 export function BarChart({ data, height = 120, color = c.accent2 }: { data: ProgressPoint[]; height?: number; color?: string }) {
+  const tx = useT("practiceLib");
   const [hover, setHover] = useState<number | null>(null);
   const W = 600;
   const H = height;
@@ -103,7 +105,7 @@ export function BarChart({ data, height = 120, color = c.accent2 }: { data: Prog
   const bw = Math.min(26, slot - 6);
   return (
     <div className="relative">
-      <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={`Practice minutes per day, total ${data.reduce((a, d) => a + d.minutes, 0)} minutes`}>
+      <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={tx("minutesChart", { count: data.reduce((a, d) => a + d.minutes, 0) })}>
         <line x1={0} x2={W} y1={H - padB} y2={H - padB} className="stroke-line" />
         {data.map((d, i) => {
           const h = (d.minutes / max) * (H - padB - 8);
@@ -137,7 +139,7 @@ export function BarChart({ data, height = 120, color = c.accent2 }: { data: Prog
         >
           <div className="text-muted">{fmtDay(data[hover].date)}</div>
           <div className="font-medium text-fg">
-            <span className="font-mono tabular-nums">{data[hover].minutes}</span> min practised
+            {tx.rich("minutesTip", { count: <span className="font-mono tabular-nums">{data[hover].minutes}</span> })}
           </div>
         </div>
       )}

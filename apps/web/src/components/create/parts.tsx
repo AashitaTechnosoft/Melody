@@ -4,11 +4,13 @@ import type { ReactNode, Ref } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, Feather, MicVocal, Music } from "lucide-react";
 import { Card, Chip, LinkButton, Segmented, cx } from "@/components/ui";
+import { useT } from "@/lib/i18n";
 
 /** Step dots: the steps done and the current one are filled. */
 function StepDots({ step }: { step: 1 | 2 | 3 }) {
+  const t = useT("createParts");
   return (
-    <p className="flex items-center gap-1.5" aria-label={`Step ${step} of 3`}>
+    <p className="flex items-center gap-1.5" aria-label={t("stepOf", { step })}>
       {[1, 2, 3].map((n) => (
         <span key={n} aria-hidden className={cx("h-1.5 rounded-full transition-all duration-200", n === step ? "w-6 bg-accent" : n < step ? "w-1.5 bg-accent" : "w-1.5 bg-line-strong")} />
       ))}
@@ -34,12 +36,13 @@ export function StepHeader({
   titleRef?: Ref<HTMLHeadingElement>;
   compact?: boolean;
 }) {
+  const t = useT("createParts");
   return (
     <header className={compact ? "mb-4" : "mb-7"}>
       <div className="mb-2 flex min-h-11 items-center justify-between gap-3">
         {onBack ? (
           <button type="button" onClick={onBack} className="-ml-2 inline-flex h-11 items-center gap-0.5 rounded-full pr-4 pl-1.5 text-[15px] font-medium text-accent hover:bg-fg/[0.05]">
-            <ChevronLeft className="size-5" /> Back
+            <ChevronLeft className="size-5" /> {t("back")}
           </button>
         ) : (
           <StepDots step={step} />
@@ -94,7 +97,8 @@ export function ActionBar({ children }: { children: ReactNode }) {
 
 /** "In my voice". Without a voice recording it only offers the voice test. */
 export function OwnVoiceTile({ value, available, loading, onChange }: { value: boolean; available: boolean; loading: boolean; onChange: (v: boolean) => void }) {
-  const text = <span className="min-w-0 flex-1 text-[15px] font-semibold">In my voice</span>;
+  const t = useT("createParts");
+  const text = <span className="min-w-0 flex-1 text-[15px] font-semibold">{t("inMyVoice")}</span>;
   if (!available)
     return (
       <Card className="flex flex-wrap items-center gap-3 p-4">
@@ -104,7 +108,7 @@ export function OwnVoiceTile({ value, available, loading, onChange }: { value: b
         </span>
         {!loading && (
           <LinkButton href="/app/voice-test" variant="secondary" className="shrink-0">
-            Take the voice test
+            {t("takeVoiceTest")}
           </LinkButton>
         )}
       </Card>
@@ -129,15 +133,16 @@ export function OwnVoiceTile({ value, available, loading, onChange }: { value: b
 /** "Music | Shayari" at the top of Create: each is its own page. */
 export function CreateKindSwitch({ value }: { value: "music" | "shayari" }) {
   const router = useRouter();
+  const t = useT("createParts");
   return (
     <div className="mb-6">
       <Segmented
-        label="What to create"
+        label={t("whatToCreate")}
         value={value}
         onChange={(v) => v !== value && router.push(v === "music" ? "/app/create" : "/app/create/shayari")}
         options={[
-          { value: "music", label: "Music", caption: "a song from your idea", icon: <Music className="size-4" aria-hidden /> },
-          { value: "shayari", label: "Shayari", caption: "poetry to share", icon: <Feather className="size-4" aria-hidden /> },
+          { value: "music", label: t("kindMusic"), caption: t("kindMusicCaption"), icon: <Music className="size-4" aria-hidden /> },
+          { value: "shayari", label: t("kindShayari"), caption: t("kindShayariCaption"), icon: <Feather className="size-4" aria-hidden /> },
         ]}
       />
     </div>

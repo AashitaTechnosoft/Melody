@@ -10,6 +10,7 @@ import { removeQuery, useQuery } from "@/lib/query";
 import { ErrorState } from "@/components/ApiState";
 import { NoteEditor } from "@/components/notes/NoteEditor";
 import { EmptyState, LinkButton, PageSkeleton } from "@/components/ui";
+import { useT } from "@/lib/i18n";
 
 const EMPTY: MidiData = { bpm: 120, notes: [] };
 
@@ -27,6 +28,7 @@ function Frame({ back, backText, title, children }: { back: string; backText: st
 
 /** The notes a run found. */
 export function RunNotesScreen({ id, output }: { id: string; output: string }) {
+  const t = useT("toolsScreen");
   const key = `toolNotes:${id}:${output}`;
   const runQ = useToolRun(id);
   const notesQ = useQuery<MidiData>(key, () => api.getToolNotes(id, output));
@@ -36,13 +38,13 @@ export function RunNotesScreen({ id, output }: { id: string; output: string }) {
 
   const error = runQ.error ?? notesQ.error;
   if (isApiError(error, "not_found"))
-    return <EmptyState icon={<SearchX className="size-6" />} title="Notes not found" body="They may have been deleted, or they belong to another account." action={<LinkButton href="/app/tools">All tools</LinkButton>} />;
+    return <EmptyState icon={<SearchX className="size-6" />} title={t("notesNotFound")} body={t("notesNotFoundBody")} action={<LinkButton href="/app/tools">{t("allTools")}</LinkButton>} />;
   if (error)
     return (
       <ErrorState
         error={error}
         onRetry={() => Promise.all([runQ.reload(), notesQ.reload()])}
-        title="Couldn't load the notes"
+        title={t("notesLoadFailed")}
       />
     );
   const run = runQ.data;
@@ -50,10 +52,10 @@ export function RunNotesScreen({ id, output }: { id: string; output: string }) {
 
   const from = [...choices.songs, ...choices.results].find((s) => sameSource(s.source, run.source));
   return (
-    <Frame back={runHref(id)} backText="Result" title={run.source.name ?? "My recording"}>
+    <Frame back={runHref(id)} backText={t("result")} title={run.source.name ?? t("myRecording")}>
       <NoteEditor
         initial={notesQ.data}
-        name={`${run.source.name ?? "Melody"} - ${run.outputs.find((o) => o.id === output)?.label ?? "Notes"}`}
+        name={`${run.source.name ?? "Melody"} - ${run.outputs.find((o) => o.id === output)?.label ?? t("notes")}`}
         songUrl={from?.url}
         onSave={async (data) => cacheRun(await api.saveToolNotes(id, output, data))}
       />
@@ -63,9 +65,10 @@ export function RunNotesScreen({ id, output }: { id: string; output: string }) {
 
 /** A MIDI file from the user's computer, or an empty page. Nothing is uploaded. */
 export function LooseNotesScreen() {
+  const t = useT("toolsScreen");
   return (
-    <Frame back="/app/tools" backText="Tools" title="Note editor">
-      <NoteEditor initial={EMPTY} name="My notes" />
+    <Frame back="/app/tools" backText={t("back")} title={t("noteEditor")}>
+      <NoteEditor initial={EMPTY} name={t("myNotes")} />
     </Frame>
   );
 }

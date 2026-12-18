@@ -4,7 +4,8 @@ import { useMemo, type ReactNode } from "react";
 import { Lightbulb, ListMusic } from "lucide-react";
 import { LANGUAGES, MOODS, tidyLyrics, type PasteKind } from "@songmate/shared";
 import { count, LIMITS } from "@/lib/lyrics";
-import { cap } from "@/lib/songs";
+import { languageLabel, lyricsTooLongText, moodLabel } from "@/lib/songs";
+import { useT } from "@/lib/i18n";
 import { Chip, Field, Segmented, cx } from "@/components/ui";
 import { IdeaInput } from "./IdeaInput";
 import { useIdeaPhotos } from "./IdeaPhotos";
@@ -13,26 +14,21 @@ import { MoreOptions } from "./MoreOptions";
 import { StyleChooser } from "./StyleChooser";
 import { readsAs, setForm, withThoughts, type CreateForm } from "./useCreateForm";
 
-const EXAMPLES = [
-  "Missing my best friend who moved to another city",
-  "Finally believing in myself after a hard year",
-];
+const EXAMPLES = ["example1", "example2"] as const;
 
 export const IDEA_BOX_ID = "idea-box";
 
-const PLACEHOLDER: Record<PasteKind, string> = {
-  thought: "A rainy evening in Mumbai, the day we met…",
-  lyrics: "Paste or write your lyrics, in any shape. Verses, chorus, chords and timestamps are sorted out for you.",
-};
+const PLACEHOLDER = { thought: "ideaPlaceholder", lyrics: "lyricsPlaceholder" } as const satisfies Record<PasteKind, string>;
 
 /** Idea or lyrics: how the box is read. */
 function ReadAsSwitch({ value, onChange }: { value: PasteKind; onChange: (v: PasteKind) => void }) {
+  const t = useT("createParts");
   const options = [
-    { value: "thought" as const, label: "Idea", icon: Lightbulb },
-    { value: "lyrics" as const, label: "Lyrics", icon: ListMusic },
+    { value: "thought" as const, label: t("idea"), icon: Lightbulb },
+    { value: "lyrics" as const, label: t("lyrics"), icon: ListMusic },
   ];
   return (
-    <div role="group" aria-label="This is my" className="inline-flex rounded-full bg-fg/[0.06] p-0.5">
+    <div role="group" aria-label={t("thisIsMy")} className="inline-flex rounded-full bg-fg/[0.06] p-0.5">
       {options.map(({ value: v, label, icon: Icon }) => (
         <button
           key={v}
@@ -64,6 +60,7 @@ function useBoxInfo(form: CreateForm, kind: PasteKind) {
 }
 
 function BoxHeader({ form, kind, onChange, actions }: { form: CreateForm; kind: PasteKind; onChange: (p: Partial<CreateForm>) => void; actions?: ReactNode }) {
+  const t = useT("createParts");
   const { text, lines, cut } = useBoxInfo(form, kind);
   const spotted = form.readAs === "auto" && kind === "lyrics";
   return (
@@ -78,13 +75,13 @@ function BoxHeader({ form, kind, onChange, actions }: { form: CreateForm; kind: 
       <p className="ml-auto min-w-0 text-right text-[13px] text-muted max-sm:hidden">
         {kind === "lyrics" && text.trim() ? (
           <>
-            {spotted && <span className="hidden sm:inline">Lyrics spotted · </span>}
+            {spotted && <span className="hidden sm:inline">{t("lyricsSpotted")} · </span>}
             <span className={cx("tabular-nums", cut > 0 && "font-semibold text-warning")}>
-              {lines} / {LIMITS.linesMax} lines
+              {t("linesCount", { count: lines, max: LIMITS.linesMax })}
             </span>
           </>
         ) : kind === "lyrics" ? (
-          "Paste them as they are"
+          t("pasteAsIs")
         ) : null}
       </p>
       {actions}
@@ -93,6 +90,7 @@ function BoxHeader({ form, kind, onChange, actions }: { form: CreateForm; kind: 
 }
 
 function BoxMeter({ form, kind }: { form: CreateForm; kind: PasteKind }) {
+  const t = useT("createParts");
   const { text, cut } = useBoxInfo(form, kind);
   if (!text.trim()) return null;
   const max = kind === "lyrics" ? LIMITS.boxMax : LIMITS.thoughtsMax;
@@ -107,11 +105,9 @@ function BoxMeter({ form, kind }: { form: CreateForm; kind: PasteKind }) {
         </p>
       )}
       {kind === "lyrics" && cut > 0 && (
-        <p className="mt-1 text-warning">
-          Longer than one song (about 8 minutes): the last {cut} line{cut === 1 ? "" : "s"} will be left out.
-        </p>
+        <p className="mt-1 text-warning">{lyricsTooLongText(cut)}</p>
       )}
-      {kind === "thought" && long && <p className="mt-1 text-warning">An idea can be up to {count(LIMITS.thoughtsMax)} characters. If these are your lyrics, switch to Lyrics.</p>}
+      {kind === "thought" && long && <p className="mt-1 text-warning">{t("ideaTooLong", { count: count(LIMITS.thoughtsMax) })}</p>}
     </div>
   );
 }
@@ -133,6 +129,7 @@ export function IdeaStep({
   /** Whether the idea is saved, under the box. */
   saveNote?: ReactNode;
 }) {
+  const t = useT("createParts");
   const kind = readsAs(form);
   const lyrics = kind === "lyrics";
   const photos = useIdeaPhotos({
@@ -154,8 +151,8 @@ export function IdeaStep({
           onChange={(thoughts) => onChange(withThoughts(form, thoughts))}
           onDictating={onDictating}
           max={LIMITS.boxMax}
-          label={lyrics ? "Your lyrics" : "Your idea"}
-          placeholder={PLACEHOLDER[kind]}
+          label={lyrics ? t("yourLyrics") : t("yourIdea")}
+          placeholder={t(PLACEHOLDER[kind])}
           rows={lyrics ? 12 : 6}
           tools={photos.button}
         >
@@ -164,31 +161,31 @@ export function IdeaStep({
         <BoxMeter form={form} kind={kind} />
         {saveNote}
         {!form.thoughts.trim() && !lyrics && (
-          <div role="group" aria-label="Examples" className="scrollbar-none -mx-4 mt-2 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:flex-wrap sm:px-0">
-            {EXAMPLES.map((t) => (
-              <Chip key={t} aria-pressed={undefined} onClick={() => onChange(withThoughts(form, t))} className="min-h-11 shrink-0 font-normal">
-                {t}
+          <div role="group" aria-label={t("examples")} className="scrollbar-none -mx-4 mt-2 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:flex-wrap sm:px-0">
+            {EXAMPLES.map((k) => (
+              <Chip key={k} aria-pressed={undefined} onClick={() => onChange(withThoughts(form, t(k)))} className="min-h-11 shrink-0 font-normal">
+                {t(k)}
               </Chip>
             ))}
           </div>
         )}
       </div>
-      <Field label="Song type">
+      <Field label={t("songType")}>
         <Segmented
-          label="Song type"
+          label={t("songType")}
           value={form.isDuet}
           onChange={(isDuet) => onChange({ isDuet })}
           options={[
-            { value: false, label: "Solo" },
-            { value: true, label: "Duet" },
+            { value: false, label: t("solo") },
+            { value: true, label: t("duet") },
           ]}
         />
       </Field>
-      <Field label="Language">
-        <ChipRow label="Language" values={LANGUAGES} value={form.language} text={cap} onChange={(language) => onChange({ language, languagePicked: true })} />
+      <Field label={t("language")}>
+        <ChipRow label={t("language")} values={LANGUAGES} value={form.language} text={languageLabel} onChange={(language) => onChange({ language, languagePicked: true })} />
       </Field>
-      <Field label="Mood">
-        <ChipRow label="Mood" values={MOODS} value={form.mood} text={cap} onChange={(mood) => onChange({ mood })} />
+      <Field label={t("mood")}>
+        <ChipRow label={t("mood")} values={MOODS} value={form.mood} text={moodLabel} onChange={(mood) => onChange({ mood })} />
       </Field>
       <StyleChooser form={form} onChange={onChange} />
       <MoreOptions form={form} onChange={onChange} />

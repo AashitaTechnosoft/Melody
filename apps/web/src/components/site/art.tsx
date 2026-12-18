@@ -1,5 +1,8 @@
+"use client";
+
 import { Feather } from "lucide-react";
 import { partColor, verdictColor } from "@/lib/theme";
+import { useT } from "@/lib/i18n";
 
 /*
  * Small looping music animations, shared by the landing page's feature tiles and the app's screens.
@@ -67,10 +70,11 @@ export function LyricsArt({ line = "Tu jo paas ho", next = "sab kuch haseen" }: 
 /* ---------- create: one thought in, lyric lines out ---------- */
 
 export function CreateArt() {
+  const t = useT("appPages");
   return (
     <div className="flex w-full flex-col gap-3">
       <p className="flex w-fit items-center gap-2 rounded-full bg-bg px-4 py-2 text-[15px] font-medium shadow-card">
-        <Feather className="size-4 text-accent" aria-hidden /> rain on a Sunday
+        <Feather className="size-4 text-accent" aria-hidden /> {t("exampleIdea")}
       </p>
       {[78, 62, 70].map((w, i) => (
         <span

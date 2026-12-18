@@ -48,6 +48,8 @@ import type {
   VoiceProfile,
   VoiceType,
 } from "@songmate/shared";
+import type { AppKey } from "@songmate/shared";
+import { currentLang, hasWord, tr } from "./words";
 
 /** Unset: the API on this computer in development, this site's own /api in production builds. */
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || (process.env.NODE_ENV === "production" ? "" : "http://localhost:8787")).replace(/\/+$/, "");
@@ -86,16 +88,18 @@ export const UNREACHABLE_MESSAGE = "Can't reach the Melody server. Check your co
 /** A user-facing sentence for any error thrown by the client (or anything else). */
 export function errorMessage(err: unknown): string {
   if (err instanceof ApiError) {
-    if (err.unreachable) return UNREACHABLE_MESSAGE;
+    if (err.unreachable) return tr("errors", "unreachable");
     // ai_refused messages are written for users: show them exactly as sent.
     if (err.code === "ai_refused") return err.message;
     const first = err.details?.[0]?.message;
-    const base = err.code === "validation_error" && first ? first : err.message;
-    if (err.retryAfterSec) return `${base} Try again in about ${err.retryAfterSec} s.`;
+    // In English the server's own sentence (it can be more exact); otherwise ours for this code, if we have one.
+    const ours = currentLang() !== "en" && hasWord("errors", err.code) ? tr("errors", err.code as AppKey<"errors">) : null;
+    const base = ours ?? (err.code === "validation_error" && first ? first : err.message);
+    if (err.retryAfterSec) return tr("errors", "retryIn", { message: base, seconds: err.retryAfterSec });
     return base;
   }
   if (err instanceof Error && err.message) return err.message;
-  return "Something went wrong. Please try again.";
+  return tr("errors", "generic");
 }
 
 export const isApiError = (err: unknown, code?: string): err is ApiError =>
@@ -476,7 +480,7 @@ export interface CreateTakeInput {
 /** Style → mood → the URL of a short sung sample. Styles and moods without one are left out. */
 export type StyleSamples = Partial<Record<Genre, Partial<Record<Mood, string>>>>;
 
-export type SongUpdate = Partial<Pick<Song, "title" | "key" | "bpm" | "mood" | "genre" | "language" | "isDuet" | "coverGradient">> & {
+export type SongUpdate = Partial<Pick<Song, "title" | "key" | "bpm" | "mood" | "genre" | "language" | "isDuet" | "coverGradient" | "lyricsLocked">> & {
   lines?: { section: SectionKind; text: string; part: Song["lines"][number]["part"] }[];
 };
 
@@ -619,7 +623,9 @@ export const api = {
 
   // photos added to an idea (403 `sign_in_required` for the old shared guest)
   /** A picture (raw JPEG, PNG or WebP body). The AI's description of it comes back with it ("" when there is none). */
-  uploadPhoto: (image: Blob, signal?: AbortSignal) => request<Photo>("POST", "/api/photos", image, { signal }).then(withMediaUrl),
+  /** `takenAt`: the date the camera wrote in the original file (the scaled copy sent has none). */
+  uploadPhoto: (image: Blob, opts: { signal?: AbortSignal; takenAt?: string } = {}) =>
+    request<Photo>("POST", `/api/photos${opts.takenAt ? `?takenAt=${encodeURIComponent(opts.takenAt)}` : ""}`, image, { signal: opts.signal }).then(withMediaUrl),
   listPhotos: () => request<Photo[]>("GET", "/api/photos").then((list) => list.map(withMediaUrl)),
   /** The description the person edited; "" leaves the photo out of the idea's words. */
   updatePhoto: (id: string, description: string) => request<Photo>("PATCH", `/api/photos/${enc(id)}`, { description }).then(withMediaUrl),

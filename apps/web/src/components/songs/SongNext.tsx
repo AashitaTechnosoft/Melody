@@ -9,6 +9,8 @@ import { fileStem, saveFile } from "@/lib/download";
 import { groupSections } from "@/lib/songs";
 import type { SingVersion } from "@/lib/versions";
 import { Button, LinkButton, cx } from "@/components/ui";
+import { useT } from "@/lib/i18n";
+import { tr } from "@/lib/words";
 
 const WIDE = "(min-width: 640px)";
 /** Whether the screen is at least as wide as Tailwind's `sm`; false before the page is in a browser. */
@@ -26,6 +28,7 @@ export function useWide(): boolean {
 
 /** The song's own player: play or pause, and a bar to move through it. Hands its audio element on, for the lyrics to follow. */
 export function SongPlayer({ song, onAudio, className }: { song: Song; onAudio: (el: HTMLAudioElement | null) => void; className?: string }) {
+  const t = useT("songParts");
   const el = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [at, setAt] = useState(0);
@@ -62,7 +65,7 @@ export function SongPlayer({ song, onAudio, className }: { song: Song; onAudio: 
       <button
         type="button"
         onClick={toggle}
-        aria-label={playing ? "Pause" : `Play ${song.title}`}
+        aria-label={playing ? t("pause") : t("playSong", { title: song.title })}
         className="grid size-14 shrink-0 place-items-center rounded-full bg-accent text-accent-ink transition-transform duration-150 hover:bg-accent/90 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent max-sm:size-11"
       >
         {playing ? <Pause className="size-6 fill-current max-sm:size-5" aria-hidden /> : <Play className="ml-0.5 size-6 fill-current max-sm:size-5" aria-hidden />}
@@ -79,8 +82,8 @@ export function SongPlayer({ song, onAudio, className }: { song: Song; onAudio: 
             if (a) a.currentTime = Number(e.target.value);
             setAt(Number(e.target.value));
           }}
-          aria-label="Where in the song"
-          aria-valuetext={`${formatMs(at * 1000)} of ${formatMs(length * 1000)}`}
+          aria-label={t("whereInSong")}
+          aria-valuetext={t("timeOf", { at: formatMs(at * 1000), length: formatMs(length * 1000) })}
           className="block h-6 w-full cursor-pointer accent-fg"
         />
         <div className="flex justify-between text-[13px] text-muted tabular-nums">
@@ -113,6 +116,7 @@ function StepCard({
   go?: { href: string } | { onClick: () => void };
   children: ReactNode;
 }) {
+  const t = useT("songParts");
   const [open, setOpen] = useState(false);
   const id = `step-${n}`;
   const rowClass = "flex min-h-[72px] w-full items-center gap-3.5 px-4 text-left sm:hidden";
@@ -145,7 +149,7 @@ function StepCard({
           {n}
         </span>
         <h3 id={id} className="text-lg font-bold">
-          <span className="sr-only">Step {n}: </span>
+          <span className="sr-only">{t("stepN", { n })} </span>
           {title}
         </h3>
       </div>
@@ -157,6 +161,7 @@ function StepCard({
 
 /** A file to save, as one row: icon, name, what it is, and the download arrow. */
 function FileRow({ icon, name, about, url, file }: { icon: ReactNode; name: string; about: string; url: string; file: string }) {
+  const t = useT("songParts");
   const [saving, setSaving] = useState(false);
   return (
     <button
@@ -166,7 +171,7 @@ function FileRow({ icon, name, about, url, file }: { icon: ReactNode; name: stri
         setSaving(true);
         void saveFile(url, file).finally(() => setSaving(false));
       }}
-      aria-label={`Download ${name}, ${about}`}
+      aria-label={t("download", { name, about })}
       className="flex min-h-[52px] w-full items-center gap-3 rounded-[14px] bg-fg/[0.06] px-3.5 text-left transition-colors duration-150 hover:bg-fg/[0.1] disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
     >
       <span className="shrink-0 text-fg">{icon}</span>
@@ -181,8 +186,8 @@ function FileRow({ icon, name, about, url, file }: { icon: ReactNode; name: stri
 
 /** A short label for a version, for a two- or three-way choice. */
 function versionLabel(v: SingVersion, duet: boolean): string {
-  if (duet) return v.choice === "male" ? "His part" : v.choice === "female" ? "Her part" : "Both";
-  const who = v.voice === "male" ? "Male" : "Female";
+  if (duet) return tr("songParts", v.choice === "male" ? "hisPart" : v.choice === "female" ? "herPart" : "both");
+  const who = tr("songParts", v.voice === "male" ? "male" : "female");
   return v.transpose ? `${who} · ${v.transpose > 0 ? "+" : "−"}${Math.abs(v.transpose)}` : who;
 }
 
@@ -198,7 +203,7 @@ function dedication(song: Song): string {
   const d = song.picture ?? {};
   const to = typeof d.to === "string" ? d.to.trim() : "";
   const from = typeof d.from === "string" ? d.from.trim() : "";
-  return [to && `For ${to}`, from && `from ${from}`].filter(Boolean).join(" · ");
+  return [to && tr("songParts", "forName", { name: to }), from && tr("songParts", "fromName", { name: from })].filter(Boolean).join(" · ");
 }
 
 /**
@@ -234,34 +239,36 @@ export function NextSteps({
   const auto = `${studio}?auto=1`;
   const length = song.durationMs > 0 ? formatMs(song.durationMs) : "";
   const forWhom = dedication(song);
+  const t = useT("songParts");
 
   return (
     <section aria-labelledby="next-title">
       <h2 id="next-title" className="text-xl font-extrabold tracking-[-0.02em] sm:text-2xl">
-        <span className="max-sm:hidden">Your song is ready. </span>What next?
+        <span className="max-sm:hidden">{t("readyLead")} </span>
+        {t("whatNext")}
       </h2>
-      <p className="mt-1 mb-5 text-[15px] text-muted max-sm:hidden">Each one is separate. Do one, or all four.</p>
+      <p className="mt-1 mb-5 text-[15px] text-muted max-sm:hidden">{t("eachSeparate")}</p>
 
       <div className="grid gap-2.5 max-sm:mt-3 sm:grid-cols-2 sm:gap-4 2xl:grid-cols-4">
         <StepCard
           n={1}
-          title="Download audio"
-          line="The song as a sound file, to keep or send."
-          phoneLine="Full song or music only · MP3"
+          title={t("downloadAudio")}
+          line={t("downloadAudioLine")}
+          phoneLine={t("downloadAudioPhone")}
           icon={<Download className="size-5" aria-hidden />}
         >
           <div className="mt-auto flex flex-col gap-2">
-            {audio.full && <FileRow icon={<Music className="size-5" aria-hidden />} name="Full song" about={`MP3${length ? ` · ${length}` : ""}`} url={audio.full} file={`${stem}.mp3`} />}
+            {audio.full && <FileRow icon={<Music className="size-5" aria-hidden />} name={t("fullSong")} about={`MP3${length ? ` · ${length}` : ""}`} url={audio.full} file={`${stem}.mp3`} />}
             {audio.instrumental && (
-              <FileRow icon={<AudioLines className="size-5" aria-hidden />} name="Music only" about="MP3 · no voice, for karaoke" url={audio.instrumental} file={`${stem} - music only.mp3`} />
+              <FileRow icon={<AudioLines className="size-5" aria-hidden />} name={t("musicOnly")} about={t("musicOnlyAbout")} url={audio.instrumental} file={`${stem} - music only.mp3`} />
             )}
-            {!audio.full && !audio.instrumental && <p className="text-sm text-muted">The sound files aren&apos;t ready yet.</p>}
+            {!audio.full && !audio.instrumental && <p className="text-sm text-muted">{t("filesNotReady")}</p>}
           </div>
         </StepCard>
 
-        <StepCard n={2} title="Sing it" line="Karaoke, word by word, with your pitch on screen." phoneLine={song.isDuet ? "Karaoke, his part, her part or both" : "Karaoke, male or female version"} icon={<Mic className="size-5" aria-hidden />}>
+        <StepCard n={2} title={t("singIt")} line={t("singItLine")} phoneLine={song.isDuet ? t("singItPhoneDuet") : t("singItPhoneSolo")} icon={<Mic className="size-5" aria-hidden />}>
           {versions.length > 1 && (
-            <div role="radiogroup" aria-label="Version" className="grid gap-1.5 rounded-[14px] bg-fg/[0.06] p-1" style={{ gridTemplateColumns: `repeat(${versions.length}, minmax(0, 1fr))` }}>
+            <div role="radiogroup" aria-label={t("version")} className="grid gap-1.5 rounded-[14px] bg-fg/[0.06] p-1" style={{ gridTemplateColumns: `repeat(${versions.length}, minmax(0, 1fr))` }}>
               {versions.map((v) => {
                 const on = v.id === version.id;
                 return (
@@ -284,22 +291,22 @@ export function NextSteps({
             </div>
           )}
           <Button size="lg" className="mt-auto w-full" onClick={sing}>
-            <Mic className="size-5" aria-hidden /> Start singing
+            <Mic className="size-5" aria-hidden /> {t("startSinging")}
           </Button>
           {hint && <p className="-mt-1 text-center text-[13px] text-muted">{hint}</p>}
         </StepCard>
 
         <StepCard
           n={3}
-          title="Make a video"
-          line={draw ? "No photos needed: the AI makes a picture for each part from your lyrics and puts them to the song." : "Your photos move with the song. Lyrics, transitions, length: all in the video studio."}
-          phoneLine={draw ? "AI pictures from your lyrics, to the song" : "Photos, transitions, lyrics"}
+          title={t("makeVideo")}
+          line={draw ? t("makeVideoDraw") : t("makeVideoPhotos")}
+          phoneLine={draw ? t("makeVideoPhoneDraw") : t("makeVideoPhonePhotos")}
           icon={<Video className="size-5" aria-hidden />}
           go={{ href: draw ? auto : studio }}
         >
           {draw ? (
             <div aria-hidden className="flex h-[76px] items-center justify-center gap-2 rounded-xl bg-gradient-to-br from-[#3b2a55] via-[#7a3e5c] to-[#d08a5a] text-[13px] font-semibold text-white/90">
-              <Sparkles className="size-4" /> Pictures from your lyrics
+              <Sparkles className="size-4" /> {t("picturesFromLyrics")}
             </div>
           ) : (
             <div aria-hidden className="flex h-[76px] gap-1.5">
@@ -318,24 +325,24 @@ export function NextSteps({
           {draw ? (
             <div className="mt-auto flex flex-col gap-1">
               <LinkButton href={auto} size="lg" variant="secondary" className="w-full !bg-fg !text-bg hover:!bg-fg/90">
-                <Sparkles className="size-5" aria-hidden /> Make video from this song
+                <Sparkles className="size-5" aria-hidden /> {t("makeVideoFromSong")}
               </LinkButton>
               <Link href={studio} className="mx-auto inline-flex min-h-9 items-center px-2 text-[13px] font-semibold text-muted hover:text-fg">
-                Or use your own photos
+                {t("orOwnPhotos")}
               </Link>
             </div>
           ) : (
             <LinkButton href={studio} size="lg" variant="secondary" className="mt-auto w-full !bg-fg !text-bg hover:!bg-fg/90">
-              <Video className="size-5" aria-hidden /> Open video studio
+              <Video className="size-5" aria-hidden /> {t("openStudio")}
             </LinkButton>
           )}
         </StepCard>
 
         <StepCard
           n={4}
-          title="Dedicate a picture"
-          line="A few lines on a card, for someone special. For a chat or a status."
-          phoneLine="Lyrics on a card, For / From"
+          title={t("dedicate")}
+          line={t("dedicateLine")}
+          phoneLine={t("dedicatePhone")}
           icon={<Gift className="size-5" aria-hidden />}
           go={{ onClick: dedicate }}
         >
@@ -344,7 +351,7 @@ export function NextSteps({
             {forWhom && <span className="text-[11px] text-white/80">{forWhom}</span>}
           </div>
           <Button size="lg" variant="secondary" className="mt-auto w-full" onClick={dedicate}>
-            <Gift className="size-5" aria-hidden /> Make a picture
+            <Gift className="size-5" aria-hidden /> {t("makePicture")}
           </Button>
         </StepCard>
       </div>
@@ -357,6 +364,7 @@ const finished = (v: PhotoVideo) => v.status === "done" || v.status === "failed"
 
 /** "Made from this song": the videos made in the studio, newest first, each with its own download. Nothing shows until there is one. */
 export function MadeFromSong({ song }: { song: Song }) {
+  const t = useT("songParts");
   const [videos, setVideos] = useState<PhotoVideo[]>([]);
   const busy = videos.some((v) => !finished(v));
 
@@ -382,13 +390,13 @@ export function MadeFromSong({ song }: { song: Song }) {
 
   if (!videos.length) return null;
   const stem = fileStem(song.title);
-  const count = videos.length === 1 ? "1 video" : `${videos.length} videos`;
+  const count = videos.length === 1 ? t("videoOne") : t("videoMany", { count: videos.length });
 
   return (
     <section aria-labelledby="made-title">
       <div className="flex items-baseline justify-between gap-3">
         <h2 id="made-title" className="text-xl font-extrabold tracking-[-0.02em]">
-          Made from this song
+          {t("madeFromSong")}
         </h2>
         <span className="text-sm text-muted" aria-live={busy ? "polite" : undefined}>
           {count}
@@ -406,23 +414,24 @@ export function MadeFromSong({ song }: { song: Song }) {
 }
 
 function MadeVideo({ video, file, title }: { video: PhotoVideo; file: string; title: string }) {
+  const t = useT("songParts");
   const [saving, setSaving] = useState(false);
   const done = video.status === "done" && !!video.url;
   return (
     <figure>
       <div className="relative aspect-[9/16] overflow-hidden rounded-2xl bg-fg/[0.05]">
         {done ? (
-          <video src={`${video.url}#t=0.5`} controls playsInline preload="metadata" className="size-full bg-black object-cover" aria-label={`${title}, video`} />
+          <video src={`${video.url}#t=0.5`} controls playsInline preload="metadata" className="size-full bg-black object-cover" aria-label={t("songVideo", { title })} />
         ) : (
           <div role="status" className="grid size-full place-items-center p-3 text-center text-[13px] text-muted">
             <span>
               <Loader2 className="mx-auto mb-2 size-5 animate-spin text-accent" aria-hidden />
-              Making… {video.progress}%
+              {t("makingPercent", { percent: video.progress })}
             </span>
           </div>
         )}
         {done && video.durationMs ? (
-          <span className="pointer-events-none absolute top-2 left-2 rounded-full bg-black/60 px-2 py-0.5 text-xs font-semibold text-white">Video · {formatMs(video.durationMs)}</span>
+          <span className="pointer-events-none absolute top-2 left-2 rounded-full bg-black/60 px-2 py-0.5 text-xs font-semibold text-white">{t("videoLength", { length: formatMs(video.durationMs) })}</span>
         ) : null}
       </div>
       <figcaption className="mt-2">
@@ -436,7 +445,7 @@ function MadeVideo({ video, file, title }: { video: PhotoVideo; file: string; ti
             void saveFile(video.url!, file).finally(() => setSaving(false));
           }}
         >
-          {saving ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Download className="size-4" aria-hidden />} Download MP4
+          {saving ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Download className="size-4" aria-hidden />} {t("downloadMp4")}
         </Button>
       </figcaption>
     </figure>

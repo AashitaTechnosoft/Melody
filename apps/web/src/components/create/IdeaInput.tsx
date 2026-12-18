@@ -5,6 +5,7 @@ import { Check, Loader2, Mic, X } from "lucide-react";
 import { LIMITS } from "@/lib/lyrics";
 import { InlineError } from "@/components/ApiState";
 import { useDictation, type SpeechScript } from "./useDictation";
+import { useT } from "@/lib/i18n";
 
 const clock = (ms: number) => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 
@@ -16,10 +17,10 @@ export function IdeaInput({
   onChange,
   onDictating,
   max = LIMITS.thoughtsMax,
-  placeholder = "A rainy evening in Mumbai, the day we met…",
+  placeholder,
   script,
   id,
-  label = "Your idea",
+  label,
   rows = 6,
   tools,
   children,
@@ -40,6 +41,7 @@ export function IdeaInput({
   /** Shown inside the box, under the text. */
   children?: ReactNode;
 }) {
+  const t = useT("createParts");
   const box = useRef<HTMLTextAreaElement>(null);
   const latest = useRef(value);
   useEffect(() => {
@@ -84,27 +86,27 @@ export function IdeaInput({
           id={id}
           // The photo strip takes the room of two lines, so the box's bar stays clear of the sticky button below.
           rows={children ? Math.max(3, rows - 2) : rows}
-          aria-label={label}
-          placeholder={placeholder}
+          aria-label={label ?? t("yourIdea")}
+          placeholder={placeholder ?? t("ideaPlaceholder")}
           className="block w-full resize-y rounded-[24px] bg-transparent focus-visible:outline-none! p-5 pb-2 text-lg leading-relaxed placeholder:text-faint sm:p-6 sm:pb-2 sm:text-xl"
         />
         {children}
         <div className="flex min-h-15 items-center justify-end gap-3 px-3 pb-3">
           {status === "idle" && tools && <div className="mr-auto flex items-center gap-2">{tools}</div>}
           {status === "idle" && (
-            <button type="button" onClick={() => void start()} aria-label="Speak your idea" title="Speak your idea, in any language" className={`${ROUND} bg-fg/[0.06] text-fg hover:bg-fg/[0.1]`}>
+            <button type="button" onClick={() => void start()} aria-label={t("speakIdea")} title={t("speakIdeaTitle")} className={`${ROUND} bg-fg/[0.06] text-fg hover:bg-fg/[0.1]`}>
               <Mic className="size-5" />
             </button>
           )}
           {status === "starting" && (
             <p role="status" className="flex-1 pl-2 text-[15px] text-muted">
-              Opening your mic…
+              {t("openingMic")}
             </p>
           )}
           {status === "recording" && (
             <>
               <span role="status" className="sr-only">
-                Listening. Speak now.
+                {t("listening")}
               </span>
               <span aria-hidden className="flex h-8 min-w-0 flex-1 items-center justify-end gap-[3px] overflow-hidden pl-2">
                 {levels.map((l, i) => (
@@ -116,23 +118,23 @@ export function IdeaInput({
           )}
           {status === "writing" && (
             <p role="status" className="flex flex-1 items-center gap-2 pl-2 text-[15px] text-muted">
-              <Loader2 className="size-4 animate-spin" /> Writing down what you said…
+              <Loader2 className="size-4 animate-spin" /> {t("writingDown")}
             </p>
           )}
           {busy && (
-            <button type="button" onClick={cancel} aria-label="Cancel" title="Cancel" className={`${ROUND} bg-fg/[0.06] text-fg hover:bg-fg/[0.1]`}>
+            <button type="button" onClick={cancel} aria-label={t("cancel")} title={t("cancel")} className={`${ROUND} bg-fg/[0.06] text-fg hover:bg-fg/[0.1]`}>
               <X className="size-5" />
             </button>
           )}
           {status === "recording" && (
-            <button type="button" onClick={() => void finish()} aria-label="Done speaking" title="Done" className={`${ROUND} bg-accent text-accent-ink hover:bg-accent/90`}>
+            <button type="button" onClick={() => void finish()} aria-label={t("doneSpeaking")} title={t("done")} className={`${ROUND} bg-accent text-accent-ink hover:bg-accent/90`}>
               <Check className="size-5" />
             </button>
           )}
         </div>
       </div>
       {error != null && <InlineError className="mt-2" error={error} onRetry={retry} />}
-      {full && <p className="mt-1.5 text-[13px] text-muted">Too long for the box, so the end was cut.</p>}
+      {full && <p className="mt-1.5 text-[13px] text-muted">{t("boxFull")}</p>}
     </div>
   );
 }

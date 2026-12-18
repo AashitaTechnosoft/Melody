@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { RotateCcw, Undo2, X } from "lucide-react";
 import type { LyricLine } from "@songmate/shared";
+import { useT } from "@/lib/i18n";
 
 /** One tap moves a line this much. */
 export const LINE_NUDGE_MS = 250;
@@ -37,6 +38,7 @@ export function LineFixBar({
   onUndo: () => void;
   onClose: () => void;
 }) {
+  const t = useT("singStudio");
   const nowRef = useRef<HTMLButtonElement | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
   // Opened from a line: straight to the button that matters, for keyboards too.
@@ -50,7 +52,7 @@ export function LineFixBar({
       ref={boxRef}
       id="line-fix"
       role="group"
-      aria-label="Fix the timing of a line"
+      aria-label={t("fixBarLabel")}
       onKeyDown={(e) => {
         if (e.key !== "Escape") return;
         e.stopPropagation();
@@ -60,18 +62,18 @@ export function LineFixBar({
     >
       <div className="flex items-center gap-2 pl-2">
         <p className="min-w-0 flex-1 truncate text-sm">
-          <span className="text-muted">Starts {at(line.startMs)} · </span>
+          <span className="text-muted">{t("startsAt", { at: at(line.startMs) })}</span>
           <span className="font-medium">{line.text}</span>
         </p>
-        <button type="button" onClick={onClose} aria-label="Done fixing" className={icon}>
+        <button type="button" onClick={onClose} aria-label={t("doneFixing")} className={icon}>
           <X className="size-4" />
         </button>
       </div>
       <div className="flex items-center gap-0.5 sm:gap-1">
-        <button type="button" onClick={onReplay} aria-label="Hear the line again" title="Hear it again" className={icon}>
+        <button type="button" onClick={onReplay} aria-label={t("hearLineAgain")} title={t("hearAgain")} className={icon}>
           <RotateCcw className="size-4" />
         </button>
-        <button type="button" onClick={() => onNudge(-LINE_NUDGE_MS)} aria-label="Line starts a quarter second earlier" className={step}>
+        <button type="button" onClick={() => onNudge(-LINE_NUDGE_MS)} aria-label={t("earlierLabel")} className={step}>
           −0.25<span className="max-sm:hidden"> s</span>
         </button>
         <button
@@ -81,12 +83,12 @@ export function LineFixBar({
           disabled={!canTapNow}
           className="h-11 min-w-0 flex-1 truncate rounded-full bg-accent px-3 text-sm font-semibold text-accent-ink transition-colors duration-150 hover:bg-accent/90 active:scale-[0.98] disabled:opacity-40"
         >
-          It starts now
+          {t("startsNow")}
         </button>
-        <button type="button" onClick={() => onNudge(LINE_NUDGE_MS)} aria-label="Line starts a quarter second later" className={step}>
+        <button type="button" onClick={() => onNudge(LINE_NUDGE_MS)} aria-label={t("laterLabel")} className={step}>
           +0.25<span className="max-sm:hidden"> s</span>
         </button>
-        <button type="button" onClick={onUndo} disabled={!canUndo} aria-label="Undo the last timing change" title="Undo" className={icon}>
+        <button type="button" onClick={onUndo} disabled={!canUndo} aria-label={t("undoLabel")} title={t("undo")} className={icon}>
           <Undo2 className="size-4" />
         </button>
       </div>

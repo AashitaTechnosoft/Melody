@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bot } from "lucide-react";
-import { isUserLine, partLabel, wordTimings, type SingChoice, type Song } from "@songmate/shared";
+import { isUserLine, wordTimings, type SingChoice, type Song } from "@songmate/shared";
 import { groupSections, isCatalog, SECTION_LABEL } from "@/lib/songs";
 import { c, partColor, tint } from "@/lib/theme";
 import { useLocalPrefs } from "@/lib/store";
@@ -10,6 +10,7 @@ import { isTimed } from "@/components/sing/key";
 import type { Clock } from "@/components/sing/clock";
 import { TypedLine } from "@/components/sing/TypedLine";
 import { cx } from "@/components/ui";
+import { useT } from "@/lib/i18n";
 
 /** A line stays lit this long after its end. */
 const LINGER_MS = 300;
@@ -72,6 +73,8 @@ function usePosition(audio: HTMLAudioElement | null, song: Song): { pos: number 
 
 /** The lyrics of a song. While `audio` plays, the line being sung fills word by word in time with it. `onPhoto`: they sit on a photo, without cards. */
 export function SongLyrics({ song, choice, audio, onPhoto = false }: { song: Song; choice: SingChoice; audio: HTMLAudioElement | null; onPhoto?: boolean }) {
+  const t = useT("songParts");
+  const tc = useT("commonUi");
   const { pos, clock } = usePosition(audio, song);
   const words = useMemo(() => song.lines.map((l) => (isTimed(l) ? wordTimings(l) : [])), [song.lines]);
   const box = useRef<HTMLDivElement>(null);
@@ -129,8 +132,8 @@ export function SongLyrics({ song, choice, audio, onPhoto = false }: { song: Son
                 >
                   {newSinger && (
                     <span className="mb-0.5 flex items-center gap-1.5 text-[13px] font-semibold" style={{ color }}>
-                      {partLabel[line.part]}
-                      {!mine && <Bot className="size-4" aria-label="Your partner sings this part" />}
+                      {tc(line.part === "male" ? "partMale" : line.part === "female" ? "partFemale" : "partBoth")}
+                      {!mine && <Bot className="size-4" aria-label={t("partnerSings")} />}
                     </span>
                   )}
                   {/* Sung lines turn grey, the line to sing now grows (by scale, so it never wraps differently), the rest wait. */}

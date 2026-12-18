@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Check, Loader2, Mic, RotateCcw, Square } from "lucide-react";
-import { midiToName, VOICE_TYPE_RANGES, type PitchSample, type VoiceProfile } from "@songmate/shared";
+import { midiToName, type PitchSample, type VoiceProfile } from "@songmate/shared";
 import { api, getToken, isApiError, type MeResponse } from "@/lib/api";
 import { keys, useMe } from "@/lib/data";
 import { invalidate, setQueryData } from "@/lib/query";
@@ -19,6 +19,7 @@ import { consentUpload } from "@/components/voice/consentUpload";
 import { SITE_WITHOUT_OWN_VOICE } from "@/components/catalog/available";
 import { useVoiceMic } from "@/components/voice/useVoiceMic";
 import { useVoiceRecorder } from "@/components/voice/useVoiceRecorder";
+import { useT } from "@/lib/i18n";
 
 type Step = "consent" | "range" | "result";
 /** The two things to do; the result comes after them. */
@@ -53,6 +54,7 @@ interface RangeCapture {
 const NO_RANGE: RangeCapture = { low: null, high: null };
 
 export function VoiceTestScreen() {
+  const t = useT("voiceTest");
   const router = useRouter();
   const me = useMe().data;
   const profile = me?.voiceProfile ?? null;
@@ -240,19 +242,19 @@ export function VoiceTestScreen() {
   return (
     <div className="animate-fade-up mx-auto max-w-2xl">
       <div className="mb-6 flex items-center gap-4">
-        <div className="flex flex-1 gap-2" role="img" aria-label={step === "result" ? "All steps done" : `Step ${done} of ${STEPS.length}`}>
+        <div className="flex flex-1 gap-2" role="img" aria-label={step === "result" ? t("allSteps") : t("stepOf", { step: done, total: STEPS.length })}>
           {STEPS.map((s, i) => (
             <div key={s} className={cx("h-1.5 flex-1 rounded-full transition-colors", i < done ? "bg-accent" : "bg-line")} />
           ))}
         </div>
         <LinkButton href={profile ? "/app/profile" : "/app"} variant="ghost" className="-mr-3 px-3">
-          Skip
+          {t("skip")}
         </LinkButton>
       </div>
 
       {mic.error && step !== "result" && (
         <Notice tone="error" className="mb-6">
-          <p className="font-semibold">Mic unavailable</p>
+          <p className="font-semibold">{t("micUnavailable")}</p>
           <p className="text-muted">{mic.error}</p>
         </Notice>
       )}
@@ -260,13 +262,13 @@ export function VoiceTestScreen() {
       {step === "consent" && (
         <>
           <h1 ref={heading} tabIndex={-1} className={title}>
-            Say hi to your coach
+            {t("consentTitle")}
           </h1>
-          <p className="mt-2 text-muted">Read the line out loud, then sing it.</p>
+          <p className="mt-2 text-muted">{t("consentSub")}</p>
 
           <div className="mt-6">
             <Segmented
-              label="Language of the line"
+              label={t("lineLanguage")}
               value={phraseLanguage}
               onChange={setPhraseLanguage}
               options={[
@@ -291,7 +293,7 @@ export function VoiceTestScreen() {
                     "grid size-18 place-items-center rounded-full text-accent-ink shadow-[0_8px_30px_color-mix(in_oklab,var(--sm-accent)_35%,transparent)] transition-[colors,transform] duration-150 hover:scale-105 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent disabled:opacity-60",
                     mic.listening ? "bg-danger" : "bg-accent",
                   )}
-                  aria-label={mic.listening ? "Stop recording" : clip ? "Record the line again" : "Record the line"}
+                  aria-label={mic.listening ? t("stopRecording") : clip ? t("recordAgain") : t("recordLine")}
                 >
                   {starting ? <Loader2 className="size-7 animate-spin" /> : mic.listening ? <Square className="size-6 fill-current" /> : <Mic className="size-8" />}
                 </button>
@@ -300,17 +302,17 @@ export function VoiceTestScreen() {
             <p className="mt-1 text-sm font-semibold" role="status">
               {mic.listening
                 ? heard
-                  ? "Got it. Tap to stop"
+                  ? t("gotIt")
                   : mic.frame.hz
-                    ? "Hearing you"
-                    : "Listening… read the line"
+                    ? t("hearing")
+                    : t("listening")
                 : starting
-                  ? "Opening mic…"
+                  ? t("openingMic")
                   : heard
-                    ? "Recorded. Tap to record again"
+                    ? t("recorded")
                     : voicedMs > 0
-                      ? "Too short. Tap and read the line, then sing it"
-                      : "Tap the mic and read the line"}
+                      ? t("tooShort")
+                      : t("tapMic")}
             </p>
             <div className="mt-3 h-1.5 w-full max-w-48 overflow-hidden rounded-full bg-line" aria-hidden>
               <div className="h-full rounded-full bg-success transition-[width]" style={{ width: `${(voicedMs / PHRASE_NEEDED_MS) * 100}%` }} />
@@ -319,39 +321,41 @@ export function VoiceTestScreen() {
 
           {cantRecord && (
             <Notice tone="warn" className="mt-4">
-              This browser can&apos;t record sound. You can still find your range{SITE_WITHOUT_OWN_VOICE ? "." : ", but songs can't be sung in your voice."}
+              {SITE_WITHOUT_OWN_VOICE ? t("cantRecord") : t("cantRecordVoice")}
             </Notice>
           )}
           {me?.user.isGuest && (
             <Notice tone="warn" className="mt-4">
-              You&apos;re a guest, so your recording stays with this browser and is lost if you clear it or stay away for 30 days.{" "}
-              <Link href="/signin?mode=signup&next=/app/voice-test" className="-my-3 inline-block py-3 font-semibold text-accent hover:underline">
-                Create an account
-              </Link>{" "}
-              to keep it for good.
+              {t.rich("guest", {
+                link: (
+                  <Link href="/signin?mode=signup&next=/app/voice-test" className="-my-3 inline-block py-3 font-semibold text-accent hover:underline">
+                    {t("createAccount")}
+                  </Link>
+                ),
+              })}
             </Notice>
           )}
 
           <label className="mt-4 flex min-h-11 cursor-pointer items-start gap-3 px-1 py-2 text-sm">
             <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} className="mt-px size-5 shrink-0 accent-accent" />
             <span>
-              This is my own voice, and I consent to Melody storing my voice profile and this recording. The recording is used only to make songs in my voice when I ask for that. I can delete both any time.
+              {t("consent")}
             </span>
           </label>
 
           <Button size="lg" variant={heard ? "primary" : "secondary"} className="mt-5 w-full" disabled={!agreed} onClick={() => void toRange()}>
-            {heard ? "Continue to range test" : "Continue without recording"}
+            {heard ? t("toRange") : t("withoutRecording")}
           </Button>
-          <p className="mt-3 text-center text-[13px] text-muted">Your recording is uploaded only when you save your profile.</p>
+          <p className="mt-3 text-center text-[13px] text-muted">{t("uploadNote")}</p>
         </>
       )}
 
       {step === "range" && (
         <>
           <h1 ref={heading} tabIndex={-1} className={title}>
-            Slide low to high
+            {t("rangeTitle")}
           </h1>
-          <p className="mt-2 text-muted">Sing “ah” from your lowest easy note up to your highest. Never strain.</p>
+          <p className="mt-2 text-muted">{t("rangeSub")}</p>
 
           <Card className="mt-6 p-4 sm:p-8">
             <div className="grid place-items-center">
@@ -359,12 +363,12 @@ export function VoiceTestScreen() {
                 size={220}
                 note={live != null ? midiToName(live) : null}
                 cents={live != null ? (live - Math.round(live)) * 100 : null}
-                caption={mic.listening ? "sing ah…" : starting ? "opening mic…" : "mic off"}
+                caption={mic.listening ? t("singAh") : starting ? t("openingMicSmall") : t("micOff")}
               />
             </div>
             <div className="mt-4 grid grid-cols-2 gap-4 text-center">
-              <RangeEnd label="Lowest stable" midi={range.low} />
-              <RangeEnd label="Highest stable" midi={range.high} />
+              <RangeEnd label={t("lowest")} midi={range.low} />
+              <RangeEnd label={t("highest")} midi={range.high} />
             </div>
             <div className="mt-4">
               <PianoRange low={range.low} high={range.high} current={live} from={36} to={84} />
@@ -377,16 +381,16 @@ export function VoiceTestScreen() {
           <div className="mt-5 flex flex-wrap gap-3">
             <Button size="lg" variant="secondary" className="max-sm:grow" onClick={() => void listenToRange()} disabled={starting}>
               {mic.listening || range.low != null ? <RotateCcw className="size-5" /> : <Mic className="size-5" />}
-              {mic.listening || range.low != null ? "Restart" : "Start listening"}
+              {mic.listening || range.low != null ? t("restart") : t("startListening")}
             </Button>
             <Button size="lg" className="grow" disabled={analyzing || tooNarrow} onClick={() => void finishRange()}>
-              {analyzing ? <Loader2 className="size-5 animate-spin" /> : <Check className="size-5" />} {analyzing ? "Analysing…" : "I'm done"}
+              {analyzing ? <Loader2 className="size-5 animate-spin" /> : <Check className="size-5" />} {analyzing ? t("analysing") : t("imDone")}
             </Button>
           </div>
-          {range.low != null && tooNarrow && <p className="mt-3 text-center text-[13px] text-muted">Keep sliding: we need a few more notes.</p>}
+          {range.low != null && tooNarrow && <p className="mt-3 text-center text-[13px] text-muted">{t("keepSliding")}</p>}
           <div className="mt-2 flex justify-center">
             <Button variant="ghost" onClick={backToConsent}>
-              <ArrowLeft className="size-4" /> Back
+              <ArrowLeft className="size-4" /> {t("back")}
             </Button>
           </div>
         </>
@@ -395,31 +399,31 @@ export function VoiceTestScreen() {
       {step === "result" && result && (
         <>
           <h1 ref={heading} tabIndex={-1} className="outline-none">
-            <span className="block text-lg text-muted">You&apos;re a</span>
-            <span className="block text-[3.25rem] leading-[1.05] font-bold tracking-[-0.04em] sm:text-6xl">{VOICE_TYPE_RANGES[result.voiceType].label}</span>
+            <span className="block text-lg text-muted">{t("youreA")}</span>
+            <span className="block text-[3.25rem] leading-[1.05] font-bold tracking-[-0.04em] sm:text-6xl">{t(result.voiceType)}</span>
           </h1>
 
           <Card className="mt-6 p-5 sm:p-8">
             <VoiceKeyboard low={result.lowestMidi} high={result.highestMidi} comfortLow={result.comfortLowMidi} comfortHigh={result.comfortHighMidi} />
             <dl className="mt-6 grid grid-cols-3 gap-3">
-              <Fact label="Comfort zone" value={`${midiToName(result.comfortLowMidi)}–${midiToName(result.comfortHighMidi)}`} />
-              <Fact label="Full range" value={`${midiToName(result.lowestMidi)}–${midiToName(result.highestMidi)}`} />
-              <Fact label="Stability" value={`${result.stability}%`} />
+              <Fact label={t("comfortZone")} value={`${midiToName(result.comfortLowMidi)}–${midiToName(result.comfortHighMidi)}`} />
+              <Fact label={t("fullRange")} value={`${midiToName(result.lowestMidi)}–${midiToName(result.highestMidi)}`} />
+              <Fact label={t("stability")} value={`${result.stability}%`} />
             </dl>
           </Card>
 
           <p className="mt-4 text-sm text-muted empty:hidden">
             {clip && consentVerified
-              ? SITE_WITHOUT_OWN_VOICE ? "Your voice recording is saved too." : "Your voice recording is saved too, so songs can be sung in your voice."
+              ? SITE_WITHOUT_OWN_VOICE ? t("savedToo") : t("savedTooVoice")
               : profile?.consentAudioUrl
-                ? "Your earlier voice recording stays."
-                : SITE_WITHOUT_OWN_VOICE ? "" : "Without a voice recording, songs can't be sung in your voice. You can add one later."}
+                ? t("earlierStays")
+                : SITE_WITHOUT_OWN_VOICE ? "" : t("withoutVoice")}
           </p>
 
           {saveError != null && <InlineError error={saveError} onRetry={save} className="mt-4" />}
           <div className="mt-5 flex flex-col gap-3 sm:flex-row-reverse">
             <Button size="lg" className="sm:flex-1" onClick={() => void save()} disabled={saving}>
-              {saving && <Loader2 className="size-5 animate-spin" />} Save my voice profile
+              {saving && <Loader2 className="size-5 animate-spin" />} {t("saveProfile")}
             </Button>
             <Button
               size="lg"
@@ -430,7 +434,7 @@ export function VoiceTestScreen() {
                 void listenToRange();
               }}
             >
-              <RotateCcw className="size-5" /> Retake
+              <RotateCcw className="size-5" /> {t("retake")}
             </Button>
           </div>
         </>

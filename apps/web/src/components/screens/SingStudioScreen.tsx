@@ -26,6 +26,8 @@ import { hear, newHeard, type Heard } from "@/components/sing/TypedLine";
 import { LineFixBar } from "@/components/sing/LineFixBar";
 import type { Clock } from "@/components/sing/clock";
 import { c as tc } from "@/lib/theme";
+import { useT } from "@/lib/i18n";
+import { tr } from "@/lib/words";
 
 const LEAD_IN_MS = 700;
 /** Speed of the one-tap Slow button: the slowest the player goes. */
@@ -37,15 +39,14 @@ const MIC_STEP_MS = 40;
 const STATUS_TEXT = { ok: tc.success, near: tc.warning, off: tc.danger } as const;
 /** The message over the stage. On short phones it is tighter, and a very long one scrolls inside itself. */
 const MESSAGE = "mb-3 shrink-0 max-lg:[@media(max-height:719px)]:mb-2 max-lg:[@media(max-height:719px)]:max-h-32 max-lg:[@media(max-height:719px)]:overflow-y-auto max-lg:[@media(max-height:719px)]:py-2";
-const CHOICE_SHORT: Record<SingChoice, string> = { male: "Male", female: "Female", both: "Both", solo: "Solo" };
 /** "Hear it again" in Fix timing starts this long before the line. */
 const REPLAY_LEAD_MS = 3000;
 
 /** Why a timing fix wasn't saved, and whether trying again is any use. */
 function lineFixError(err: unknown): { text: string; final: boolean } {
-  if (isApiError(err, "sign_in_required")) return { text: "Sign in to fix the timing of the lyrics. Nothing was changed.", final: true };
-  if (isApiError(err, "not_found")) return { text: "Only the account that added this song can fix its timing. Nothing was changed.", final: true };
-  return { text: `${errorMessage(err)} The line is back where it was.`, final: false };
+  if (isApiError(err, "sign_in_required")) return { text: tr("singScreen", "fixSignIn"), final: true };
+  if (isApiError(err, "not_found")) return { text: tr("singScreen", "fixNotOwner"), final: true };
+  return { text: `${errorMessage(err)} ${tr("singScreen", "lineBack")}`, final: false };
 }
 
 export function SingStudioScreen({ id, part, line, tempo, transpose }: { id: string; part?: string; line?: string; tempo?: string; transpose?: string }) {
@@ -93,6 +94,8 @@ function Studio({
   initialTranspose?: number;
 }) {
   const router = useRouter();
+  const t = useT("singScreen");
+  const ts = useT("singStudio");
   const profile = useMe().data?.voiceProfile ?? null;
   const { transposeBySong, lyricsOffsetBySong, headphonesDelayMs } = useLocalPrefs();
   /** Lyrics later (+) or earlier (−) than their times, to match this song's recording. */
@@ -376,7 +379,7 @@ function Studio({
     try {
       await p.play(from, to);
     } catch {
-      setNotice("Your browser blocked audio playback. Tap play again.");
+      setNotice(t("audioBlocked"));
       return;
     } finally {
       setWaiting(false);
@@ -558,7 +561,7 @@ function Studio({
     const songMs = Math.max(song.durationMs, ...before.map((l) => l.endMs));
     const moved = moveLineStart(before, id, startMs, songMs);
     if (!moved.length) {
-      if (Math.round(startMs) !== before.find((l) => l.id === id)?.startMs) setFixHint("It can't go further that way: the lines next to it are in the way.");
+      if (Math.round(startMs) !== before.find((l) => l.id === id)?.startMs) setFixHint(t("cantGoFurther"));
       return;
     }
     const { lines, fixes } = applyLineTimes(before, moved);
@@ -579,7 +582,7 @@ function Studio({
     const restore = lineTimesOf(before, fixes);
     showLines(lines);
     dropUndo(entry);
-    setFixHint("Undone.");
+    setFixHint(t("undone"));
     saveLineTimes(fixes, restore, () => pushUndo(entry));
   };
   /** A tap is timed against the real band; the synth plays the lines' own times, so there is nothing to tap to. */
@@ -593,10 +596,10 @@ function Studio({
     if (!playerRef.current?.playing) void play();
   };
   const defaultFixHint = canTapNow
-    ? "Tap “It starts now” on the line's first word, or move it a quarter second at a time."
+    ? t("hintTap")
     : playing
-      ? "The real band isn't playing, so move the line a quarter second at a time."
-      : "Play the song and tap “It starts now” on the line's first word, or move it a quarter second at a time.";
+      ? t("hintNoBand")
+      : t("hintPlay");
 
   const finish = async (auto: boolean) => {
     if (finishing) return;
@@ -608,10 +611,10 @@ function Studio({
       discardRecorder();
       setNotice(
         mic.error
-          ? "We couldn't score this take because the microphone isn't available."
+          ? t("noMicScore")
           : auto
-            ? "The song finished, but we didn't hear any singing. Check your mic and try again."
-            : "We didn't hear any singing yet. Sing along, then press Finish.",
+            ? t("heardNothingEnd")
+            : t("heardNothingYet"),
       );
       if (auto) seek(loopRange ? loopRange[0] : 0);
       return;
@@ -632,7 +635,7 @@ function Studio({
       });
     } catch (err) {
       // Keep the samples and the recording so the user can press Finish again.
-      setNotice(`${errorMessage(err)} Your take is still here: press Finish to try again.`);
+      setNotice(`${errorMessage(err)} ${t("takeStillHere")}`);
       setFinishing(false);
       return;
     }
@@ -696,15 +699,20 @@ function Studio({
   const choices = choicesFor(song);
   const shifted = transpose !== 0 || tempo !== 1;
   const keyName = transposeKey(song.key, transpose);
-  const synthKey = transpose !== 0 ? ` in ${keyName || "the new key"}` : "";
   const bandNote =
     !bandTrouble || bandStatus === "none" || bandStatus === "ready"
       ? null
       : bandStatus === "loading"
-        ? `A simple synth plays${synthKey} while we try to load the real band.`
-        : `The real band didn't load${transpose !== 0 && tempo !== 1 ? " in this key and speed" : transpose !== 0 ? " in this key" : tempo !== 1 ? " at this speed" : ""}. A simple synth plays${synthKey} instead.`;
+        ? transpose === 0
+          ? t("synthLoading")
+          : keyName
+            ? t("synthLoadingKey", { key: keyName })
+            : t("synthLoadingNewKey")
+        : `${t(transpose !== 0 && tempo !== 1 ? "bandFailedKeySpeed" : transpose !== 0 ? "bandFailedKey" : tempo !== 1 ? "bandFailedSpeed" : "bandFailed")} ${
+            transpose === 0 ? t("synthInstead") : keyName ? t("synthInsteadKey", { key: keyName }) : t("synthInsteadNewKey")
+          }`;
   const version = isCatalog(song) && !song.isDuet ? singVersions(song).find((v) => v.transpose === transpose)?.label : undefined;
-  const subtitle = [songSubtitle(song), version, loopLine && "Looping"].filter(Boolean).join(" · ");
+  const subtitle = [songSubtitle(song), version, loopLine && ts("looping")].filter(Boolean).join(" · ");
   // The photo behind the lyrics, dimmed: the stage is always dark.
   const background = backgroundOf(song);
 
@@ -715,7 +723,7 @@ function Studio({
       <div className="flex flex-col max-lg:max-h-[max(30rem,calc(100dvh-11.75rem-max(0.5rem,env(safe-area-inset-bottom))))] max-lg:[@media(max-height:719px)]:max-h-[max(30rem,calc(100dvh-7.75rem-max(0.5rem,env(safe-area-inset-bottom))))]">
         <div className="mb-4 flex shrink-0 flex-col gap-3 max-lg:[@media(max-height:719px)]:mb-2 max-lg:[@media(max-height:719px)]:gap-2 sm:flex-row sm:items-center">
           <div className="flex min-w-0 flex-1 items-center gap-1">
-            <Link href={songHref(song)} className="-ml-3 grid size-11 shrink-0 place-items-center rounded-full text-muted transition-colors duration-150 hover:bg-fg/[0.06] hover:text-fg" aria-label="Back to song">
+            <Link href={songHref(song)} className="-ml-3 grid size-11 shrink-0 place-items-center rounded-full text-muted transition-colors duration-150 hover:bg-fg/[0.06] hover:text-fg" aria-label={t("backToSong")}>
               <ChevronLeft className="size-6" />
             </Link>
             <div className="min-w-0">
@@ -725,7 +733,7 @@ function Studio({
           </div>
           {choices.length > 1 && (
             <div className="sm:w-72">
-              <Segmented label="I'm singing" options={choices.map((value) => ({ value, label: CHOICE_SHORT[value] }))} value={choice} onChange={changeChoice} />
+              <Segmented label={t("singingPart")} options={choices.map((value) => ({ value, label: t(value) }))} value={choice} onChange={changeChoice} />
             </div>
           )}
         </div>
@@ -737,13 +745,13 @@ function Studio({
           </Notice>
         ) : mic.error ? (
           <Notice tone="error" className={MESSAGE}>
-            {mic.error} You can sing along, but we can&apos;t score it.
+            {mic.error} {t("micCantScore")}
           </Notice>
         ) : bandNote && !bandNoteClosed ? (
           <Notice tone="warn" className={MESSAGE}>
             <div className="flex items-start">
               <span className="flex-1">{bandNote}</span>
-              <button type="button" onClick={() => setBandNoteClosed(true)} aria-label="Dismiss" className="-my-2 -mr-3 grid size-11 shrink-0 place-items-center rounded-full text-muted transition-colors hover:text-fg">
+              <button type="button" onClick={() => setBandNoteClosed(true)} aria-label={t("dismiss")} className="-my-2 -mr-3 grid size-11 shrink-0 place-items-center rounded-full text-muted transition-colors hover:text-fg">
                 <X className="size-4" />
               </button>
             </div>
@@ -752,9 +760,9 @@ function Studio({
           <div className="mb-3 flex shrink-0 items-center gap-2.5 text-[13px] text-muted max-lg:[@media(max-height:719px)]:mb-2 sm:text-sm">
             <Headphones className="size-4 shrink-0" />
             <span className="flex-1">
-              <span className="font-semibold text-fg">Wear headphones</span> so the mic only hears you.
+              {t.rich("wearHeadphonesLine", { wear: <span className="font-semibold text-fg">{t("wearHeadphones")}</span> })}
             </span>
-            <button type="button" onClick={() => setShowPhones(false)} aria-label="Dismiss" className="-mr-3 grid size-11 place-items-center rounded-full transition-colors hover:text-fg">
+            <button type="button" onClick={() => setShowPhones(false)} aria-label={t("dismiss")} className="-mr-3 grid size-11 place-items-center rounded-full transition-colors hover:text-fg">
               <X className="size-4" />
             </button>
           </div>
@@ -763,26 +771,26 @@ function Studio({
         {/* The stage is always dark: <canvas> draws with fixed colours */}
         <Card data-theme="dark" className="relative mb-3 flex min-h-62 flex-col overflow-hidden">
           <div className="relative h-52 min-h-28 shrink-[100] border-b border-line sm:h-56">
-            <canvas ref={canvasRef} className="absolute inset-0 block size-full" aria-label="Live pitch: target notes and your voice" role="img" />
+            <canvas ref={canvasRef} className="absolute inset-0 block size-full" aria-label={t("laneLabel")} role="img" />
             <div className="pointer-events-none absolute top-2.5 right-2.5 flex items-center gap-1.5 rounded-full bg-bg/80 px-3 py-1.5 text-sm font-semibold tabular-nums" style={{ color: liveColor }}>
               {mic.listening ? <Mic className="size-3.5" /> : <MicOff className="size-3.5 text-faint" />}
               {liveMidi != null ? midiToName(liveMidi) : "–"}
-              {live && <span className="font-medium">{live === "ok" ? "on pitch" : `${liveCents! > 0 ? "+" : ""}${liveCents}¢`}</span>}
+              {live && <span className="font-medium">{live === "ok" ? t("onPitch") : `${liveCents! > 0 ? "+" : ""}${liveCents}¢`}</span>}
             </div>
             {/* In the empty strip above the notes; leaves room for the live pitch on the right. */}
             <div className="absolute top-0.5 left-1 flex max-w-[calc(100%-8.75rem)] items-center">
-              <button type="button" aria-pressed={slow} onClick={toggleSlow} disabled={finishing} title={slow ? "Back to your speed" : "Slow the song to 75%"} className="group grid h-12 shrink-0 place-items-center px-1.5 disabled:opacity-40">
+              <button type="button" aria-pressed={slow} onClick={toggleSlow} disabled={finishing} title={slow ? t("backToSpeed") : t("slowTitle")} className="group grid h-12 shrink-0 place-items-center px-1.5 disabled:opacity-40">
                 <span className={cx("flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-semibold transition-colors duration-150", slow ? "bg-accent text-accent-ink" : "bg-bg/80 text-fg group-hover:bg-bg")}>
-                  <Turtle className="size-4" /> Slow
+                  <Turtle className="size-4" /> {t("slow")}
                 </span>
               </button>
               <div role="status" className="pointer-events-none min-w-0 text-xs font-medium">
                 {bandStatus === "loading" && (shifted || bandTrouble) ? (
                   <span className="flex items-center gap-1.5 rounded-full bg-bg/80 px-2.5 py-1.5">
-                    <Loader2 className="size-3.5 shrink-0 animate-spin" /> <span className="sr-only">Loading the real band</span><span aria-hidden className="truncate">Loading…</span>
+                    <Loader2 className="size-3.5 shrink-0 animate-spin" /> <span className="sr-only">{t("loadingBand")}</span><span aria-hidden className="truncate">{t("loading")}</span>
                   </span>
                 ) : bandStatus === "failed" ? (
-                  <span className="block truncate rounded-full bg-bg/80 px-2 py-1.5 text-muted">Simple synth</span>
+                  <span className="block truncate rounded-full bg-bg/80 px-2 py-1.5 text-muted">{t("simpleSynth")}</span>
                 ) : null}
               </div>
             </div>
@@ -831,8 +839,8 @@ function Studio({
             <div role="status" className="absolute inset-0 z-30 grid place-items-center bg-bg/85 text-center">
               <div>
                 <Loader2 className="mx-auto mb-3 size-7 animate-spin text-accent" />
-                <p className="text-lg font-semibold">Scoring your take…</p>
-                <p className="mt-1 text-sm text-muted">Checking pitch, timing and stability</p>
+                <p className="text-lg font-semibold">{t("scoring")}</p>
+                <p className="mt-1 text-sm text-muted">{t("scoringSub")}</p>
               </div>
             </div>
           )}
@@ -862,7 +870,7 @@ function Studio({
           // Off while it can't play, even if the user wants it: turning it on tries again.
           realBand={useStems && bandStatus !== "failed"}
           onRealBand={hasAudio ? changeRealBand : undefined}
-          bandNote={bandNote && (bandStatus === "failed" ? `${bandNote} Turn on Real band to try again.` : bandNote)}
+          bandNote={bandNote && (bandStatus === "failed" ? `${bandNote} ${t("bandTryAgain")}` : bandNote)}
           lyricsOffset={lyricsOffset}
           // Only a recording can be out of step with the lyrics; the synth plays their own times.
           onLyricsOffset={hasAudio ? (ms) => localPrefs.setLyricsOffset(song.id, ms) : undefined}

@@ -16,7 +16,6 @@ import {
   type LyricLine,
   type LyricPlace,
   type LyricSize,
-  type PhotoRef,
   type PhotoVideoPlan,
   type Song,
   type VideoFont,
@@ -26,16 +25,34 @@ import {
 } from "@songmate/shared";
 import { mediaUrl } from "@/lib/api";
 import { cx } from "@/components/ui";
+import type { StudioTurn } from "./useStudio";
+import { useT } from "@/lib/i18n";
+import { tr } from "@/lib/words";
 
 /** The faces as the browser shows them; the server draws the same two kinds (Noto Sans, Noto Serif). */
 export const STUDIO_FONTS: Record<VideoFont, { label: string; about: string; family: string }> = {
-  sans: { label: "Clean", about: "Simple and clear", family: "inherit" },
-  serif: { label: "Classic", about: "Like a book or a card", family: "'Noto Serif', 'Noto Serif Devanagari', Georgia, ui-serif, serif" },
+  sans: {
+    get label() {
+      return tr("studioLyrics", "fontClean");
+    },
+    get about() {
+      return tr("studioLyrics", "fontCleanAbout");
+    },
+    family: "inherit",
+  },
+  serif: {
+    get label() {
+      return tr("studioLyrics", "fontClassic");
+    },
+    get about() {
+      return tr("studioLyrics", "fontClassicAbout");
+    },
+    family: "'Noto Serif', 'Noto Serif Devanagari', Georgia, ui-serif, serif",
+  },
 };
 
-/** One photo's turn in the preview: the plan's, or a few seconds each without one. */
-export interface Turn {
-  photo: PhotoRef;
+/** One turn in the preview: its photo and group (from the studio), and its times: the plan's, or a few seconds each without one. */
+export interface Turn extends StudioTurn {
   startMs: number;
   endMs: number;
   label: string;
@@ -43,15 +60,10 @@ export interface Turn {
 
 const PLAIN_MS = 4000;
 
-/** Each photo's turn: from the plan when it matches the photos, else back to back, PLAIN_MS each. */
-export function turnsOf(photos: PhotoRef[], plan: PhotoVideoPlan | null): Turn[] {
-  if (plan && plan.segments.length === photos.length) {
-    return plan.segments.flatMap((s) => {
-      const photo = photos.find((p) => p.id === s.photoId);
-      return photo ? [{ photo, startMs: s.startMs, endMs: s.endMs, label: s.label }] : [];
-    });
-  }
-  return photos.map((photo, i) => ({ photo, startMs: i * PLAIN_MS, endMs: (i + 1) * PLAIN_MS, label: "" }));
+/** Each turn's times: from the plan when it has as many turns (the newest plan, while the next is on its way), else back to back, PLAIN_MS each. */
+export function turnsOf(seq: StudioTurn[], plan: PhotoVideoPlan | null): Turn[] {
+  if (plan && plan.segments.length === seq.length) return seq.map((t, i) => ({ ...t, startMs: plan.segments[i].startMs, endMs: plan.segments[i].endMs, label: plan.segments[i].label }));
+  return seq.map((t, i) => ({ ...t, startMs: i * PLAIN_MS, endMs: (i + 1) * PLAIN_MS, label: "" }));
 }
 
 /** The line sung at song time `at` (shown a little before and after, as the video does), else null. */
@@ -120,6 +132,7 @@ export function StudioPreview({
   onPlay: () => void;
   className?: string;
 }) {
+  const w = useT("studioParts");
   const i = Math.max(0, turns.findIndex((x) => t >= x.startMs && t < x.endMs));
   const turn = turns[i];
   const into = i > 0 ? transitions[i - 1] : undefined;
@@ -148,7 +161,7 @@ export function StudioPreview({
     <div className={cx("flex flex-col items-center gap-3", className)}>
       <div
         role="img"
-        aria-label={`Preview of your video${turn?.label ? `, ${turn.label}` : ""}`}
+        aria-label={turn?.label ? w("previewAt", { part: turn.label }) : w("preview")}
         className="relative aspect-[9/16] h-full max-h-full overflow-hidden rounded-[20px] bg-black text-white shadow-card"
       >
         {turn ? (
@@ -225,7 +238,7 @@ export function StudioPreview({
           <button
             type="button"
             onClick={onPlay}
-            aria-label="Play the preview"
+            aria-label={w("play")}
             className="absolute top-1/2 left-1/2 grid size-14 -translate-1/2 place-items-center rounded-full bg-black/55 text-white transition-colors duration-150 hover:bg-black/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:hidden"
           >
             <Play className="ml-0.5 size-6 fill-current" aria-hidden />
@@ -238,7 +251,7 @@ export function StudioPreview({
           type="button"
           onClick={onPlay}
           disabled={!turn}
-          aria-label={playing ? "Pause the preview" : "Play the preview"}
+          aria-label={playing ? w("pause") : w("play")}
           className="grid size-11 place-items-center rounded-full bg-fg text-bg transition-transform duration-150 active:scale-95 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent max-sm:hidden"
         >
           {playing ? <Pause className="size-4 fill-current" aria-hidden /> : <Play className="ml-0.5 size-4 fill-current" aria-hidden />}

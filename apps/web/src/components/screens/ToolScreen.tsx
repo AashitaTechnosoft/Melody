@@ -12,14 +12,17 @@ import { SourcePicker } from "@/components/tools/SourcePicker";
 import { TOOL_FORMS } from "@/components/tools/ToolForms";
 import { toolText, type ToolText } from "@/components/tools/toolInfo";
 import { Button, EmptyState, Field, LinkButton, Notice, PageHeader } from "@/components/ui";
+import { useT } from "@/lib/i18n";
 
 export function ToolScreen({ tool, source }: { tool: string; source?: ToolSource }) {
+  const t = useT("toolsScreen");
   const text = toolText(tool);
-  if (!text) return <EmptyState icon={<SearchX className="size-6" />} title="Tool not found" body="This tool doesn't exist." action={<LinkButton href="/app/tools">All tools</LinkButton>} />;
+  if (!text) return <EmptyState icon={<SearchX className="size-6" />} title={t("toolNotFound")} body={t("toolNotFoundBody")} action={<LinkButton href="/app/tools">{t("allTools")}</LinkButton>} />;
   return <ToolForm key={text.id} text={text} wanted={source} />;
 }
 
 function ToolForm({ text, wanted }: { text: ToolText; wanted?: ToolSource }) {
+  const t = useT("toolsScreen");
   const router = useRouter();
   const choices = useSources();
   const infoQ = useToolsInfo();
@@ -36,7 +39,7 @@ function ToolForm({ text, wanted }: { text: ToolText; wanted?: ToolSource }) {
   const asked = wanted && all.find((s) => sameSource(s.source, wanted));
   const picked = chosen === undefined ? (asked ?? null) : chosen;
   const missing = chosen === undefined && wanted && !asked && !choices.loading && choices.error == null;
-  const status = infoQ.data?.tools.find((t) => t.id === text.id);
+  const status = infoQ.data?.tools.find((x) => x.id === text.id);
   const off = status && !status.available ? status.reason : null;
   const Form = TOOL_FORMS[text.id];
   const here = toolHref(text.id, picked?.source ?? wanted);
@@ -57,13 +60,13 @@ function ToolForm({ text, wanted }: { text: ToolText; wanted?: ToolSource }) {
   return (
     <div className="animate-fade-up mx-auto max-w-2xl">
       <Link href="/app/tools" className="-mt-2 mb-4 inline-flex min-h-11 items-center gap-1.5 rounded-lg text-sm text-muted hover:text-fg">
-        <ArrowLeft className="size-4" aria-hidden /> Tools
+        <ArrowLeft className="size-4" aria-hidden /> {t("back")}
       </Link>
       <PageHeader title={text.name} sub={text.long} />
       <div className="space-y-8">
         {off && <Notice tone="warn">{off}</Notice>}
-        {missing && <Notice tone="warn">That song or result is no longer there. Pick another one.</Notice>}
-        <Field label="What to work on">
+        {missing && <Notice tone="warn">{t("sourceGone")}</Notice>}
+        <Field label={t("whatToWorkOn")}>
           <SourcePicker
             choices={choices}
             value={picked}

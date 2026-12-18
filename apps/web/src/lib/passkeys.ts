@@ -1,7 +1,8 @@
 /** Passkeys (WebAuthn): sign in with the fingerprint, face or PIN of this device or a phone nearby. */
 import { browserSupportsWebAuthn, startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
-import { api, ApiError, type AuthResponse } from "./api";
+import { api, ApiError, errorMessage, type AuthResponse } from "./api";
+import { tr } from "./words";
 
 export function passkeysSupported(): boolean {
   return typeof window !== "undefined" && browserSupportsWebAuthn();
@@ -40,10 +41,10 @@ export async function createPasskey(input: { email?: string; displayName?: strin
  * matches this site or the prompt times out: `notUsed` is what to say then (default: nothing).
  */
 export function passkeyError(err: unknown, notUsed: string | null = null): string | null {
-  if (err instanceof ApiError) return err.message;
+  if (err instanceof ApiError) return errorMessage(err);
   const name = err instanceof Error ? err.name : "";
   if (name === "NotAllowedError") return notUsed;
   if (name === "AbortError") return null;
-  if (name === "InvalidStateError") return "This device already has a passkey for your account.";
-  return "Your device couldn't use a passkey here. Try another way to sign in.";
+  if (name === "InvalidStateError") return tr("errors", "passkeyOnDevice");
+  return tr("errors", "passkeyNoDevice");
 }

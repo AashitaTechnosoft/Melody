@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MAX_ZOOM, MIN_PHOTO_MS, MUSIC_MIN_MS, PHOTO_MS, SONG_CLIP_MS, planVideo, songParts, type VideoPlan } from '../src/photos/plan.ts';
-import { VIDEO_RANGE_MIN_MS, type LyricLine, type SectionKind } from '../src/shared.ts';
+import { photoOrder, turnCount, VIDEO_RANGE_MIN_MS, type LyricLine, type SectionKind } from '../src/shared.ts';
 
 let ids = 0;
 const line = (section: SectionKind, startMs: number, endMs: number, more: Partial<LyricLine> = {}): LyricLine => ({
@@ -260,3 +260,63 @@ test('a photo that is mostly a music break is labelled Music', () => {
     ],
   );
 });
+
+test('photo groups: the opening photos fill the intro, the closing ones the outro, the story the singing between', () => {
+  // A song with a spoken intro (0–8000, as music here) and outro music (69500–76000), played in full.
+  const order = photoOrder(['m1', 'm2', 'c1', 'c2', 'c3', 'c4'], { opening: ['m1', 'm2'], closing: ['c4'] });
+  assert.deepEqual(order, { opening: [0, 1], story: [2, 3, 4], closing: [5], returns: 0 });
+  const plan = planVideo(6, song(), 'full', undefined, order);
+  assert.deepEqual(
+    plan.segments.map((s) => [s.photoIndex, s.group]),
+    [[0, 'opening'], [1, 'opening'], [2, 'story'], [3, 'story'], [4, 'story'], [5, 'closing']],
+  );
+  // The opening ends where the singing starts, the closing starts where it ends.
+  assert.equal(plan.segments[1].endMs, 8000);
+  assert.equal(plan.segments[5].startMs, 69_500);
+  assertBackToBack(plan);
+});
+
+test('an opening photo comes back in the story once or twice, evenly spread and never first or last', () => {
+  const ids = ['m', 's1', 's2', 's3', 's4', 's5', 's6'];
+  const once = planVideo(7, song(), 'full', undefined, photoOrder(ids, { opening: ['m'], returns: 1 }));
+  assert.deepEqual(once.segments.map((s) => s.photoIndex), [0, 1, 2, 3, 0, 4, 5, 6]);
+  assert.equal(once.segments[4].again, true);
+  assert.equal(once.segments[4].group, 'opening');
+  const twice = planVideo(7, song(), 'full', undefined, photoOrder(ids, { opening: ['m'], returns: 2 }));
+  assert.deepEqual(twice.segments.map((s) => s.photoIndex), [0, 1, 2, 0, 3, 4, 0, 5, 6]);
+  assert.equal(turnCount(photoOrder(ids, { opening: ['m'], returns: 2 })), 9);
+  // No opening photo, nothing comes back; a photo in both groups opens and closes.
+  assert.equal(planVideo(7, song(), 'full', undefined, photoOrder(ids, { returns: 2 })).segments.length, 7);
+  const both = planVideo(3, song(), 'full', undefined, photoOrder(['m', 'a', 'b'], { opening: ['m'], closing: ['m'] }));
+  assert.deepEqual(both.segments.map((s) => [s.photoIndex, s.group]), [[0, 'opening'], [1, 'story'], [2, 'story'], [0, 'closing']]);
+  for (const p of [once, twice, both]) assertBackToBack(p);
+});
+
+test('groups without room at the intro or outro take an equal share; any groups on any song stay well formed', () => {
+  // A clip from just before the first chorus has no intro: the opening photo takes its share.
+  const plan = planVideo(4, song(), 'clip', undefined, photoOrder(['m', 'a', 'b', 'c'], { opening: ['m'], closing: ['c'], returns: 1 }));
+  assert.equal(plan.segments.length, 5);
+  assertBackToBack(plan);
+  for (const s of [undefined, song(), { durationMs: 10_000, lines: run('chorus', 1000, 2) }]) {
+    for (let photos = 1; photos <= 8; photos++) {
+      const ids = Array.from({ length: photos }, (_, i) => `p${i}`);
+      for (const groups of [{ opening: ids.slice(0, 2), returns: 2 }, { closing: ids.slice(-1) }, { opening: ids, closing: ids }, { opening: ids.slice(0, 1), closing: ids.slice(-2), returns: 1 }]) {
+        const order = photoOrder(ids, groups);
+        const p = planVideo(photos, s, 'full', undefined, order);
+        assert.equal(p.segments.length, turnCount(order));
+        assertBackToBack(p);
+      }
+    }
+  }
+});
+
+/** Segments back to back over the whole clip, each at least MIN_PHOTO_MS. */
+function assertBackToBack(plan: VideoPlan) {
+  let at = 0;
+  for (const s of plan.segments) {
+    assert.equal(s.startMs, at, 'segments are back to back');
+    assert.ok(s.endMs - s.startMs >= MIN_PHOTO_MS, `a turn shows ${s.endMs - s.startMs} ms`);
+    at = s.endMs;
+  }
+  assert.equal(at, plan.durationMs);
+}

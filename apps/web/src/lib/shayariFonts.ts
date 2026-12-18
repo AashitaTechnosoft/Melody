@@ -5,6 +5,7 @@
 
 import { Gulzar, Kalam, Noto_Naskh_Arabic, Noto_Nastaliq_Urdu, Noto_Sans_Devanagari, Playfair_Display, Tiro_Devanagari_Hindi } from "next/font/google";
 import type { ShayariLanguage } from "@songmate/shared";
+import { tr } from "@/lib/words";
 
 const tiro = Tiro_Devanagari_Hindi({ weight: "400", display: "swap", preload: false });
 const kalam = Kalam({ weight: ["400", "700"], display: "swap", preload: false });
@@ -17,7 +18,8 @@ const playfair = Playfair_Display({ weight: ["400", "600"], display: "swap", pre
 export type ShayariFontId = "tiro" | "kalam" | "noto-deva" | "nastaliq" | "gulzar" | "naskh" | "playfair" | "sans";
 
 export interface ShayariFont {
-  label: string;
+  /** Read when shown, so it follows the language on screen. */
+  readonly label: string;
   /** For the canvas; `null` is the page's own font. */
   family: string | null;
   /** The weight of the lines, and of the title. */
@@ -29,15 +31,16 @@ export interface ShayariFont {
   sample: string;
 }
 
+/** Style labels are getters, looked up when read (area "shayariParts"), so they follow the language on screen. */
 export const SHAYARI_FONTS: Record<ShayariFontId, ShayariFont> = {
-  tiro: { label: "Classic", family: tiro.style.fontFamily, weight: 400, bold: 400, lineHeight: 1.55, sample: "शायरी" },
-  kalam: { label: "Handwritten", family: kalam.style.fontFamily, weight: 400, bold: 700, lineHeight: 1.5, sample: "शायरी" },
-  "noto-deva": { label: "Clean", family: notoDeva.style.fontFamily, weight: 400, bold: 600, lineHeight: 1.6, sample: "शायरी" },
+  tiro: { get label() { return tr("shayariParts", "fontClassic"); }, family: tiro.style.fontFamily, weight: 400, bold: 400, lineHeight: 1.55, sample: "शायरी" },
+  kalam: { get label() { return tr("shayariParts", "fontHandwritten"); }, family: kalam.style.fontFamily, weight: 400, bold: 700, lineHeight: 1.5, sample: "शायरी" },
+  "noto-deva": { get label() { return tr("shayariParts", "fontClean"); }, family: notoDeva.style.fontFamily, weight: 400, bold: 600, lineHeight: 1.6, sample: "शायरी" },
   nastaliq: { label: "Nastaliq", family: nastaliq.style.fontFamily, weight: 400, bold: 400, lineHeight: 2.0, sample: "شاعری" },
   gulzar: { label: "Gulzar", family: gulzar.style.fontFamily, weight: 400, bold: 400, lineHeight: 1.9, sample: "شاعری" },
   naskh: { label: "Naskh", family: naskh.style.fontFamily, weight: 400, bold: 600, lineHeight: 1.7, sample: "شاعری" },
-  playfair: { label: "Elegant", family: playfair.style.fontFamily, weight: 400, bold: 600, lineHeight: 1.4, sample: "Shayari" },
-  sans: { label: "Clean", family: null, weight: 500, bold: 700, lineHeight: 1.4, sample: "Shayari" },
+  playfair: { get label() { return tr("shayariParts", "fontElegant"); }, family: playfair.style.fontFamily, weight: 400, bold: 600, lineHeight: 1.4, sample: "Shayari" },
+  sans: { get label() { return tr("shayariParts", "fontClean"); }, family: null, weight: 500, bold: 700, lineHeight: 1.4, sample: "Shayari" },
 };
 
 const FOR_LANGUAGE: Record<ShayariLanguage, ShayariFontId[]> = {

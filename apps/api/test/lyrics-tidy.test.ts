@@ -75,6 +75,28 @@ test('tidy: an AI answer that changed the words is dropped for the rules', async
   assert.equal((r.json.lyrics as SongLyrics).lines.map((l) => l.text).join(' '), RUN_ON);
 });
 
+test('tidy: an AI answer with one word left out is dropped: the words must be exactly theirs', async () => {
+  const ai = new MockAi();
+  const words = RUN_ON.split(' ');
+  ai.tidied = { title: 'Home', lines: [{ section: 'verse', part: 'both', text: words.slice(0, 12).join(' ') }, { section: 'chorus', part: 'both', text: words.slice(13).join(' ') }] };
+  const { call } = makeApp({ ai });
+  const r = await call('POST', '/api/lyrics/tidy', { text: RUN_ON, isDuet: false });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.by, 'rules');
+  assert.equal((r.json.lyrics as SongLyrics).lines.map((l) => l.text).join(' '), RUN_ON);
+});
+
+test('tidy: lyrics longer than one song are refused, not cut', async () => {
+  const ai = new MockAi();
+  const { call } = makeApp({ ai });
+  const text = Array.from({ length: PASTE_LIMITS.linesMax + 3 }, (_, i) => `line number ${i + 1} of a long song`).join('\n');
+  const r = await call('POST', '/api/lyrics/tidy', { text, isDuet: false });
+  assert.equal(r.status, 422, JSON.stringify(r.json));
+  assert.equal(r.json.error.code, 'lyrics_too_long');
+  assert.match(r.json.error.message, /Take out 3 lines/);
+  assert.equal(ai.tidyCalls, 0);
+});
+
 test('tidy: a failing AI falls back to the rules', async () => {
   const ai = new MockAi(); // tidied is null: tidyLyrics throws
   const { call } = makeApp({ ai });
@@ -114,4 +136,50 @@ test('draft: a long song of own lyrics is taken; one over the ACE-Step limit is 
   const r = await call('POST', '/api/songs/draft', { ...draftInput, isDuet: false, lyrics: tooLong });
   assert.equal(r.status, 400);
   assert.equal(r.json.error.code, 'validation_error');
+});
+
+const NOTES = `[COMPOSITION & VOICE INSTRUCTIONS] Warm Indian female playback voice. MUSIC: * Tempo: approximately 96 BPM. * Begin with soft piano and Indian flute.`;
+
+test('tidy: instructions written in with the lyrics come back apart, never sung', async () => {
+  const ai = new MockAi();
+  const { call } = makeApp({ ai });
+  const r = await call('POST', '/api/lyrics/tidy', { text: `${TIDY}\n\n${NOTES}`, isDuet: false });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.by, 'rules');
+  assert.equal(r.json.instructions, NOTES.replace('[COMPOSITION & VOICE INSTRUCTIONS] ', ''));
+  assert.equal((r.json.lyrics as SongLyrics).lines.length, 6);
+  assert.ok(!(r.json.lyrics as SongLyrics).lines.some((l) => /piano|voice/i.test(l.text)));
+  // None: the answer has no `instructions`.
+  assert.equal((await call('POST', '/api/lyrics/tidy', { text: TIDY, isDuet: false })).json.instructions, undefined);
+});
+
+test('tidy: messy lyrics go to the AI without their instructions', async () => {
+  const ai = new MockAi();
+  const words = RUN_ON.split(' ');
+  ai.tidied = { title: 'Home', lines: [{ section: 'verse', part: 'both', text: words.slice(0, 18).join(' ') }, { section: 'chorus', part: 'both', text: words.slice(18).join(' ') }] };
+  const { call } = makeApp({ ai });
+  const r = await call('POST', '/api/lyrics/tidy', { text: `${RUN_ON} ${NOTES}`, isDuet: false });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.by, 'ai');
+  assert.equal(ai.tidyText, RUN_ON);
+  assert.match(r.json.instructions, /^Warm Indian female playback voice/);
+});
+
+test('tidy: a title the person gave is kept as written, not the AI\'s', async () => {
+  const words = RUN_ON.split(' ');
+  const given = 'मेरा रेयान, मेरी दुआ ❤️';
+  for (const text of [`TITLE: ${given}\n\n${RUN_ON}`, `${given}\n[Verse]\n${RUN_ON}`]) {
+    const ai = new MockAi();
+    ai.tidied = { title: 'मेरे रेयान, मेरी दुआ', lines: [{ section: 'verse', part: 'both', text: words.slice(0, 18).join(' ') }, { section: 'chorus', part: 'both', text: words.slice(18).join(' ') }] };
+    const { call } = makeApp({ ai });
+    const r = await call('POST', '/api/lyrics/tidy', { text, isDuet: false });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(r.json.by, 'ai', text);
+    assert.equal(r.json.lyrics.title, given, text);
+  }
+  // No title given: the AI names the song.
+  const ai = new MockAi();
+  ai.tidied = { title: 'This was home', lines: [{ section: 'verse', part: 'both', text: RUN_ON }] };
+  const { call } = makeApp({ ai });
+  assert.equal((await call('POST', '/api/lyrics/tidy', { text: RUN_ON, isDuet: false })).json.lyrics.title, 'This was home');
 });

@@ -7,7 +7,6 @@ import { Music, Search, Trash2 } from "lucide-react";
 import type { Idea } from "@songmate/shared";
 import { refreshIdeas, useIdeas } from "@/lib/ideas";
 import { useAccountToken } from "@/lib/data";
-import { cap } from "@/lib/songs";
 import { useHydrated } from "@/lib/store";
 import { ErrorState, InlineError } from "@/components/ApiState";
 import { openIdea, parseForm, removeIdea, type CreateForm } from "@/components/create/useCreateForm";
@@ -17,6 +16,8 @@ import { CreateArt } from "@/components/site/art";
 import { MusicScene } from "@/components/site/MusicScene";
 import { relativeDate } from "@/components/songs/songTarget";
 import { Button, LinkButton, Notice } from "@/components/ui";
+import { useT } from "@/lib/i18n";
+import { songOptionLabel } from "@/components/history/PromptView";
 
 interface Entry {
   idea: Idea;
@@ -32,10 +33,11 @@ function toEntry(idea: Idea): Entry {
   return { idea, form, search };
 }
 
-const titleOf = (f: CreateForm) => f.thoughts.trim() || f.own?.title.trim() || f.own?.lines.find((l) => l.text.trim())?.text.trim() || "Lyrics without an idea";
+const titleOf = (f: CreateForm, fallback: string) => f.thoughts.trim() || f.own?.title.trim() || f.own?.lines.find((l) => l.text.trim())?.text.trim() || fallback;
 
 /** Everything written on the Create screen, shown on Song history: search it, open it again, delete it. */
 export function IdeaHistory() {
+  const t = useT("historyParts");
   const router = useRouter();
   const hydrated = useHydrated();
   const signedIn = useAccountToken() !== null;
@@ -54,15 +56,15 @@ export function IdeaHistory() {
   const list = () => {
     if (!entries.length) {
       if (!hydrated || loading) return <ListSkeleton />;
-      if (error != null) return <ErrorState error={error} onRetry={() => void refreshIdeas()} title="Couldn't load your ideas" />;
+      if (error != null) return <ErrorState error={error} onRetry={() => void refreshIdeas()} title={t("loadFailed")} />;
       return (
-        <EmptyCard art={<CreateArt />} title="No ideas yet" action={<LinkButton href="/app/create">Write an idea</LinkButton>} />
+        <EmptyCard art={<CreateArt />} title={t("emptyTitle")} action={<LinkButton href="/app/create">{t("writeIdea")}</LinkButton>} />
       );
     }
     return (
       <>
         {error != null && <InlineError className="mb-4" error={error} onRetry={() => void refreshIdeas()} />}
-        {loading && <p className="mb-3 text-sm text-muted">Loading your ideas…</p>}
+        {loading && <p className="mb-3 text-sm text-muted">{t("loading")}</p>}
         {found.length ? (
           <ListGroup>
             {found.map((e) => (
@@ -83,7 +85,7 @@ export function IdeaHistory() {
             ))}
           </ListGroup>
         ) : (
-          <EmptyCard art={<MusicScene height={96} disc="sm" />} title={`Nothing found for “${query.trim()}”`} />
+          <EmptyCard art={<MusicScene height={96} disc="sm" />} title={t("nothingFound", { query: query.trim() })} />
         )}
       </>
     );
@@ -93,7 +95,7 @@ export function IdeaHistory() {
     <div className="max-w-3xl">
       {hydrated && !signedIn && entries.length > 0 && (
         <Notice className="mb-4">
-          Only in this browser. Sign in to keep them.
+          {t("onlyBrowser")}
         </Notice>
       )}
       {entries.length > 0 && (
@@ -104,8 +106,8 @@ export function IdeaHistory() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             autoComplete="off"
-            aria-label="Search your ideas"
-            placeholder="Search ideas and lyrics"
+            aria-label={t("searchLabel")}
+            placeholder={t("searchPlaceholder")}
             className="h-14 w-full rounded-[24px] bg-card pr-4 pl-12 text-lg font-medium placeholder:text-faint focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-accent"
           />
         </div>
@@ -130,9 +132,12 @@ function IdeaRow({
   onOpen: () => void;
   onDelete: () => void;
 }) {
-  const title = titleOf(form);
+  const t = useT("historyParts");
+  const title = titleOf(form, t("noIdeaTitle"));
   const takes = (form.suggestions?.length ?? 0) + form.older.length + (form.own ? 1 : 0);
-  const meta = [when, cap(form.language), cap(form.mood), takes > 0 && `${takes} lyric${takes === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
+  const meta = [when, songOptionLabel("language", form.language), songOptionLabel("mood", form.mood), takes > 0 && (takes === 1 ? t("lyricOne") : t("lyricMany", { count: takes }))]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <li>
       <div className="flex items-start gap-1 pr-2">
@@ -145,23 +150,23 @@ function IdeaRow({
           <span className="mt-0.5 block text-sm text-muted">{meta}</span>
         </button>
         {idea.songId && (
-          <Link href={`/app/songs/${idea.songId}`} aria-label="Open the song made from this" title="Open the song" className="mt-2.5 grid size-11 shrink-0 place-items-center rounded-full text-accent transition-colors duration-150 hover:bg-fg/[0.06]">
+          <Link href={`/app/songs/${idea.songId}`} aria-label={t("openSongLabel")} title={t("openSongTitle")} className="mt-2.5 grid size-11 shrink-0 place-items-center rounded-full text-accent transition-colors duration-150 hover:bg-fg/[0.06]">
             <Music className="size-5" />
           </Link>
         )}
-        <button type="button" onClick={() => onAsk(true)} aria-label={`Delete “${title.slice(0, 60)}”`} title="Delete" className="mt-2.5 grid size-11 shrink-0 place-items-center rounded-full text-faint transition-colors duration-150 hover:bg-fg/[0.06] hover:text-fg">
+        <button type="button" onClick={() => onAsk(true)} aria-label={t("deleteLabel", { title: title.slice(0, 60) })} title={t("delete")} className="mt-2.5 grid size-11 shrink-0 place-items-center rounded-full text-faint transition-colors duration-150 hover:bg-fg/[0.06] hover:text-fg">
           <Trash2 className="size-5" />
         </button>
       </div>
       {asking && (
-        <div role="group" aria-label="Delete this idea" className="px-4 pb-4">
-          <p className="text-sm">Delete this idea and its lyrics? This can&apos;t be undone.{idea.songId && " The song stays."}</p>
+        <div role="group" aria-label={t("deleteGroup")} className="px-4 pb-4">
+          <p className="text-sm">{idea.songId ? t("deleteAskSong") : t("deleteAsk")}</p>
           <div className="mt-3 flex gap-2">
             <Button variant="danger" onClick={onDelete}>
-              Delete
+              {t("delete")}
             </Button>
             <Button variant="ghost" autoFocus onClick={() => onAsk(false)}>
-              Cancel
+              {t("cancel")}
             </Button>
           </div>
         </div>

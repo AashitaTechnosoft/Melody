@@ -1,8 +1,9 @@
 "use client";
 
 import { useId, useMemo, useState, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight, Ban, Check, EyeOff, Loader2, Sparkles, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Ban, Check, EyeOff, History, Loader2, Sparkles, Trash2 } from "lucide-react";
 import {
+  byAge,
   DEDICATION_LIMITS,
   formatMs,
   VIDEO_RANGE_MIN_MS,
@@ -14,6 +15,7 @@ import {
   type LyricLine,
   type LyricPlace,
   type LyricSize,
+  type PhotoGroup,
   type PhotoRef,
   type PhotoVideoPlan,
   type Song,
@@ -28,14 +30,26 @@ import { usePhotoRemover, VideoPhotoPicker } from "@/components/songs/VideoPhoto
 import { Button, Segmented, cx } from "@/components/ui";
 import { groupSections, SECTION_LABEL } from "@/lib/songs";
 import { STUDIO_FONTS } from "./StudioPreview";
-import type { StudioSettings } from "./useStudio";
+import { useT } from "@/lib/i18n";
+import { tr } from "@/lib/words";
+import type { AppKey } from "@songmate/shared";
+import type { StudioSettings, StudioTurn } from "./useStudio";
 
-export const TRANSITIONS: { value: VideoTransition; label: string; about: string }[] = [
-  { value: "cut", label: "Cut", about: "Straight to the next" },
-  { value: "fade", label: "Fade", about: "Soft, for slow songs" },
-  { value: "flash", label: "Flash", about: "A quick warm blink" },
-  { value: "slide", label: "Slide", about: "Next photo slides in" },
-];
+/** A transition with its name and line in the language on screen (read when shown). */
+const transition = (value: VideoTransition) => ({
+  value,
+  get label() {
+    return tr("studioPanels", value);
+  },
+  get about() {
+    return tr("studioPanels", `${value}About`);
+  },
+});
+
+export const TRANSITIONS: { value: VideoTransition; label: string; about: string }[] = [transition("cut"), transition("fade"), transition("flash"), transition("slide")];
+
+/** A colour's name ("Gold") in the language on screen. */
+export const colorLabel = (c: VideoTextColor) => tr("studioLyrics", `color_${c}`);
 
 /** A small picture of the transition: two photos meeting the way it joins them. */
 function TransitionArt({ value, a, b }: { value: VideoTransition; a?: string; b?: string }) {
@@ -119,44 +133,102 @@ export function PhotosPanel({
   song,
   chosen,
   onChoose,
-  photos,
+  placed,
   selected,
   onMove,
+  onGroup,
+  returns,
+  onReturns,
   onRemoved,
 }: {
   song: Song;
   chosen: string[] | null;
   onChoose: (ids: string[] | null) => void;
-  photos: PhotoRef[];
-  /** The photo picked on the strip, by its place in the video. */
-  selected: number | null;
+  /** The video's photos in its order (opening, story, closing), each with its group. */
+  placed: StudioTurn[];
+  /** The photo picked on the strip, by id. */
+  selected: string | null;
+  /** Moves the photo at one place among `placed` to another, or leaves it out (null). */
   onMove: (from: number, to: number | null) => void;
+  onGroup: (id: string, group: PhotoGroup) => void;
+  returns: number;
+  onReturns: (returns: number) => void;
   /** A photo was taken off the song: nothing is picked any more. */
   onRemoved: () => void;
 }) {
+  const w = useT("studioPanels");
   const remover = usePhotoRemover(song, chosen, onChoose);
-  const sel = selected !== null && selected < photos.length ? selected : null;
+  const photos = placed.map((t) => t.photo);
+  const found = placed.findIndex((t) => t.photo.id === selected);
+  const sel = found >= 0 ? found : null;
   const remove = (id: string) => void remover.remove(id).then(onRemoved);
+  // Oldest first within each group: the opening ones first and the closing ones last, as they are.
+  const byGroup = (["opening", "story", "closing"] as const).flatMap((g) => byAge(placed.filter((t) => t.group === g).map((t) => t.photo)));
+  const aged = byGroup.every((p, i) => p.id === photos[i]?.id);
+  const opens = placed.some((t) => t.group === "opening");
+  const storyCount = placed.filter((t) => t.group === "story").length;
   return (
     <div>
-      <PanelTitle sub={photos.length ? "Tap a photo to leave it out or bring it back. × removes it from the song." : undefined}>Photos</PanelTitle>
+      <PanelTitle sub={photos.length ? w("photosSub") : undefined}>{w("photos")}</PanelTitle>
+      {photos.length > 1 && !aged && photos.some((p) => p.takenAt) && (
+        <div className="mb-5 flex items-center justify-between gap-3 rounded-[14px] bg-fg/[0.05] p-3">
+          <p className="text-[13px] text-muted">{w("orderChanged")}</p>
+          <Button size="sm" variant="secondary" className="shrink-0" onClick={() => onChoose(byGroup.map((p) => p.id))}>
+            <History className="size-4" aria-hidden /> {w("oldestFirst")}
+          </Button>
+        </div>
+      )}
       {sel !== null && (
         <div className="mb-5 rounded-[14px] bg-fg/[0.05] p-3">
-          <p className="text-sm font-semibold">Photo {sel + 1} of {photos.length}</p>
+          <p className="text-sm font-semibold">
+            {w("photoOf", { n: sel + 1, count: photos.length })}
+          </p>
           <div className="mt-2 flex flex-wrap gap-2">
             <Button size="sm" variant="secondary" disabled={sel === 0} onClick={() => onMove(sel, sel - 1)}>
-              <ArrowLeft className="size-4" aria-hidden /> Earlier
+              <ArrowLeft className="size-4" aria-hidden /> {w("earlier")}
             </Button>
             <Button size="sm" variant="secondary" disabled={sel === photos.length - 1} onClick={() => onMove(sel, sel + 1)}>
-              Later <ArrowRight className="size-4" aria-hidden />
+              {w("later")} <ArrowRight className="size-4" aria-hidden />
             </Button>
             <Button size="sm" variant="ghost" disabled={photos.length <= 1} onClick={() => onMove(sel, null)}>
-              <EyeOff className="size-4" aria-hidden /> Leave out
+              <EyeOff className="size-4" aria-hidden /> {w("leaveOut")}
             </Button>
             <Button size="sm" variant="ghost" disabled={!!remover.busy} onClick={() => remove(photos[sel].id)} className="text-warning">
-              {remover.busy === photos[sel].id ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Trash2 className="size-4" aria-hidden />} Remove from song
+              {remover.busy === photos[sel].id ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Trash2 className="size-4" aria-hidden />} {w("removeFromSong")}
             </Button>
           </div>
+          {photos.length > 1 && (
+            <>
+              <p className="mt-4 mb-1.5 text-[13px] font-semibold">{w("wherePlays")}</p>
+              <Segmented<PhotoGroup>
+                label={w("whereThisPlays")}
+                value={placed[sel].group}
+                onChange={(g) => onGroup(placed[sel].photo.id, g)}
+                options={[
+                  { value: "opening", label: w("opening") },
+                  { value: "story", label: w("story") },
+                  { value: "closing", label: w("closing") },
+                ]}
+              />
+              <p className="mt-1.5 text-xs text-muted">{w("groupHelp")}</p>
+            </>
+          )}
+        </div>
+      )}
+      {opens && (
+        <div className="mb-5">
+          <p className="mb-1.5 text-[13px] font-semibold">{w("comesBack")}</p>
+          <Segmented<number>
+            label={w("comesBackLabel")}
+            value={storyCount >= 2 ? returns : 0}
+            onChange={onReturns}
+            options={[
+              { value: 0, label: w("no") },
+              { value: 1, label: w("once") },
+              { value: 2, label: w("twice") },
+            ]}
+          />
+          {storyCount < 2 && <p className="mt-1.5 text-xs text-muted">{w("needsTwo")}</p>}
         </div>
       )}
       <VideoPhotoPicker song={song} chosen={chosen} onChoose={onChoose} remover={remover} />
@@ -192,12 +264,13 @@ export function EffectsPanel({
   const a = one ? photos[gap] : photos[0];
   const b = one ? photos[gap + 1] : photos[1];
   const labelId = useId();
+  const w = useT("studioPanels");
   return (
     <div>
-      <PanelTitle>Effects</PanelTitle>
+      <PanelTitle>{w("effects")}</PanelTitle>
       {many && (
         <>
-          <Label id={labelId}>{one ? `Between photo ${gap + 1} and ${gap + 2}` : "Between photos"}</Label>
+          <Label id={labelId}>{one ? w("betweenTwo", { a: gap + 1, b: gap + 2 }) : w("betweenPhotos")}</Label>
           <div role="radiogroup" aria-labelledby={labelId} className="grid grid-cols-4 gap-2 sm:grid-cols-2 sm:gap-2.5">
             {TRANSITIONS.map((t) => {
               const on = value === t.value;
@@ -222,42 +295,42 @@ export function EffectsPanel({
           </div>
           {one ? (
             <Button variant="ghost" size="sm" className="mt-2 -ml-3" onClick={onAll}>
-              Use {TRANSITIONS.find((t) => t.value === value)?.label.toLowerCase()} between all photos
+              {w("useBetweenAll", { name: TRANSITIONS.find((t) => t.value === value)?.label.toLowerCase() ?? "" })}
             </Button>
           ) : (
-            <p className="mt-2 text-xs text-muted">To change one gap only, tap its dot on the strip below.</p>
+            <p className="mt-2 text-xs text-muted">{w("oneGapHint")}</p>
           )}
         </>
       )}
 
-      <Label>How {photos.length === 1 ? "the photo moves" : "photos move"}</Label>
+      <Label>{photos.length === 1 ? w("howPhotoMoves") : w("howPhotosMove")}</Label>
       <Segmented<VideoMotion>
-        label="How photos move"
+        label={w("howPhotosMove")}
         value={settings.motion}
         onChange={(motion) => set({ motion })}
         options={[
-          { value: "zoom", label: "Zoom" },
-          { value: "pan", label: "Pan" },
-          { value: "still", label: "Still" },
-          { value: "animate", label: "AI video" },
+          { value: "zoom", label: w("zoom") },
+          { value: "pan", label: w("pan") },
+          { value: "still", label: w("still") },
+          { value: "animate", label: w("aiVideo") },
         ]}
       />
       {settings.motion === "animate" && (
-        <p className="mt-2 text-xs text-muted">An AI video model brings each picture to life, made once per picture. Takes a minute or two more.</p>
+        <p className="mt-2 text-xs text-muted">{w("aiVideoHelp")}</p>
       )}
 
       <div className="mt-4">
-        <Switch checked={settings.touchUp} onChange={(touchUp) => set({ touchUp })} label="Touch up photos" help="A little brighter and cleaner; nothing fake" />
+        <Switch checked={settings.touchUp} onChange={(touchUp) => set({ touchUp })} label={w("touchUp")} help={w("touchUpHelp")} />
       </div>
     </div>
   );
 }
 
-const EFFECTS: { value: LyricEffect; label: string; about: string }[] = [
-  { value: "colour", label: "Colour", about: "Each word turns colour" },
-  { value: "pop", label: "Pop", about: "The sung word grows" },
-  { value: "reveal", label: "Appear", about: "Words come as sung" },
-  { value: "line", label: "Whole line", about: "All in colour at once" },
+const EFFECTS: { value: LyricEffect; label: AppKey<"studioLyrics">; about: AppKey<"studioLyrics"> }[] = [
+  { value: "colour", label: "effectColour", about: "effectColourAbout" },
+  { value: "pop", label: "effectPop", about: "effectPopAbout" },
+  { value: "reveal", label: "effectReveal", about: "effectRevealAbout" },
+  { value: "line", label: "effectLine", about: "effectLineAbout" },
 ];
 
 /** A small picture of the effect: the sample's words, the first ones sung. */
@@ -311,8 +384,8 @@ function ColorDots({
             type="button"
             role="radio"
             aria-checked={value === c}
-            aria-label={tone.label}
-            title={tone.label}
+            aria-label={colorLabel(c)}
+            title={colorLabel(c)}
             tabIndex={disabled ? -1 : undefined}
             onClick={() => onChange(c)}
             className={cx(dot, value === c ? "ring-2 ring-fg" : "ring-1 ring-line")}
@@ -334,6 +407,7 @@ const MARK_COLORS = VIDEO_TEXT_COLOR_KEYS.filter((c) => c !== "white");
  * colour (this once, or every time it comes). Parts outside the video are dimmed.
  */
 function LyricMarks({ settings, set, song, window: win }: { settings: StudioSettings; set: (p: Partial<StudioSettings>) => void; song: Song; window: VideoRange | null }) {
+  const w = useT("studioLyrics");
   const [picked, setPicked] = useState<{ lineId: string; k: number } | null>(null);
   const [everywhere, setEverywhere] = useState(false);
   const groups = useMemo(() => groupSections(song.lines.filter((l) => l.text.trim())), [song.lines]);
@@ -364,13 +438,13 @@ function LyricMarks({ settings, set, song, window: win }: { settings: StudioSett
 
   return (
     <div className="mt-6 border-t border-line pt-5">
-      <h3 className="text-sm font-semibold">Highlight parts and words</h3>
-      <p className="mt-0.5 text-xs text-muted">Tap a part&apos;s name to make it stand out. Tap any word to give it its own colour.</p>
+      <h3 className="text-sm font-semibold">{w("highlight")}</h3>
+      <p className="mt-0.5 text-xs text-muted">{w("highlightHelp")}</p>
 
       {settings.standOut.length > 0 && (
         <>
-          <Label>Colour of the parts that stand out</Label>
-          <ColorDots label="Colour of the parts that stand out" value={settings.standOutColor} onChange={(c) => c && set({ standOutColor: c })} colors={VIDEO_TEXT_COLOR_KEYS} />
+          <Label>{w("standOutColour")}</Label>
+          <ColorDots label={w("standOutColour")} value={settings.standOutColor} onChange={(c) => c && set({ standOutColor: c })} colors={VIDEO_TEXT_COLOR_KEYS} />
         </>
       )}
 
@@ -379,7 +453,7 @@ function LyricMarks({ settings, set, song, window: win }: { settings: StudioSett
           const ids = g.items.map((x) => x.line.id);
           const on = ids.every((id) => standOut.has(id));
           const n = (counts[g.section] = (counts[g.section] ?? 0) + 1);
-          const name = `${SECTION_LABEL[g.section]}${g.section === "verse" ? ` ${n}` : ""}`;
+          const name = g.section === "verse" ? w("verseN", { section: SECTION_LABEL.verse, n }) : SECTION_LABEL[g.section];
           const inVideo = !win || g.items.some(({ line }) => line.endMs > win.startMs && line.startMs < win.endMs);
           return (
             <section key={ids[0]} aria-label={name} className={cx("rounded-[14px] p-2.5 transition-colors duration-150", on ? "bg-accent/10 shadow-[inset_0_0_0_1.5px_var(--color-accent)]" : "bg-fg/[0.04]", !inVideo && !(picked && ids.includes(picked.lineId)) && "opacity-55")}>
@@ -391,13 +465,13 @@ function LyricMarks({ settings, set, song, window: win }: { settings: StudioSett
               >
                 <Sparkles className={cx("size-4 shrink-0", on ? "text-accent" : "text-muted")} aria-hidden />
                 <span className="flex-1">{name}</span>
-                <span className={cx("text-xs font-normal", on ? "text-accent" : "text-muted")}>{on ? "Stands out" : inVideo ? "Make it stand out" : "Not in this video"}</span>
+                <span className={cx("text-xs font-normal", on ? "text-accent" : "text-muted")}>{on ? w("standsOut") : inVideo ? w("makeStandOut") : w("notInVideo")}</span>
               </button>
               <div className="mt-1 space-y-1">
                 {g.items.map(({ line }) => (
                   <div key={line.id}>
                     <p className="text-[15px] leading-relaxed">
-                      {wordsOf(line).map((w, k) => {
+                      {wordsOf(line).map((word, k) => {
                         const key = wordKey(line.id, k);
                         const mark = marks[key];
                         const isPicked = picked?.lineId === line.id && picked.k === k;
@@ -406,7 +480,7 @@ function LyricMarks({ settings, set, song, window: win }: { settings: StudioSett
                             <button
                               type="button"
                               aria-pressed={isPicked}
-                              aria-label={`${w}${mark ? `, ${VIDEO_TEXT_COLORS[mark].label}` : ""}`}
+                              aria-label={mark ? w("wordWithColour", { word, colour: colorLabel(mark) }) : word}
                               onClick={() => setPicked(isPicked ? null : { lineId: line.id, k })}
                               className={cx(
                                 "rounded-md px-0.5 py-0.5 transition-colors duration-150 hover:bg-fg/[0.08] focus-visible:outline-2 focus-visible:outline-accent",
@@ -415,7 +489,7 @@ function LyricMarks({ settings, set, song, window: win }: { settings: StudioSett
                               )}
                               style={mark ? { color: VIDEO_TEXT_COLORS[mark].bottom } : undefined}
                             >
-                              {w}
+                              {word}
                             </button>{" "}
                           </span>
                         );
@@ -424,9 +498,9 @@ function LyricMarks({ settings, set, song, window: win }: { settings: StudioSett
                     {picked?.lineId === line.id && (
                       <div className="my-2 rounded-[12px] bg-bg/70 p-2.5">
                         <p className="mb-2 text-xs text-muted">
-                          Colour for <span className="font-semibold text-fg">“{pickedWord}”</span>
+                          {w.rich("colourFor", { word: <span className="font-semibold text-fg">“{pickedWord}”</span> })}
                         </p>
-                        <ColorDots label={`Colour for ${pickedWord}`} value={marks[wordKey(picked.lineId, picked.k)] ?? null} onChange={colorWord} colors={MARK_COLORS} none="No colour of its own" />
+                        <ColorDots label={w("colourFor", { word: pickedWord })} value={marks[wordKey(picked.lineId, picked.k)] ?? null} onChange={colorWord} colors={MARK_COLORS} none={w("noOwnColour")} />
                         {same.length > 1 && (
                           <button
                             type="button"
@@ -435,7 +509,7 @@ function LyricMarks({ settings, set, song, window: win }: { settings: StudioSett
                             className="mt-2 flex min-h-9 items-center gap-2 text-xs text-muted focus-visible:outline-2 focus-visible:outline-accent"
                           >
                             <span className={cx("grid size-4 place-items-center rounded border", everywhere ? "border-accent bg-accent text-white" : "border-line-strong")}>{everywhere && <Check className="size-3" aria-hidden />}</span>
-                            Every time it comes ({same.length} times)
+                            {w("everyTime", { count: same.length })}
                           </button>
                         )}
                       </div>
@@ -452,12 +526,12 @@ function LyricMarks({ settings, set, song, window: win }: { settings: StudioSett
         <div className="mt-3 flex flex-wrap gap-1">
           {marked > 0 && (
             <Button variant="ghost" size="sm" className="-ml-3" onClick={() => set({ wordColors: {} })}>
-              Clear word colours ({marked})
+              {w("clearColours", { count: marked })}
             </Button>
           )}
           {settings.standOut.length > 0 && (
             <Button variant="ghost" size="sm" onClick={() => set({ standOut: [] })}>
-              No part stands out
+              {w("noStandOut")}
             </Button>
           )}
         </div>
@@ -485,11 +559,12 @@ export function LyricsPanel({
 }) {
   const fontId = useId();
   const effectId = useId();
+  const w = useT("studioLyrics");
   if (!sung) {
     return (
       <div>
-        <PanelTitle>Lyrics</PanelTitle>
-        <p className="text-sm text-muted">This song has no sung words to show.</p>
+        <PanelTitle>{w("lyrics")}</PanelTitle>
+        <p className="text-sm text-muted">{w("noSungWords")}</p>
       </div>
     );
   }
@@ -497,10 +572,10 @@ export function LyricsPanel({
   const sampleWords = sample.split(/\s+/).slice(0, 3);
   return (
     <div>
-      <PanelTitle>Lyrics</PanelTitle>
-      <Switch checked={settings.lyrics} onChange={(lyrics) => set({ lyrics })} label="Lyrics on screen" help="The words show as they are sung" />
+      <PanelTitle>{w("lyrics")}</PanelTitle>
+      <Switch checked={settings.lyrics} onChange={(lyrics) => set({ lyrics })} label={w("onScreen")} help={w("onScreenHelp")} />
       <div className={cx("transition-opacity duration-150", off && "pointer-events-none opacity-40")} aria-disabled={off} inert={off}>
-        <Label id={fontId}>Font</Label>
+        <Label id={fontId}>{w("font")}</Label>
         <div role="radiogroup" aria-labelledby={fontId} className="grid grid-cols-2 gap-2">
           {(Object.keys(STUDIO_FONTS) as VideoFont[]).map((f) => {
             const on = settings.font === f;
@@ -527,7 +602,7 @@ export function LyricsPanel({
           })}
         </div>
 
-        <Label id={effectId}>How the words light up</Label>
+        <Label id={effectId}>{w("lightUp")}</Label>
         <div role="radiogroup" aria-labelledby={effectId} className="grid grid-cols-2 gap-2">
           {EFFECTS.map((e) => {
             const on = settings.lyricEffect === e.value;
@@ -544,51 +619,51 @@ export function LyricsPanel({
                 )}
               >
                 <EffectArt effect={e.value} words={sampleWords} color={settings.textColor} font={settings.font} />
-                <span className="mt-1.5 block text-sm font-semibold">{e.label}</span>
-                <span className="block text-xs text-muted">{e.about}</span>
+                <span className="mt-1.5 block text-sm font-semibold">{w(e.label)}</span>
+                <span className="block text-xs text-muted">{w(e.about)}</span>
               </button>
             );
           })}
         </div>
 
-        <Label>Colour of the sung words</Label>
-        <ColorDots label="Colour of the sung words" value={settings.textColor} onChange={(c) => c && set({ textColor: c })} colors={VIDEO_TEXT_COLOR_KEYS} />
+        <Label>{w("sungColour")}</Label>
+        <ColorDots label={w("sungColour")} value={settings.textColor} onChange={(c) => c && set({ textColor: c })} colors={VIDEO_TEXT_COLOR_KEYS} />
         <p className="mt-2 text-xs text-muted">
-          {VIDEO_TEXT_COLORS[settings.textColor].label}: {settings.lyricEffect === "reveal" ? "each word appears in it as it is sung." : settings.lyricEffect === "line" ? "the line being sung is all in it." : "the words still to come stay white."}
+          {w(settings.lyricEffect === "reveal" ? "colourReveal" : settings.lyricEffect === "line" ? "colourLine" : "colourRest", { colour: colorLabel(settings.textColor) })}
         </p>
 
-        <Label>Size</Label>
+        <Label>{w("size")}</Label>
         <Segmented<LyricSize>
-          label="Size of the lyrics"
+          label={w("sizeLabel")}
           value={settings.lyricSize}
           onChange={(lyricSize) => set({ lyricSize })}
           options={[
-            { value: "small", label: "Small" },
-            { value: "medium", label: "Medium" },
-            { value: "large", label: "Large" },
+            { value: "small", label: w("small") },
+            { value: "medium", label: w("medium") },
+            { value: "large", label: w("large") },
           ]}
         />
 
-        <Label>Place on screen</Label>
+        <Label>{w("place")}</Label>
         <Segmented<LyricPlace>
-          label="Place of the lyrics on screen"
+          label={w("placeLabel")}
           value={settings.lyricPlace}
           onChange={(lyricPlace) => set({ lyricPlace })}
           options={[
-            { value: "bottom", label: "Bottom" },
-            { value: "middle", label: "Middle" },
-            { value: "top", label: "Top" },
+            { value: "bottom", label: w("bottom") },
+            { value: "middle", label: w("middle") },
+            { value: "top", label: w("top") },
           ]}
         />
 
-        <Label>Behind the words</Label>
+        <Label>{w("behind")}</Label>
         <Segmented<LyricBack>
-          label="Behind the words"
+          label={w("behind")}
           value={settings.lyricBack}
           onChange={(lyricBack) => set({ lyricBack })}
           options={[
-            { value: "band", label: "Dark band" },
-            { value: "shadow", label: "Shadow only" },
+            { value: "band", label: w("darkBand") },
+            { value: "shadow", label: w("shadowOnly") },
           ]}
         />
 
@@ -604,24 +679,25 @@ const INPUT = "w-full rounded-[14px] bg-fg/[0.06] px-4 py-3 text-[15px] text-fg 
 export function DedicatePanel({ settings, set }: { settings: StudioSettings; set: (p: Partial<StudioSettings>) => void }) {
   const d = settings.dedication;
   const patch = (p: Partial<StudioSettings["dedication"]>) => set({ dedication: { ...d, ...p } });
+  const w = useT("studioLyrics");
   return (
     <div>
-      <PanelTitle sub="Shown at the top for the whole video. Leave empty for none.">Dedicate</PanelTitle>
+      <PanelTitle sub={w("dedicateSub")}>{w("dedicate")}</PanelTitle>
       <div className="grid grid-cols-2 gap-2">
         <label className="block">
-          <span className="mb-1.5 block text-[13px] font-semibold text-muted">For</span>
-          <input className={INPUT} value={d.to} maxLength={DEDICATION_LIMITS.name} onChange={(e) => patch({ to: e.target.value })} placeholder="Maa" />
+          <span className="mb-1.5 block text-[13px] font-semibold text-muted">{w("forLabel")}</span>
+          <input className={INPUT} value={d.to} maxLength={DEDICATION_LIMITS.name} onChange={(e) => patch({ to: e.target.value })} placeholder={w("forPlaceholder")} />
         </label>
         <label className="block">
-          <span className="mb-1.5 block text-[13px] font-semibold text-muted">From</span>
-          <input className={INPUT} value={d.from} maxLength={DEDICATION_LIMITS.name} onChange={(e) => patch({ from: e.target.value })} placeholder="Your name" />
+          <span className="mb-1.5 block text-[13px] font-semibold text-muted">{w("fromLabel")}</span>
+          <input className={INPUT} value={d.from} maxLength={DEDICATION_LIMITS.name} onChange={(e) => patch({ from: e.target.value })} placeholder={w("yourName")} />
         </label>
       </div>
       <label className="mt-3 block">
         <span className="mb-1.5 flex justify-between text-[13px] font-semibold text-muted">
-          Message <span className="font-normal tabular-nums">{d.message.length}/{DEDICATION_LIMITS.message}</span>
+          {w("message")} <span className="font-normal tabular-nums">{d.message.length}/{DEDICATION_LIMITS.message}</span>
         </span>
-        <textarea className={cx(INPUT, "resize-none")} rows={2} value={d.message} maxLength={DEDICATION_LIMITS.message} onChange={(e) => patch({ message: e.target.value })} placeholder="Happy birthday! (optional)" />
+        <textarea className={cx(INPUT, "resize-none")} rows={2} value={d.message} maxLength={DEDICATION_LIMITS.message} onChange={(e) => patch({ message: e.target.value })} placeholder={w("messagePlaceholder")} />
       </label>
     </div>
   );
@@ -642,22 +718,23 @@ export function LengthPanel({
   plan: PhotoVideoPlan | null;
 }) {
   const id = useId();
+  const w = useT("studioPanels");
   if (!withMusic) {
     return (
       <div>
-        <PanelTitle>Length</PanelTitle>
-        <p className="text-sm text-muted">This song has no music yet, so each photo shows for a few seconds.</p>
+        <PanelTitle>{w("length")}</PanelTitle>
+        <p className="text-sm text-muted">{w("noMusicLength")}</p>
       </div>
     );
   }
   const range = settings.range;
   const options = [
-    { value: "clip" as const, label: "30-second clip", about: "From the chorus. For a story or a status." },
-    { value: "full" as const, label: "Whole song", about: song.durationMs > 0 ? `${formatMs(song.durationMs)}, start to end, with the title.` : "Start to end, with the title." },
+    { value: "clip" as const, label: w("clip"), about: w("clipAbout") },
+    { value: "full" as const, label: w("whole"), about: song.durationMs > 0 ? w("wholeAbout", { length: formatMs(song.durationMs) }) : w("wholeAboutPlain") },
     {
       value: "custom" as const,
-      label: "Custom",
-      about: range ? `${formatMs(range.startMs)} to ${formatMs(range.endMs)}, the part you pick.` : "Pick where it starts and ends.",
+      label: w("custom"),
+      about: range ? w("customAbout", { from: formatMs(range.startMs), to: formatMs(range.endMs) }) : w("customAboutPlain"),
     },
   ];
   const pick = (value: StudioSettings["length"]) => {
@@ -669,10 +746,10 @@ export function LengthPanel({
   };
   return (
     <div>
-      <PanelTitle>Length</PanelTitle>
+      <PanelTitle>{w("length")}</PanelTitle>
       <div role="radiogroup" aria-labelledby={id} className="grid gap-2">
         <span id={id} className="sr-only">
-          Length
+          {w("length")}
         </span>
         {options.map((o) => {
           const on = settings.length === o.value;
@@ -721,6 +798,8 @@ const THUMB =
  */
 function RangePicker({ song, range, onChange }: { song: Song; range: VideoRange; onChange: (r: VideoRange) => void }) {
   const total = song.durationMs;
+  const w = useT("studioPanels");
+  const wl = useT("studioLyrics");
   const parts = useMemo(() => {
     const groups = groupSections(song.lines.filter((l) => l.text.trim()));
     let verse = 0;
@@ -728,9 +807,9 @@ function RangePicker({ song, range, onChange }: { song: Song; range: VideoRange;
       const first = g.items[0].line;
       const last = g.items.at(-1)!.line;
       const n = g.section === "verse" ? ++verse : 0;
-      return { section: g.section, label: n ? `${SECTION_LABEL.verse} ${n}` : SECTION_LABEL[g.section], startMs: first.startMs, endMs: last.endMs };
+      return { section: g.section, label: n ? wl("verseN", { section: SECTION_LABEL.verse, n }) : SECTION_LABEL[g.section], startMs: first.startMs, endMs: last.endMs };
     });
-  }, [song.lines]);
+  }, [song.lines, wl]);
   const pct = (ms: number) => `${(ms / total) * 100}%`;
   const long = range.endMs - range.startMs;
   const startOn = (ms: number) => {
@@ -745,7 +824,7 @@ function RangePicker({ song, range, onChange }: { song: Song; range: VideoRange;
         <span className="font-semibold">
           {formatMs(range.startMs)} – {formatMs(range.endMs)}
         </span>
-        <span className="text-muted tabular-nums">{formatMs(long)} long</span>
+        <span className="text-muted tabular-nums">{w("longFor", { length: formatMs(long) })}</span>
       </div>
       <div className="relative mt-2 h-10">
         {/* The song, its sung parts, and the part picked. */}
@@ -761,7 +840,7 @@ function RangePicker({ song, range, onChange }: { song: Song; range: VideoRange;
         </div>
         <input
           type="range"
-          aria-label="Starts at"
+          aria-label={w("startsAt")}
           aria-valuetext={formatMs(range.startMs)}
           min={0}
           max={total}
@@ -772,7 +851,7 @@ function RangePicker({ song, range, onChange }: { song: Song; range: VideoRange;
         />
         <input
           type="range"
-          aria-label="Ends at"
+          aria-label={w("endsAt")}
           aria-valuetext={formatMs(range.endMs)}
           min={0}
           max={total}
@@ -788,7 +867,7 @@ function RangePicker({ song, range, onChange }: { song: Song; range: VideoRange;
       </div>
       {parts.length > 1 && (
         <div className="mt-3">
-          <p className="mb-1.5 text-[13px] font-semibold text-muted">Start at</p>
+          <p className="mb-1.5 text-[13px] font-semibold text-muted">{w("startAt")}</p>
           <div className="flex flex-wrap gap-1.5">
             {parts.map((p, i) => {
               const on = Math.abs(range.startMs - Math.max(0, p.startMs - LEAD_MS)) < STEP_MS;

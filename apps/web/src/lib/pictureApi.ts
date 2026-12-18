@@ -6,6 +6,7 @@ import type { Shayari, Song } from "@songmate/shared";
 import { API_URL, ApiError, getToken, UNREACHABLE_MESSAGE } from "@/lib/api";
 import { cacheSong, keys } from "@/lib/data";
 import { invalidate, setQueryData } from "@/lib/query";
+import { tr } from "@/lib/words";
 
 const enc = encodeURIComponent;
 
@@ -25,7 +26,7 @@ async function put<T>(path: string, body: unknown): Promise<T> {
   const data = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
   if (!res.ok) {
     const e = data?.error;
-    const fallback = res.status === 413 ? "The design is too large to save." : res.status === 404 ? "We couldn't find that." : "Something went wrong. Please try again.";
+    const fallback = tr("commonUi", res.status === 413 ? "tooLarge" : res.status === 404 ? "notFound" : "tryAgain");
     throw new ApiError(res.status, e?.code ?? `http_${res.status}`, e?.message || fallback);
   }
   return data as T;

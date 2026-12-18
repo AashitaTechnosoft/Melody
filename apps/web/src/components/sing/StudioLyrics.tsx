@@ -2,13 +2,17 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import { Repeat, Timer } from "lucide-react";
-import { isUserLine, partLabel, wordProgress, wordTimings, type LyricLine, type SingChoice, type Song } from "@songmate/shared";
-import { isCatalog, SECTION_LABEL } from "@/lib/songs";
+import { isUserLine, wordProgress, wordTimings, type LyricLine, type SingChoice, type Song } from "@songmate/shared";
+import { isCatalog } from "@/lib/songs";
 import { c, partColor, tint } from "@/lib/theme";
 import { cx } from "@/components/ui";
+import { useT } from "@/lib/i18n";
 import { isTimed } from "./key";
 import { useFrame, type Clock } from "./clock";
 import { TypedLine, type Heard } from "./TypedLine";
+
+/** Keys of the part names in "commonUi". */
+const PART_KEY = { male: "partMale", female: "partFemale", both: "partBoth" } as const;
 
 /** A wait this long before a line gets the three lead-in dots. */
 const LEAD_GAP_MS = 4000;
@@ -25,10 +29,11 @@ function dotMs(bpm: number) {
 
 /** Three dots that go one per beat; the last goes on the first word. */
 function LeadDots({ clock, startMs, beatMs, color }: { clock: Clock; startMs: number; beatMs: number; color: string }) {
+  const tr = useT("singStudio");
   const refs = useRef<(HTMLSpanElement | null)[]>([]);
   useFrame(clock, (t) => refs.current.forEach((el, i) => el?.toggleAttribute("data-gone", t >= startMs - (2 - i) * beatMs)));
   return (
-    <span role="img" aria-label="Get ready" className="flex items-center gap-1.5 py-1">
+    <span role="img" aria-label={tr("getReady")} className="flex items-center gap-1.5 py-1">
       {[0, 1, 2].map((i) => (
         <span
           key={i}
@@ -45,13 +50,14 @@ function LeadDots({ clock, startMs, beatMs, color }: { clock: Clock; startMs: nu
 
 /** "Instrumental" and a bar that runs down to the next line. */
 function BreakBar({ clock, fromMs, toMs }: { clock: Clock; fromMs: number; toMs: number }) {
+  const t = useT("singStudio");
   const bar = useRef<HTMLDivElement | null>(null);
   useFrame(clock, (t) => {
     if (bar.current) bar.current.style.transform = `scaleX(${Math.max(0, Math.min(1, (toMs - t) / Math.max(1, toMs - fromMs)))})`;
   });
   return (
     <div data-break className="px-3 py-3">
-      <p className="text-sm font-medium text-muted">♪ Instrumental</p>
+      <p className="text-sm font-medium text-muted">♪ {t("instrumental")}</p>
       <div className="mt-2 h-1 overflow-hidden rounded-full bg-fg/10">
         <div ref={bar} className="h-full origin-left rounded-full bg-accent" />
       </div>
@@ -98,6 +104,9 @@ export function StudioLyrics({
   heard?: { current: Heard };
   className?: string;
 }) {
+  const t = useT("singStudio");
+  const tc = useT("commonUi");
+  const tl = useT("practiceLib");
   const boxRef = useRef<HTMLDivElement | null>(null);
   const words = useMemo(() => song.lines.map((l) => (isTimed(l) ? wordTimings(l) : [])), [song.lines]);
   const timed = song.lines.some(isTimed);
@@ -138,27 +147,27 @@ export function StudioLyrics({
   }, [activeIdx, wordIdx]);
 
   if (!song.lines.length)
-    return <div className={cx("grid place-items-center px-6 text-center text-muted", className)}>No lyrics for this song. Sing along to the music.</div>;
+    return <div className={cx("grid place-items-center px-6 text-center text-muted", className)}>{t("noLyrics")}</div>;
 
   return (
     <div ref={boxRef} tabIndex={timed ? undefined : 0} className={cx("scrollbar-none relative overflow-y-auto px-3 py-6 sm:px-5", className)}>
-      {!timed && <p className="px-3 pb-3 text-sm text-muted">These lyrics have no timing, so we can&apos;t score this song.</p>}
+      {!timed && <p className="px-3 pb-3 text-sm text-muted">{t("noTiming")}</p>}
       {song.lines.map((l, i) => {
-        const section = i === 0 || song.lines[i - 1].section !== l.section ? SECTION_LABEL[l.section] : null;
+        const section = i === 0 || song.lines[i - 1].section !== l.section ? tl(l.section) : null;
         const mine = isUserLine(l.part, choice);
         const active = timed && i === activeIdx;
         const next = timed && i === activeIdx + 1;
         const away = i - activeIdx;
         const singing = active && pos >= l.startMs;
         const dots = active && lead && waiting;
-        const tag = dots ? null : active ? (singing ? "Now" : countdown != null ? `In ${countdown}` : "Get ready") : next ? "Next" : null;
+        const tag = dots ? null : active ? (singing ? t("now") : countdown != null ? t("inSeconds", { count: countdown }) : t("getReady")) : next ? t("next") : null;
         // Duets: each singer in their colour; the user's part bright, the partner's dimmed.
         const part = partColor[l.part];
         const fill = !song.isDuet ? c.accent : mine ? part : tint(part, 70);
         const looping = l.id === loopLineId;
         const fixing = l.id === fixLineId;
         const fixable = !!onFix && timed && isTimed(l) && (active || away === -1 || fixing);
-        const who = !song.isDuet ? null : !mine ? `${catalog ? "Original" : "AI"} · ${partLabel[l.part]}` : l.part === "both" ? "Together" : choice === "both" ? partLabel[l.part] : "Your part";
+        const who = !song.isDuet ? null : !mine ? t(catalog ? "whoOriginal" : "whoAi", { part: tc(PART_KEY[l.part]) }) : l.part === "both" ? t("together") : choice === "both" ? tc(PART_KEY[l.part]) : t("yourPart");
         const body = (
           <>
             {(who || tag || dots) && (
@@ -200,16 +209,16 @@ export function StudioLyrics({
               <div className={cx(fixable && "flex items-start")}>
                 <button type="button" data-line={i} aria-current={active || undefined} onClick={() => onSeek(l)} className={cx(cls, "hover:opacity-100 focus-visible:opacity-100")} style={style}>
                   {body}
-                  {looping && <Repeat className="absolute top-3 right-3 size-4 text-accent" aria-label="Looping" />}
+                  {looping && <Repeat className="absolute top-3 right-3 size-4 text-accent" aria-label={t("looping")} />}
                 </button>
                 {fixable && (
                   <button
                     type="button"
                     onClick={() => onFix(l)}
-                    aria-label={`Fix when this line starts: ${l.text}`}
+                    aria-label={t("fixLineLabel", { line: l.text })}
                     aria-expanded={fixing}
                     aria-controls={fixing ? "line-fix" : undefined}
-                    title="Fix timing"
+                    title={t("fixTiming")}
                     className={cx(
                       "-mr-2 grid size-11 shrink-0 place-items-center rounded-full transition-colors duration-150 hover:bg-fg/[0.06] hover:text-fg sm:-mr-3",
                       fixing ? "text-accent" : "text-faint",

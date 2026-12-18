@@ -1,9 +1,10 @@
 import Link from "next/link";
 import type { ComponentProps, ReactNode } from "react";
 import { AlertTriangle, Info } from "lucide-react";
-import { partLabel, type Part } from "@songmate/shared";
+import type { Part } from "@songmate/shared";
 import { c, partColor, tint } from "@/lib/theme";
 import { scoreColor } from "@/lib/songs";
+import { Say } from "./site/PageWords";
 
 export function cx(...cls: (string | false | null | undefined)[]) {
   return cls.filter(Boolean).join(" ");
@@ -120,61 +121,8 @@ export function PartDot({ part, className }: { part: Part; className?: string })
   return <span className={cx("inline-block size-2.5 rounded-full", className)} style={{ background: partColor[part] }} />;
 }
 
-/** Quiet outlined tag: a part-coloured dot plus the part name. */
-export function PartTag({ part, onClick, className }: { part: Part; onClick?: () => void; className?: string }) {
-  const cls = cx(
-    "inline-flex h-7 min-w-[4.75rem] items-center gap-1.5 rounded-lg bg-fg/[0.06] px-2 text-xs font-medium text-fg",
-    className,
-  );
-  const body = (
-    <>
-      <PartDot part={part} className="size-2" />
-      {partLabel[part]}
-    </>
-  );
-  if (!onClick) return <span className={cls}>{body}</span>;
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cx(cls, "transition-colors duration-150 hover:bg-fg/[0.1] active:scale-[0.98]")}
-      title="Click to change part"
-    >
-      {body}
-    </button>
-  );
-}
-
-export function ScoreRing({ score, size = 160, label = "Overall" }: { score: number; size?: number; label?: string }) {
-  const stroke = Math.max(6, size / 20);
-  const r = (size - stroke) / 2;
-  const circ = 2 * Math.PI * r;
-  const color = scoreColor(score);
-  return (
-    <div className="relative shrink-0" style={{ width: size, height: size }}>
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90" role="img" aria-label={`${label} ${score} out of 100`}>
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" className="stroke-line" strokeWidth={stroke} />
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={r}
-          fill="none"
-          strokeWidth={stroke}
-          strokeLinecap="round"
-          strokeDasharray={circ}
-          strokeDashoffset={circ * (1 - Math.max(0, Math.min(100, score)) / 100)}
-          style={{ stroke: color, transition: "stroke-dashoffset 1s ease-out" }}
-        />
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="font-mono font-semibold tracking-tight tabular-nums" style={{ fontSize: size / 3.8, color: size > 100 ? c.text : color }}>
-          {score}
-        </span>
-        <span className="text-xs text-muted">{label}</span>
-      </div>
-    </div>
-  );
-}
+// PartTag and ScoreRing show words, so they are client components (uiParts.tsx); this file stays usable on the server.
+export { PartTag, ScoreRing } from "./uiParts";
 
 export function StatBar({ label, value, color }: { label: string; value: number; color?: string }) {
   return (
@@ -214,7 +162,10 @@ export function Skeleton({ className }: { className?: string }) {
 
 export function PageSkeleton() {
   return (
-    <div className="space-y-6" aria-busy="true" aria-label="Loading">
+    <div className="space-y-6" aria-busy="true">
+      <span className="sr-only">
+        <Say area="commonUi" k="loading" />
+      </span>
       <Skeleton className="h-10 w-64" />
       <Skeleton className="h-48 w-full" />
       <div className="grid gap-4 sm:grid-cols-3">

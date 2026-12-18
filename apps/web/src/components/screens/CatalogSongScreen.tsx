@@ -20,11 +20,13 @@ import { forgetJob, hitFor, importOnce, isSearchOff, jobFor, searchHref, useSear
 import { EmptyCard } from "@/components/songs/EmptyCard";
 import { MusicScene } from "@/components/site/MusicScene";
 import { Button, LinkButton, Notice, Skeleton } from "@/components/ui";
+import { useT } from "@/lib/i18n";
+import { tr } from "@/lib/words";
 
 const JOB_POLL_MS = 1000;
 const SONG_POLL_MS = 2000;
-const IMPORT_FAILED = "We couldn't get this song ready. Please try again.";
-const GONE = "This song is no longer in your songs. Retry to get it again.";
+/** "We couldn't get this song ready", in the language on screen when it is asked for. */
+const importFailed = () => tr("catalogSong", "importFailed");
 
 /**
  * An existing song from search: imports it when needed (with progress), then offers the versions to
@@ -41,6 +43,7 @@ const permanent = (err: unknown) => err instanceof ApiError && [400, 404, 422].i
 const passing = (err: unknown) => !(err instanceof ApiError) || err.unreachable || err.status >= 500 || err.status === 429;
 
 function CatalogSong({ videoId }: { videoId: string }) {
+  const t = useT("catalogSong");
   const songs = useSongs();
   const searchOff = useSearchOff();
   const song = catalogSongFor(songs.data, videoId);
@@ -73,19 +76,19 @@ function CatalogSong({ videoId }: { videoId: string }) {
 
   const body = () => {
     if (song && status === "ready") return <Ready song={song} />;
-    if (songs.error) return <ErrorState error={songs.error} onRetry={songs.reload} title="Couldn't load your songs" />;
+    if (songs.error) return <ErrorState error={songs.error} onRetry={songs.reload} title={t("songsFailed")} />;
     if (failure || (!wanted && status === "draft") || (seen && !song && !wanted && libraryKnown)) {
-      const err = failure ?? new Error(song ? IMPORT_FAILED : GONE);
+      const err = failure ?? new Error(song ? t("importFailed") : t("gone"));
       if (isSearchOff(err))
         return (
           <EmptyCard
             art={<MusicScene height={112} disc="sm" />}
-            title="This song isn't available here"
+            title={t("notAvailable")}
             action={
               <div className="flex flex-wrap gap-2.5">
-                <LinkButton href="/app/search">Pick a song</LinkButton>
+                <LinkButton href="/app/search">{t("pickSong")}</LinkButton>
                 <LinkButton href="/app/create" variant="secondary">
-                  Create a song
+                  {t("createSong")}
                 </LinkButton>
               </div>
             }
@@ -95,10 +98,10 @@ function CatalogSong({ videoId }: { videoId: string }) {
         <ErrorState
           error={err}
           onRetry={permanent(err) ? undefined : retry}
-          title="Couldn't get this song ready"
+          title={t("readyFailed")}
           action={
             <LinkButton href={searchHref()} variant="ghost">
-              Find another song
+              {t("findAnother")}
             </LinkButton>
           }
         />
@@ -110,14 +113,14 @@ function CatalogSong({ videoId }: { videoId: string }) {
           <ImportProgress job={job} />
           {netError != null && (
             <Notice tone="warn" className="mt-5">
-              {errorMessage(netError)} Still trying…
+              {t("stillTrying", { error: errorMessage(netError) })}
             </Notice>
           )}
         </>
       );
     return (
       <div role="status" className="flex min-h-11 items-center gap-3 py-6 text-muted">
-        <Loader2 className="size-5 animate-spin text-accent" aria-hidden /> Getting the song…
+        <Loader2 className="size-5 animate-spin text-accent" aria-hidden /> {t("gettingSong")}
       </div>
     );
   };
@@ -128,7 +131,7 @@ function CatalogSong({ videoId }: { videoId: string }) {
   return (
     <div className="animate-fade-up">
       <Link href={searchHref()} className="-ml-2 inline-flex h-11 items-center gap-1.5 rounded-full px-2 text-sm font-medium text-muted transition-colors duration-150 hover:text-fg">
-        <ArrowLeft className="size-4" /> {searchOff ? "Songs" : "Search"}
+        <ArrowLeft className="size-4" /> {searchOff ? t("songs") : t("search")}
       </Link>
       <div className="mt-2 grid gap-7 lg:grid-cols-2 lg:gap-12">
         <header>
@@ -137,7 +140,7 @@ function CatalogSong({ videoId }: { videoId: string }) {
             <h1 className="mt-5 text-[2rem] leading-[1.1] font-bold tracking-[-0.03em] break-words sm:text-[2.5rem]">{title}</h1>
           ) : (
             <>
-              <h1 className="sr-only">Sing this song</h1>
+              <h1 className="sr-only">{t("singThis")}</h1>
               {!failure && <Skeleton className="mt-5 h-8 w-3/5" />}
             </>
           )}
@@ -169,7 +172,7 @@ function useImportProgress(songId: string | undefined, onFail: (err: unknown) =>
           setJob(j);
           if (j.status === "failed") {
             forgetJob(songId);
-            onFail(new Error(j.error || IMPORT_FAILED));
+            onFail(new Error(j.error || importFailed()));
             // The server puts the song back to draft.
             invalidate(keys.songs, keys.song(songId));
             return;
@@ -181,7 +184,7 @@ function useImportProgress(songId: string | undefined, onFail: (err: unknown) =>
         } else {
           const s = await api.getSong(songId);
           if (gone()) return;
-          if (s.status === "draft") onFail(new Error(IMPORT_FAILED));
+          if (s.status === "draft") onFail(new Error(importFailed()));
           cacheSong(s);
           if (s.status !== "generating") return;
         }
@@ -216,6 +219,7 @@ function useImportProgress(songId: string | undefined, onFail: (err: unknown) =>
 }
 
 function Ready({ song }: { song: Song }) {
+  const t = useT("catalogSong");
   const profile = useVoiceProfile();
   const [picked, setPicked] = useState<SingVersion["id"] | null>(null);
   const voices = song.catalog?.voices;
@@ -230,37 +234,37 @@ function Ready({ song }: { song: Song }) {
     <section>
       <Singers song={song} voices={voices} />
       <h2 id={heading} className="mb-3 text-xl font-bold tracking-[-0.02em]">
-        Which part will you sing?
+        {t("whichPart")}
       </h2>
       <VersionPicker versions={versions} value={version.id} onChange={setPicked} labelledBy={heading} />
-      {song.lines.length === 0 && <Notice className="mt-3">No synced lyrics yet. You can still sing along.</Notice>}
+      {song.lines.length === 0 && <Notice className="mt-3">{t("noSynced")}</Notice>}
       <LinkButton href={singHref(song, version.choice, version.transpose)} size="lg" className="mt-5 w-full">
-        <Mic className="size-5" /> Start singing
+        <Mic className="size-5" /> {t("startSinging")}
       </LinkButton>
       <Retime song={song} />
       {canEdit && (
         <div className="mt-8">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 id={partsHeading} className="text-xl font-bold tracking-[-0.02em]">
-              Who sings which line?
+              {t("whoSings")}
             </h2>
             {!editing && (
               <Button variant="secondary" size="sm" onClick={() => setEditing(true)}>
-                Check the lines
+                {t("checkLines")}
               </Button>
             )}
           </div>
           {voices && !voices.verified && (
             <Notice tone="warn" className="mb-3">
               {voices.expected === "duet"
-                ? "This sounds like a duet, but Melody couldn't tell whose lines are whose. Mark who sings each line, then save."
-                : "Melody guessed who sings each line. Play a line if you're not sure, fix any that are wrong, then save."}
+                ? t("duetUnsure")
+                : t("guessed")}
             </Notice>
           )}
           {editing ? (
             <PartsEditor song={song} onDone={() => setEditing(false)} />
           ) : (
-            <p className="text-sm text-muted">Each line is marked with who sings it. If any are wrong, you can fix them.</p>
+            <p className="text-sm text-muted">{t("linesMarked")}</p>
           )}
         </div>
       )}
@@ -270,18 +274,19 @@ function Ready({ song }: { song: Song }) {
 
 /** Who sings the song: the singers' names, or "Duet" / "Male singer" / "Female singer", and whether it is checked. */
 function Singers({ song, voices }: { song: Song; voices?: CatalogVoices }) {
+  const t = useT("catalogSong");
   // A duet whose lines aren't split yet is still a duet.
   const kind = voices?.expected ?? voices?.kind ?? (song.isDuet ? "duet" : soloSinger(song));
   const names = voices?.singers ?? [];
-  const who = names.length ? names.join(" & ") : kind === "duet" ? "Duet" : kind === "male" ? "Male singer" : "Female singer";
-  const what = kind === "duet" ? "Duet" : "Solo";
+  const who = names.length ? names.join(" & ") : kind === "duet" ? t("duet") : kind === "male" ? t("maleSinger") : t("femaleSinger");
+  const what = kind === "duet" ? t("duet") : t("solo");
   return (
     <p className="mb-5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px]">
       <span className="font-semibold">{who}</span>
       {names.length > 0 && <span className="text-muted">· {what}</span>}
       {voices?.verified && (
         <span className="inline-flex items-center gap-1 text-sm font-medium text-success">
-          <BadgeCheck className="size-4" aria-hidden /> Checked
+          <BadgeCheck className="size-4" aria-hidden /> {t("checked")}
         </span>
       )}
     </p>

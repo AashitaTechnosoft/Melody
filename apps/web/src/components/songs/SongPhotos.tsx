@@ -7,6 +7,7 @@ import { api, mediaUrl } from "@/lib/api";
 import { cacheSong } from "@/lib/data";
 import { InlineError } from "@/components/ApiState";
 import { cx } from "@/components/ui";
+import { useT } from "@/lib/i18n";
 
 /** The photo behind a song's lyrics, as a URL the page can load; null when it has none. */
 export function backgroundOf(song: Song): string | null {
@@ -37,6 +38,7 @@ export function PhotoBackdrop({ url, className, children }: { url: string | null
 
 /** Behind the lyrics: one of the song's photos, or none. Saved at once. */
 export function BackgroundPicker({ song }: { song: Song }) {
+  const t = useT("songParts");
   const [saving, setSaving] = useState<string | null | undefined>(undefined);
   const [error, setError] = useState<unknown>(null);
   const list = song.photos?.list ?? [];
@@ -82,13 +84,13 @@ export function BackgroundPicker({ song }: { song: Song }) {
     <div className="mb-4">
       <div className="flex flex-wrap items-center gap-2">
         <span id="song-behind" className="mr-1 text-[13px] font-semibold text-muted">
-          Photo behind the lyrics
+          {t("photoBehind")}
         </span>
         <div role="radiogroup" aria-labelledby="song-behind" className="flex flex-wrap gap-1.5">
-          {choice(null, "No photo", <span className="text-[11px] font-semibold">None</span>)}
+          {choice(null, t("noPhoto"), <span className="text-[11px] font-semibold">{t("none")}</span>)}
           {list.map((p, i) =>
             // eslint-disable-next-line @next/next/no-img-element -- a stored photo, shown as it is
-            choice(p.id, `Photo ${i + 1}`, <img src={mediaUrl(p.url)} alt="" className="size-full rounded-[8px] object-cover" />),
+            choice(p.id, t("photoN", { n: i + 1 }), <img src={mediaUrl(p.url)} alt="" className="size-full rounded-[8px] object-cover" />),
           )}
         </div>
       </div>

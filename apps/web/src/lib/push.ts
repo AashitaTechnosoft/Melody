@@ -7,6 +7,7 @@
 import { useSyncExternalStore } from "react";
 import { api } from "./api";
 import { isIos, isStandalone } from "./install";
+import { tr } from "./words";
 
 /**
  * - `unsupported`: this browser can't get notifications
@@ -116,7 +117,7 @@ async function subscribeAndSave(): Promise<void> {
     } catch (err) {
       // The browser's own words ("Registration failed - push service error") mean nothing to people.
       console.warn("[push] subscribe failed:", err);
-      throw new Error("This browser couldn't turn on notifications. Check that notifications are allowed for this site (in Brave, turn on Google services for push messaging), then try again.");
+      throw new Error(tr("pwaNotify", "subscribeFailed"));
     }
   }
   await api.savePushSubscription(sub.toJSON());
@@ -124,11 +125,7 @@ async function subscribeAndSave(): Promise<void> {
 
 export class PushBlockedError extends Error {
   constructor(readonly permission: NotificationPermission) {
-    super(
-      permission === "denied"
-        ? "Notifications are blocked for this site. Allow them in your browser's site settings, then try again."
-        : "Notifications weren't allowed. Tap again and choose Allow.",
-    );
+    super(permission === "denied" ? tr("pwaNotify", "blocked") : tr("pwaNotify", "notAllowed"));
   }
 }
 
@@ -137,7 +134,7 @@ export class PushBlockedError extends Error {
  * Throws PushBlockedError when the person says no, or an ApiError.
  */
 export async function enablePush(): Promise<void> {
-  if (!pushSupported()) throw new Error("This browser can't show notifications.");
+  if (!pushSupported()) throw new Error(tr("pwaNotify", "cantShow"));
   // First, before anything else is awaited, so the tap still counts.
   const permission = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
   if (permission !== "granted") {

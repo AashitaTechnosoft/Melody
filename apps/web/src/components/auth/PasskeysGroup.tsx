@@ -6,11 +6,14 @@ import { api, type PasskeyInfo } from "@/lib/api";
 import { createPasskey, passkeyError, passkeysSupported } from "@/lib/passkeys";
 import { InlineError } from "@/components/ApiState";
 import { ButtonRow, Group, Row } from "@/components/voice/Group";
+import { useT } from "@/lib/i18n";
+import { currentLang } from "@/lib/words";
 
-const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+const day = (iso: string) => new Date(iso).toLocaleDateString(currentLang() === "en" ? "en-GB" : currentLang(), { day: "numeric", month: "short", year: "numeric" });
 
 /** Settings: sign in with a fingerprint, face or screen lock instead of the password. */
 export function PasskeysGroup() {
+  const t = useT("passkeys");
   const [supported, setSupported] = useState(false);
   const [list, setList] = useState<PasskeyInfo[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -35,7 +38,7 @@ export function PasskeysGroup() {
     try {
       await createPasskey();
       await load();
-      setMessage("Passkey added. Next time, sign in with your fingerprint or face.");
+      setMessage(t("added"));
     } catch (err) {
       setMessage(passkeyError(err));
     } finally {
@@ -59,21 +62,21 @@ export function PasskeysGroup() {
 
   return (
     <Group
-      title="Fingerprint and passkeys"
-      note={message ?? "Sign in with your fingerprint, face or screen lock. Your phone or computer keeps the passkey; we never see your fingerprint."}
+      title={t("title")}
+      note={message ?? t("note")}
     >
       {list?.map((p, i) => (
         <Row
           key={p.id}
           icon={KeyRound}
-          title={`Passkey ${i + 1}`}
-          sub={`Added ${day(p.createdAt)}${p.lastUsedAt ? ` · last used ${day(p.lastUsedAt)}` : ""}`}
+          title={t("passkeyN", { n: i + 1 })}
+          sub={p.lastUsedAt ? t("addedUsed", { date: day(p.createdAt), used: day(p.lastUsedAt) }) : t("addedOn", { date: day(p.createdAt) })}
           trailing={
             <button
               type="button"
               onClick={() => remove(p.id)}
               disabled={!!busy}
-              aria-label={`Remove passkey ${i + 1}`}
+              aria-label={t("remove", { n: i + 1 })}
               className="grid size-10 place-items-center rounded-full text-muted transition-colors hover:bg-danger/[0.08] hover:text-danger disabled:opacity-50"
             >
               {busy === p.id ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Trash2 className="size-4" aria-hidden />}
@@ -84,8 +87,8 @@ export function PasskeysGroup() {
       {supported && (
         <ButtonRow
           icon={Fingerprint}
-          title={list?.length ? "Add another passkey" : "Add a passkey"}
-          sub={list?.length ? undefined : "Sign in without typing your password"}
+          title={list?.length ? t("addAnother") : t("addOne")}
+          sub={list?.length ? undefined : t("addSub")}
           disabled={!!busy}
           trailing={busy === "add" ? <Loader2 className="size-4 animate-spin text-muted" /> : undefined}
           onClick={add}

@@ -1,6 +1,6 @@
 /** Zod request schemas. Shapes mirror the @songmate/shared types so clients can send them as-is. */
 import { z } from 'zod';
-import { BLEND_MAX, cleanStyleText, DEDICATION_LIMITS, LYRIC_BACKS, LYRIC_EFFECTS, LYRIC_MARK_LIMITS, LYRIC_PLACES, LYRIC_SIZES, VIDEO_TEXT_COLOR_KEYS, GENRES, INSTRUMENTS, LANGUAGES, MOODS, PASTE_LIMITS, PHOTO_LIMITS, RHYTHMS, SHAYARI_LANGUAGES, SHAYARI_LIMITS, SHAYARI_STYLES, SHAYARI_THEMES, STYLE_TEXT_MAX } from './shared.ts';
+import { BLEND_MAX, cleanStyleText, DEDICATION_LIMITS, INSTRUCTIONS_MAX, LYRIC_BACKS, LYRIC_EFFECTS, LYRIC_MARK_LIMITS, LYRIC_PLACES, LYRIC_SIZES, VIDEO_TEXT_COLOR_KEYS, GENRES, INSTRUMENTS, LANGUAGES, MOODS, PASTE_LIMITS, PHOTO_LIMITS, PHOTO_RETURNS_MAX, RHYTHMS, SHAYARI_LANGUAGES, SHAYARI_LIMITS, SHAYARI_STYLES, SHAYARI_THEMES, STYLE_TEXT_MAX, VIDEO_TURNS_MAX } from './shared.ts';
 import type { AddSongPhotosInput, ArchivedFilter, CreateSongInput, MakePhotoVideoInput, PitchSample, SaveShayariInput, SongLyrics, SuggestLyricsInput, SuggestShayariInput, VideoTextColor, VoiceProfile, WriteFromPhotosInput } from './shared.ts';
 
 type WriteFromPhotosLanguage = NonNullable<WriteFromPhotosInput['language']>;
@@ -28,6 +28,7 @@ export const LyricDraftLineSchema = z.object({
   section: SectionKindSchema,
   text: z.string().trim().min(1).max(200),
   part: PartSchema,
+  spoken: z.boolean().optional(),
 });
 
 export const SongLyricsSchema = z.object({
@@ -62,6 +63,13 @@ export const CreateSongInputSchema = z.object({
   rhythm: z.enum(RHYTHMS).default('auto'),
   light: z.boolean().default(false),
   lyrics: SongLyricsSchema.optional(),
+  lyricsLocked: z.boolean().optional(),
+  /** Instructions written in with the lyrics (TidyLyricsResult.instructions); left out when blank. */
+  instructions: z
+    .string()
+    .max(INSTRUCTIONS_MAX, `Song instructions can be at most ${INSTRUCTIONS_MAX} characters.`)
+    .optional()
+    .transform((t) => t?.trim() || undefined),
   instruments: z.array(z.enum(INSTRUMENTS)).max(8).default([]),
   ownVoice: z.boolean().default(false),
   /** The style in the person's own words, on one line; left out when blank. */
@@ -168,7 +176,10 @@ export const MakePhotoVideoBodySchema = z.object({
   touchUp: z.boolean().optional(),
   motion: z.enum(['zoom', 'pan', 'still', 'animate']).optional(),
   transition: z.enum(['flash', 'fade', 'slide', 'cut']).optional(),
-  transitions: z.array(z.enum(['flash', 'fade', 'slide', 'cut'])).max(PHOTO_LIMITS.videoMax - 1).optional(),
+  transitions: z.array(z.enum(['flash', 'fade', 'slide', 'cut'])).max(VIDEO_TURNS_MAX - 1).optional(),
+  opening: z.array(PhotoIdSchema).max(PHOTO_LIMITS.videoMax).optional(),
+  closing: z.array(PhotoIdSchema).max(PHOTO_LIMITS.videoMax).optional(),
+  returns: z.number().int().min(0).max(PHOTO_RETURNS_MAX).optional(),
   font: z.enum(['sans', 'serif']).optional(),
   textColor: TextColorSchema.optional(),
   lyricEffect: z.enum(LYRIC_EFFECTS).optional(),
@@ -325,9 +336,11 @@ export const UpdateSongBodySchema = z.object({
   light: z.boolean().optional(),
   instruments: z.array(z.enum(INSTRUMENTS)).max(8).optional(),
   ownVoice: z.boolean().optional(),
+  /** Locking or unlocking the person's own words (Song.lyricsLocked). */
+  lyricsLocked: z.boolean().optional(),
   coverGradient: z.tuple([z.string().max(100), z.string().max(100)]).optional(),
   lines: z
-    .array(z.object({ section: SectionKindSchema, text: z.string().trim().min(1).max(200), part: PartSchema }))
+    .array(LyricDraftLineSchema)
     .min(1)
     .max(80)
     .optional(),

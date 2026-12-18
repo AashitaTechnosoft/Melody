@@ -4,10 +4,12 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Loader2, type LucideIcon } from "lucide-react";
 import { InlineError } from "@/components/ApiState";
 import { Button } from "@/components/ui";
+import { useT } from "@/lib/i18n";
 import { ButtonRow } from "./Group";
 
 /** A destructive row that asks first, in place. `onConfirm` may throw: the error is shown and the question stays. */
 export function ConfirmRow({ icon, title, question, confirmLabel, onConfirm }: { icon: LucideIcon; title: string; question: ReactNode; confirmLabel: string; onConfirm: () => unknown }) {
+  const t = useT("voiceParts");
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -69,7 +71,7 @@ export function ConfirmRow({ icon, title, question, confirmLabel, onConfirm }: {
             setError(null);
           }}
         >
-          Cancel
+          {t("cancel")}
         </Button>
       </div>
     </div>

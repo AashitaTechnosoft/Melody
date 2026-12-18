@@ -5,7 +5,9 @@ import { Pause, Play, SlidersHorizontal, Star, X } from "lucide-react";
 import { BLEND_MAX, type Genre, type Mood } from "@songmate/shared";
 import { useStyleSamples } from "@/lib/data";
 import { count, LIMITS } from "@/lib/lyrics";
-import { cap, GENRE_LABEL } from "@/lib/songs";
+import { GENRE_LABEL, languageLabel, moodLabel } from "@/lib/songs";
+import { useT } from "@/lib/i18n";
+import { tr } from "@/lib/words";
 import { cx } from "@/components/ui";
 import { StyleSheet } from "./StyleSheet";
 import { suggestStyles, SUGGESTED, useStylePrefs } from "./styles";
@@ -16,6 +18,7 @@ export const STYLE_BOX_ID = "style-box";
 
 /** A style as a chip; with a sample in this mood it has a play button too. */
 function StyleChip({ genre, on, pinned, url, mood, player, onPick }: { genre: Genre; on: boolean; pinned?: boolean; url?: string; mood: Mood; player: SamplePlayer; onPick: () => void }) {
+  const t = useT("createStyle");
   return (
     <span className={cx("inline-flex min-h-11 items-center rounded-full transition-colors duration-150", on ? "bg-accent/[0.12] text-accent" : "bg-fg/[0.06] text-fg hover:bg-fg/[0.1]")}>
       <button
@@ -30,7 +33,7 @@ function StyleChip({ genre, on, pinned, url, mood, player, onPick }: { genre: Ge
       {url && (
         <button
           type="button"
-          aria-label={`${player.playing === url ? "Stop" : "Play"} ${GENRE_LABEL[genre]} sample, ${mood}`}
+          aria-label={t(player.playing === url ? "stopSample" : "playSample", { style: GENRE_LABEL[genre], mood: moodLabel(mood) })}
           onClick={() => player.toggle(url)}
           className={cx("mr-0.5 inline-flex size-10 shrink-0 items-center justify-center rounded-full", on ? "hover:bg-accent/[0.12]" : "text-muted hover:bg-fg/[0.08] hover:text-fg")}
         >
@@ -43,6 +46,7 @@ function StyleChip({ genre, on, pinned, url, mood, player, onPick }: { genre: Ge
 
 /** The style in the person's own words: added to the music prompt after the chosen style. */
 function StyleBox({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const t = useT("createStyle");
   const max = LIMITS.styleMax;
   return (
     <div>
@@ -52,8 +56,8 @@ function StyleBox({ value, onChange }: { value: string; onChange: (v: string) =>
           value={value}
           maxLength={max}
           onChange={(e) => onChange(e.target.value.slice(0, max))}
-          aria-label="Describe the style"
-          placeholder="Describe it, e.g. 90s Bollywood, soft tabla"
+          aria-label={t("describeStyle")}
+          placeholder={t("stylePlaceholder")}
           autoComplete="off"
           enterKeyHint="done"
           className={cx("block h-13 w-full rounded-2xl bg-card pl-4 text-base placeholder:text-faint", value ? "pr-12" : "pr-4")}
@@ -61,7 +65,7 @@ function StyleBox({ value, onChange }: { value: string; onChange: (v: string) =>
         {value && (
           <button
             type="button"
-            aria-label="Clear the style description"
+            aria-label={t("clearStyle")}
             onClick={() => {
               onChange("");
               document.getElementById(STYLE_BOX_ID)?.focus();
@@ -94,14 +98,15 @@ export function pickStyle(form: Pick<CreateForm, "genre" | "blendGenres">, g: Ge
 }
 
 /** "Pop", "Pop with Sufi rock", "Pop with Sufi rock and Thumri". */
-const chosenWords = (chosen: Genre[]) =>
-  chosen.length < 2 ? GENRE_LABEL[chosen[0]] : `${GENRE_LABEL[chosen[0]]} with ${chosen.slice(1).map((g) => GENRE_LABEL[g]).join(" and ")}`;
+const chosenWords = ([a, b, c]: Genre[]) =>
+  !b ? GENRE_LABEL[a] : !c ? tr("createStyle", "chosenTwo", { a: GENRE_LABEL[a], b: GENRE_LABEL[b] }) : tr("createStyle", "chosenThree", { a: GENRE_LABEL[a], b: GENRE_LABEL[b], c: GENRE_LABEL[c] });
 
 /**
  * "Style": the person's words for it, their pinned styles, and six suggested for the mood and language.
  * More than one can be picked (pickStyle). "All styles · customize" opens every style, to play, pin or hide.
  */
 export function StyleChooser({ form, onChange }: { form: CreateForm; onChange: (p: Partial<CreateForm>) => void }) {
+  const t = useT("createStyle");
   const samples = useStyleSamples().data;
   const prefs = useStylePrefs();
   const player = useSamplePlayer();
@@ -131,7 +136,7 @@ export function StyleChooser({ form, onChange }: { form: CreateForm; onChange: (
       {player.element}
       <div className="mb-2.5 flex items-center justify-between gap-3">
         <h3 id="style-title" className="text-[15px] font-semibold">
-          Style
+          {t("style")}
         </h3>
         <button
           type="button"
@@ -140,14 +145,14 @@ export function StyleChooser({ form, onChange }: { form: CreateForm; onChange: (
           className="-mr-2 inline-flex min-h-11 items-center gap-1.5 rounded-full px-2 text-[15px] font-semibold text-accent hover:bg-fg/[0.05]"
         >
           <SlidersHorizontal className="size-4" aria-hidden />
-          All styles · customize
+          {t("allStylesCustomize")}
         </button>
       </div>
       <StyleBox value={form.styleText} onChange={(styleText) => onChange({ styleText })} />
       {pinned.length > 0 && (
         <>
-          <p className="mt-4 mb-2 text-[13px] text-muted">Your styles</p>
-          <div role="group" aria-label="Your styles" className="flex flex-wrap gap-2">
+          <p className="mt-4 mb-2 text-[13px] text-muted">{t("yourStyles")}</p>
+          <div role="group" aria-label={t("yourStyles")} className="flex flex-wrap gap-2">
             {pinned.map((g) => (
               <StyleChip key={g} genre={g} on={chosen.includes(g)} pinned url={samples?.[g]?.[mood]} mood={mood} player={player} onPick={() => pick(g)} />
             ))}
@@ -155,23 +160,23 @@ export function StyleChooser({ form, onChange }: { form: CreateForm; onChange: (
         </>
       )}
       <p className="mt-4 mb-2 text-[13px] text-muted">
-        Suggested for {cap(mood)} · {cap(language)}
+        {t("suggestedFor", { mood: moodLabel(mood), language: languageLabel(language) })}
       </p>
-      <div role="group" aria-label="Suggested styles" className="flex flex-wrap gap-2">
+      <div role="group" aria-label={t("suggestedStyles")} className="flex flex-wrap gap-2">
         {shown.map((g) => (
           <StyleChip key={g} genre={g} on={chosen.includes(g)} url={samples?.[g]?.[mood]} mood={mood} player={player} onPick={() => pick(g)} />
         ))}
       </div>
       <p role="status" className={cx("mt-2.5 text-[13px]", full ? "font-semibold text-warning" : "text-muted")}>
         {full
-          ? `Up to ${BLEND_MAX + 1} styles. Tap one to take it off first.`
+          ? t("blendFull", { count: BLEND_MAX + 1 })
           : chosen.length > 1
-            ? `${chosenWords(chosen)}. ${GENRE_LABEL[genre]} leads.`
-            : `Tap more to mix up to ${BLEND_MAX + 1} styles.`}
+            ? t("leads", { chosen: chosenWords(chosen), main: GENRE_LABEL[genre] })
+            : t("tapMore", { count: BLEND_MAX + 1 })}
       </p>
       {failed && (
         <p role="status" className="mt-2 text-[13px] text-muted">
-          That sample couldn&apos;t play. Try again soon.
+          {t("sampleFailed")}
         </p>
       )}
       {open && <StyleSheet chosen={chosen} full={full} mood={mood} samples={samples} player={player} onPick={pick} onClose={() => setOpen(false)} />}

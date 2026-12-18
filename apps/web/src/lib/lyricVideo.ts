@@ -2,6 +2,7 @@
 
 import { wordProgress, wordTimings, type Song, type WordTiming } from "@songmate/shared";
 import { groupSections } from "@/lib/songs";
+import { tr } from "@/lib/words";
 import { drawPictureBase, makeCanvas, pictureFileName, pictureFontReady, PICTURE_SHAPES, writeLine, type PictureBase, type PictureSpec } from "@/lib/lyricPicture";
 import { colorOf, drawRow, rowWidth, wrapRich, type Box, type Place, type RichLine, type Row } from "@/lib/pictureText";
 
@@ -195,14 +196,14 @@ export async function makeLyricVideo(
   spec: PictureSpec,
   { signal, onProgress }: { signal: AbortSignal; onProgress: (done: number) => void },
 ): Promise<File> {
-  if (!song.audio?.full) throw new LyricVideoError("This song has no music yet.");
-  if (typeof VideoEncoder === "undefined") throw new LyricVideoError("This browser can't make videos. Try the latest Chrome or Safari.");
+  if (!song.audio?.full) throw new LyricVideoError(tr("makeLib", "videoNoMusic"));
+  if (typeof VideoEncoder === "undefined") throw new LyricVideoError(tr("makeLib", "videoCantMake"));
 
   const { AudioBufferSource, BufferTarget, canEncodeAudio, canEncodeVideo, CanvasSource, Mp4OutputFormat, Output, Quality } = await import("mediabunny");
   const { w, h } = PICTURE_SHAPES[spec.shape];
   const size = { width: Math.round(w * SCALE), height: Math.round(h * SCALE) };
   const video = { codec: "avc" as const, quality: new Quality({ bitrate: VIDEO_BITRATE }) };
-  if (!(await canEncodeVideo("avc", { ...size, quality: video.quality }))) throw new LyricVideoError("This browser can't make videos. Try the latest Chrome or Safari.");
+  if (!(await canEncodeVideo("avc", { ...size, quality: video.quality }))) throw new LyricVideoError(tr("makeLib", "videoCantMake"));
   const audio = { codec: "aac" as const, quality: new Quality({ bitrate: AUDIO_BITRATE }) };
   const stereo = { numberOfChannels: 2, sampleRate: SAMPLE_RATE };
   // Firefox and older iPhones have no AAC of their own.
@@ -217,7 +218,7 @@ export async function makeLyricVideo(
     music = await ctx.decodeAudioData(await res.arrayBuffer());
   } catch (err) {
     if (signal.aborted) throw err;
-    throw new LyricVideoError("The song could not be loaded. Check your connection and try again.");
+    throw new LyricVideoError(tr("makeLib", "videoCantLoad"));
   }
 
   // Hindi letters drawn before their font has loaded would come out in another one.

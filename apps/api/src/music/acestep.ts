@@ -13,7 +13,7 @@
  *  - LoRAs are loaded for the whole server, not per task: see style-lora.ts.
  */
 import { randomInt } from 'node:crypto';
-import { cleanBlendGenres, cleanStyleText, isHighEnergy, relayoutSong, songBpm, syllableCount } from '../shared.ts';
+import { cleanBlendGenres, cleanStyleText, isHighEnergy, relayoutSong, respell, songBpm, songDirections, syllableCount } from '../shared.ts';
 import type { Genre, Instrument, Language, Mood, Rhythm, Song } from '../shared.ts';
 import type { AudioStorage } from '../storage/storage.ts';
 import type { GenerateOptions, GeneratedAudio, GeneratedSong, GenerationProgress, MusicProvider } from './provider.ts';
@@ -374,9 +374,31 @@ export function caption(song: Song): string {
     genreWords(song.genre).vocal,
     `${driving ? (DRIVING_MOOD[song.mood] ?? song.mood) : song.mood} mood`,
     song.isDuet && 'male and female duet vocals, alternating lines',
+    spokenCaption(song),
     cleanStyleText(song.styleText),
+    ...instructionsCaption(song),
   ];
   return `${parts.filter(Boolean).join(', ')}${lang}`;
+}
+
+/**
+ * What the person's own instructions ask (Song.instructions, songDirections): the voice when it is one, the
+ * lines to sing with feeling, and their notes on the arrangement in their words, last so the genre leads.
+ */
+export function instructionsCaption(song: Pick<Song, 'instructions' | 'isDuet'>): string[] {
+  if (!song.instructions) return [];
+  const d = songDirections(song.instructions);
+  return [
+    !song.isDuet && d.voice && `${d.voice} lead vocal`,
+    ...d.emphasis.slice(0, 2).map((e) => `special emotional emphasis on the line "${e.replace(/["<>]/g, '')}"`),
+    d.music,
+  ].filter((p): p is string => !!p);
+}
+
+/** "spoken word intro over soft music" when some of the lyrics are said, not sung. */
+function spokenCaption(song: Song): string {
+  const kinds = [...new Set(song.lines.filter((l) => l.spoken).map((l) => (l.section === 'intro' || l.section === 'outro' ? l.section : 'passage')))];
+  return kinds.length ? `spoken word ${listWords(kinds)} over soft music, talking not singing` : '';
 }
 
 /** ACE-Step time signature for the song, or undefined to let the model choose (rupak). */
@@ -390,7 +412,7 @@ export const ACESTEP_LYRICS_MAX = 4096;
 
 /**
  * Lyrics in ACE-Step's structure-tag format: one `[Section]` tag per run of lines, with the
- * singer in the tag for duets (e.g. `[Verse 1 - male]`). A long duet whose voices change every
+ * singer in the tag for duets (e.g. `[Verse 1 - male]`) and spoken lines marked (`[Intro - spoken word]`). A long duet whose voices change every
  * line or two would pass ACE-Step's 4,096 characters, so it gets section tags only.
  */
 export function lyricsText(song: Song): string {
@@ -399,20 +421,22 @@ export function lyricsText(song: Song): string {
 }
 
 function taggedLyrics(song: Song, withSingers: boolean): string {
+  // Names written as they should sound (Song.instructions): only in the text the model is given.
+  const { pronounce } = songDirections(song.instructions);
   const out: string[] = [];
   const counts: Record<string, number> = {};
   let prevKey = '';
   for (const [i, l] of song.lines.entries()) {
-    const key = `${l.section}|${withSingers ? l.part : ''}`;
+    const key = `${l.section}|${withSingers ? l.part : ''}|${l.spoken ? 'spoken' : ''}`;
     if (key !== prevKey) {
       if (l.section !== song.lines[i - 1]?.section) counts[l.section] = (counts[l.section] ?? 0) + 1;
       const n = l.section === 'verse' ? ` ${counts[l.section]}` : '';
-      const who = withSingers ? ` - ${l.part === 'both' ? 'male and female' : l.part}` : '';
+      const marks = [l.spoken && 'spoken word', withSingers && (l.part === 'both' ? 'male and female' : l.part)].filter(Boolean);
       if (out.length) out.push('');
-      out.push(`[${SECTION_TAG[l.section]}${n}${who}]`);
+      out.push(`[${SECTION_TAG[l.section]}${n}${marks.length ? ` - ${marks.join(', ')}` : ''}]`);
       prevKey = key;
     }
-    out.push(...singableLines(l.text));
+    out.push(...singableLines(respell(l.text, pronounce)));
   }
   return out.join('\n');
 }
@@ -509,10 +533,20 @@ const WORDS_SUNG_DEFAULT = 0.75;
 /** How well a take was sung, 0..1: by its words when Whisper wrote them down, else by its lines. */
 const takeScore = (t: Take) => t.words ?? t.heard;
 
+/**
+ * How much more of the words a take of locked lyrics (Song.lyricsLocked, the person's exact words) must be
+ * heard to sing: English 95%, Hindi, Hinglish and Punjabi 80%, the top of what takes sung through came to.
+ */
+export const LOCKED_RAISE = 0.05;
+/** Locked lyrics get at least this many takes, so a take that left words out is sung again. */
+export const LOCKED_MIN_TAKES = 2;
+
 /** Whether a take was sung well enough to keep without another; a take nobody could judge is. */
-export function wellSung(t: Pick<Take, 'heard' | 'words'>, language: Language): boolean {
-  if (t.words !== undefined) return t.words >= (WORDS_SUNG_SHARE[language] ?? WORDS_SUNG_DEFAULT);
-  return t.heard === undefined || t.heard >= WELL_SUNG_SHARE;
+export function wellSung(t: Pick<Take, 'heard' | 'words'>, language: Language, locked = false): boolean {
+  // In whole percents, so 0.9 + 0.05 is 0.95.
+  const bar = (share: number) => Math.min(97, Math.round((share + (locked ? LOCKED_RAISE : 0)) * 100)) / 100;
+  if (t.words !== undefined) return t.words >= bar(WORDS_SUNG_SHARE[language] ?? WORDS_SUNG_DEFAULT);
+  return t.heard === undefined || t.heard >= bar(WELL_SUNG_SHARE);
 }
 
 const describeTake = (t: Take) =>
@@ -586,9 +620,9 @@ export class AceStepMusicProvider implements MusicProvider {
 
     let take = await this.take(song, planned, params, FIRST_TAKE, report);
     let lastBand = FIRST_TAKE;
-    const maxTakes = Math.min(MAX_TAKES, Math.max(1, this.opts.maxTakes ?? DEFAULT_TAKES));
+    const maxTakes = Math.min(MAX_TAKES, Math.max(song.lyricsLocked ? LOCKED_MIN_TAKES : 1, this.opts.maxTakes ?? DEFAULT_TAKES));
     for (const band of MORE_TAKES.slice(0, maxTakes - 1)) {
-      if (wellSung(take, song.language)) break;
+      if (wellSung(take, song.language, song.lyricsLocked)) break;
       // Poorly sung: another take with another seed, and the best heard is kept.
       console.warn(`[acestep] only ${describeTake(take)}; singing it once more.`);
       lastBand = band;

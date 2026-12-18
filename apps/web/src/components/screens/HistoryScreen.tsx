@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Archive, ArchiveRestore, ArrowLeft, ChevronDown, Feather, History, Lightbulb, Loader2, Music } from "lucide-react";
-import type { Generation, Shayari, Song } from "@songmate/shared";
+import type { AppKey, Generation, Shayari, Song } from "@songmate/shared";
 import { api, errorMessage, isApiError } from "@/lib/api";
 import { archiveShayari, archiveSong, useArchivedShayaris, useArchivedSongs, useShayaris } from "@/lib/data";
 import { ShayariTile } from "@/components/screens/ShayariListScreen";
@@ -18,6 +18,7 @@ import { ListGroup, ListSkeleton } from "@/components/songs/SongRows";
 import { relativeDate, songTarget } from "@/components/songs/songTarget";
 import { IdeaHistory } from "@/components/history/IdeaHistory";
 import { Badge, Button, Card, EmptyState, LinkButton, PageHeader, Segmented, cx } from "@/components/ui";
+import { useT } from "@/lib/i18n";
 
 export type HistoryKind = Generation["kind"];
 /** "ideas" is only on song history: what was written on Create but not sent. */
@@ -25,10 +26,11 @@ export type HistoryView = "recent" | "ideas" | "archived";
 type Kind = HistoryKind;
 type View = HistoryView;
 
-/** Each kind's history is its own page, reached from where that kind is made. */
-const PAGE: Record<Kind, { title: string; sub: string; back: { href: string; label: string } }> = {
-  lyrics: { title: "Song history", sub: "Every song you asked for: what you wrote, and what came back.", back: { href: "/app/create", label: "Create" } },
-  shayari: { title: "Shayari history", sub: "The shayari you made, and every one you asked for.", back: { href: "/app/create/shayari", label: "Shayari" } },
+type Word = AppKey<"historyScreen">;
+/** Each kind's history is its own page, reached from where that kind is made (words: keys in the historyScreen area). */
+const PAGE: Record<Kind, { title: Word; sub: Word; back: { href: string; label: Word } }> = {
+  lyrics: { title: "lyricsTitle", sub: "lyricsSub", back: { href: "/app/create", label: "backCreate" } },
+  shayari: { title: "shayariTitle", sub: "shayariSub", back: { href: "/app/create/shayari", label: "backShayari" } },
 };
 
 const KIND_ICON = { lyrics: Music, shayari: Feather } as const;
@@ -41,14 +43,16 @@ function outputsOf(g: Generation) {
     : { lyrics: [], shayari: list.flatMap((o) => asShayari(o) ?? []) };
 }
 
-function titleOf(g: Generation): string {
+/** The first title that came back, else the thought, else `fallback`. */
+function titleOf(g: Generation, fallback: string): string {
   const out = outputsOf(g);
   const first = (out.lyrics[0]?.title || out.shayari[0]?.title || "").trim();
-  return first || describePrompt(g.kind, g.prompt).thoughts || (g.kind === "lyrics" ? "Song lyrics" : "Shayari");
+  return first || describePrompt(g.kind, g.prompt).thoughts || fallback;
 }
 
 /** The songs or the shayari asked of the AI: what was written, what came back. Archived ones on their own tab. */
 export function HistoryScreen({ kind, view: firstView }: { kind: Kind; view?: View }) {
+  const t = useT("historyScreen");
   const [view, setView] = useState<View>(kind === "shayari" && firstView === "ideas" ? "recent" : (firstView ?? "recent"));
   const archived = view === "archived";
   const h = useHistory(kind, archived ? "only" : undefined);
@@ -63,7 +67,7 @@ export function HistoryScreen({ kind, view: firstView }: { kind: Kind; view?: Vi
       await api.archiveGeneration(g.id, to);
       h.remove(g.id);
       setNote({
-        text: to ? "Moved to Archived." : "Back in your history.",
+        text: to ? t("movedToArchived") : t("backInHistory"),
         undo: () => {
           setNote(null);
           void api.archiveGeneration(g.id, !to).then(
@@ -90,19 +94,19 @@ export function HistoryScreen({ kind, view: firstView }: { kind: Kind; view?: Vi
   return (
     <div className="mx-auto max-w-4xl animate-fade-up">
       <Link href={PAGE[kind].back.href} className="-mt-2 mb-4 inline-flex min-h-11 items-center gap-1.5 rounded-full text-sm font-medium text-muted transition-colors duration-150 hover:text-fg">
-        <ArrowLeft className="size-4" aria-hidden /> {PAGE[kind].back.label}
+        <ArrowLeft className="size-4" aria-hidden /> {t(PAGE[kind].back.label)}
       </Link>
-      <PageHeader title={PAGE[kind].title} sub={PAGE[kind].sub} />
+      <PageHeader title={t(PAGE[kind].title)} sub={t(PAGE[kind].sub)} />
 
       <div className="mb-5 max-w-sm">
         <Segmented
-          label="Which history"
+          label={t("whichHistory")}
           value={view}
           onChange={switchView}
           options={[
-            { value: "recent", label: "History" },
-            ...(kind === "lyrics" ? [{ value: "ideas" as const, label: "Ideas", icon: <Lightbulb className="size-4" aria-hidden /> }] : []),
-            { value: "archived", label: "Archived", icon: <Archive className="size-4" aria-hidden /> },
+            { value: "recent", label: t("tabHistory") },
+            ...(kind === "lyrics" ? [{ value: "ideas" as const, label: t("tabIdeas"), icon: <Lightbulb className="size-4" aria-hidden /> }] : []),
+            { value: "archived", label: t("archived"), icon: <Archive className="size-4" aria-hidden /> },
           ]}
         />
       </div>
@@ -117,7 +121,7 @@ export function HistoryScreen({ kind, view: firstView }: { kind: Kind; view?: Vi
             {note.text}
             {note.undo && (
               <button type="button" onClick={note.undo} className="inline-flex min-h-9 items-center font-semibold text-accent hover:underline">
-                Undo
+                {t("undo")}
               </button>
             )}
           </p>
@@ -128,28 +132,28 @@ export function HistoryScreen({ kind, view: firstView }: { kind: Kind; view?: Vi
       {archived && <ArchivedItems kind={kind} />}
       {kind === "shayari" && !archived && <MadeShayari />}
 
-      {archived && <h2 className="mt-8 mb-3 text-[15px] font-semibold">Archived prompts</h2>}
+      {archived && <h2 className="mt-8 mb-3 text-[15px] font-semibold">{t("archivedPrompts")}</h2>}
 
       {h.loading ? (
         <ListSkeleton />
       ) : signInNeeded ? (
         <EmptyState
           icon={<History className="size-6" />}
-          title="Sign in to keep a history"
-          body="Your history is kept with your account."
-          action={<LinkButton href="/signin">Sign in</LinkButton>}
+          title={t("signInTitle")}
+          body={t("signInBody")}
+          action={<LinkButton href="/signin">{t("signIn")}</LinkButton>}
         />
       ) : h.error ? (
-        <ErrorState error={h.error} onRetry={h.reload} title="Couldn't load your history" />
+        <ErrorState error={h.error} onRetry={h.reload} title={t("loadFailed")} />
       ) : h.items.length === 0 ? (
         archived ? (
-          <p className="text-sm text-muted">No archived prompts {kind === "lyrics" ? "for songs" : "for shayari"}.</p>
+          <p className="text-sm text-muted">{kind === "lyrics" ? t("noArchivedSongPrompts") : t("noArchivedShayariPrompts")}</p>
         ) : (
           <EmptyState
             icon={<History className="size-6" />}
-            title={kind === "shayari" ? "No shayari yet" : "No song lyrics yet"}
-            body={`When Melody writes ${kind === "shayari" ? "shayari" : "lyrics"} for you, what you asked and what it wrote are kept here.`}
-            action={kind === "shayari" ? <LinkButton href="/app/create/shayari">Write shayari</LinkButton> : <LinkButton href="/app/create">Write a song</LinkButton>}
+            title={kind === "shayari" ? t("emptyShayariTitle") : t("emptyLyricsTitle")}
+            body={kind === "shayari" ? t("emptyShayariBody") : t("emptyLyricsBody")}
+            action={kind === "shayari" ? <LinkButton href="/app/create/shayari">{t("writeShayari")}</LinkButton> : <LinkButton href="/app/create">{t("writeSong")}</LinkButton>}
           />
         )
       ) : (
@@ -163,7 +167,7 @@ export function HistoryScreen({ kind, view: firstView }: { kind: Kind; view?: Vi
           {h.more && (
             <div className="mt-5 flex justify-center">
               <Button variant="secondary" disabled={h.loadingMore} onClick={() => void h.loadMore()}>
-                {h.loadingMore && <Loader2 className="size-4 animate-spin" aria-hidden />} Show older
+                {h.loadingMore && <Loader2 className="size-4 animate-spin" aria-hidden />} {t("showOlder")}
               </Button>
             </div>
           )}
@@ -176,13 +180,15 @@ export function HistoryScreen({ kind, view: firstView }: { kind: Kind; view?: Vi
 }
 
 function GenerationCard({ g, busy, onArchive }: { g: Generation; busy: boolean; onArchive: (archived: boolean) => void }) {
+  const t = useT("historyScreen");
   const hydrated = useHydrated();
   const [open, setOpen] = useState(false);
   const Icon = KIND_ICON[g.kind];
   const out = outputsOf(g);
   const count = out.lyrics.length + out.shayari.length;
   const { thoughts } = describePrompt(g.kind, g.prompt);
-  const meta = [g.kind === "lyrics" ? "Song lyrics" : "Shayari", hydrated && relativeDate(g.createdAt), `${count} ${count === 1 ? "take" : "takes"}`]
+  const kindLabel = g.kind === "lyrics" ? t("songLyrics") : t("shayari");
+  const meta = [kindLabel, hydrated && relativeDate(g.createdAt), count === 1 ? t("takeOne") : t("takeMany", { count })]
     .filter(Boolean)
     .join(" · ");
   const panel = `gen-${g.id}`;
@@ -197,7 +203,7 @@ function GenerationCard({ g, busy, onArchive }: { g: Generation; busy: boolean; 
           </span>
           <div className="min-w-0 flex-1">
             <p className="font-semibold break-words">
-              <bdi>{titleOf(g)}</bdi>
+              <bdi>{titleOf(g, kindLabel)}</bdi>
             </p>
             <p className="mt-0.5 text-[13px] text-muted">{meta}</p>
             {!open && thoughts && (
@@ -207,7 +213,7 @@ function GenerationCard({ g, busy, onArchive }: { g: Generation; busy: boolean; 
             )}
             {g.archived && (
               <Badge className="mt-2">
-                <Archive className="size-3" aria-hidden /> Archived
+                <Archive className="size-3" aria-hidden /> {t("archived")}
               </Badge>
             )}
           </div>
@@ -215,14 +221,14 @@ function GenerationCard({ g, busy, onArchive }: { g: Generation; busy: boolean; 
 
         {open && (
           <div id={panel} className="mt-4 grid gap-4 md:grid-cols-[15rem_minmax(0,1fr)] md:gap-6">
-            <section aria-label="Your prompt" className="min-w-0">
-              <h3 className="mb-2 text-[13px] font-semibold text-muted">Your prompt</h3>
+            <section aria-label={t("yourPrompt")} className="min-w-0">
+              <h3 className="mb-2 text-[13px] font-semibold text-muted">{t("yourPrompt")}</h3>
               <PromptSummary kind={g.kind} prompt={g.prompt} />
             </section>
-            <section aria-label="What Melody wrote" className="min-w-0">
-              <h3 className="mb-2 text-[13px] font-semibold text-muted">What Melody wrote</h3>
+            <section aria-label={t("whatMelodyWrote")} className="min-w-0">
+              <h3 className="mb-2 text-[13px] font-semibold text-muted">{t("whatMelodyWrote")}</h3>
               {count === 0 ? (
-                <p className="text-sm text-muted">Nothing came back this time.</p>
+                <p className="text-sm text-muted">{t("nothingBack")}</p>
               ) : (
                 <div className={cx("grid gap-3", count > 1 && "sm:grid-cols-2")}>
                   {out.lyrics.map((l, i) => (
@@ -242,11 +248,11 @@ function GenerationCard({ g, busy, onArchive }: { g: Generation; busy: boolean; 
         <div className="mt-3 -mb-1 flex flex-wrap items-center gap-1 sm:pl-[3.375rem]">
           <Button variant="ghost" size="sm" className="-ml-2 h-11!" aria-expanded={open} aria-controls={panel} onClick={() => setOpen(!open)}>
             <ChevronDown className={cx("size-4 transition-transform duration-150", open && "rotate-180")} aria-hidden />
-            {open ? "Hide" : "Prompt and result"}
+            {open ? t("hide") : t("promptAndResult")}
           </Button>
           {g.songId && (
             <LinkButton href={`/app/songs/${g.songId}`} variant="ghost" size="sm" className="h-11!">
-              <Music className="size-4" aria-hidden /> Open song
+              <Music className="size-4" aria-hidden /> {t("openSong")}
             </LinkButton>
           )}
           <Button variant="ghost" size="sm" className="ml-auto h-11!" disabled={busy} onClick={() => onArchive(!g.archived)}>
@@ -257,7 +263,7 @@ function GenerationCard({ g, busy, onArchive }: { g: Generation; busy: boolean; 
             ) : (
               <Archive className="size-4" aria-hidden />
             )}
-            {g.archived ? "Unarchive" : "Archive"}
+            {g.archived ? t("unarchive") : t("archive")}
           </Button>
         </div>
       </Card>
@@ -268,6 +274,7 @@ function GenerationCard({ g, busy, onArchive }: { g: Generation; busy: boolean; 
 // ---------- archived songs and shayari ----------
 
 function ArchivedItems({ kind }: { kind: Kind }) {
+  const t = useT("historyScreen");
   const songsQ = useArchivedSongs(kind !== "shayari");
   const shayariQ = useArchivedShayaris(kind !== "lyrics");
   const [busy, setBusy] = useState<string | null>(null);
@@ -285,17 +292,17 @@ function ArchivedItems({ kind }: { kind: Kind }) {
     }
   }
 
-  const button = (id: string, run: () => Promise<unknown>, label: string) => (
+  const button = (id: string, run: () => Promise<unknown>, label: string | null) => (
     <Button
       variant="secondary"
       size="sm"
       className="h-11! shrink-0"
       disabled={busy === id}
-      aria-label={`Unarchive ${label}`}
+      aria-label={label ? t("unarchiveNamed", { name: label }) : t("unarchiveShayari")}
       onClick={() => void unarchive(id, run)}
     >
       {busy === id ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <ArchiveRestore className="size-4" aria-hidden />}
-      <span className="max-sm:sr-only">Unarchive</span>
+      <span className="max-sm:sr-only">{t("unarchive")}</span>
     </Button>
   );
 
@@ -303,7 +310,7 @@ function ArchivedItems({ kind }: { kind: Kind }) {
     <div className="space-y-8">
       {error != null && <InlineError error={error} />}
       {kind !== "shayari" && (
-        <ArchivedGroup title="Archived songs" loading={songsQ.loading} error={songsQ.error} onRetry={songsQ.reload} empty="No archived songs.">
+        <ArchivedGroup title={t("archivedSongs")} loading={songsQ.loading} error={songsQ.error} onRetry={songsQ.reload} empty={t("noArchivedSongs")}>
           {songsQ.data?.map((s: Song) => (
             <li key={s.id} className="flex items-center gap-3 px-4 py-2.5">
               <Link
@@ -322,7 +329,7 @@ function ArchivedItems({ kind }: { kind: Kind }) {
         </ArchivedGroup>
       )}
       {kind !== "lyrics" && (
-        <ArchivedGroup title="Archived shayari" loading={shayariQ.loading} error={shayariQ.error} onRetry={shayariQ.reload} empty="No archived shayari.">
+        <ArchivedGroup title={t("archivedShayari")} loading={shayariQ.loading} error={shayariQ.error} onRetry={shayariQ.reload} empty={t("noArchivedShayari")}>
           {shayariQ.data?.map((s: Shayari) => (
             <li key={s.id} className="flex items-center gap-3 px-4 py-2.5">
               <Link
@@ -334,14 +341,14 @@ function ArchivedItems({ kind }: { kind: Kind }) {
                 </span>
                 <span className="min-w-0">
                   <span className="block truncate font-semibold">
-                    <bdi>{s.title || s.lines[0] || "Shayari"}</bdi>
+                    <bdi>{s.title || s.lines[0] || t("shayari")}</bdi>
                   </span>
                   <span className="block truncate text-sm text-muted">
                     <bdi>{s.title ? s.lines[0] : s.lines[1]}</bdi>
                   </span>
                 </span>
               </Link>
-              {button(s.id, () => archiveShayari(s.id, false), s.title || "shayari")}
+              {button(s.id, () => archiveShayari(s.id, false), s.title || null)}
             </li>
           ))}
         </ArchivedGroup>
@@ -365,6 +372,7 @@ function ArchivedGroup({
   empty: string;
   children: ReactNode[] | undefined;
 }) {
+  const t = useT("historyScreen");
   return (
     <section>
       <h2 className="mb-3 text-[15px] font-semibold">{title}</h2>
@@ -374,7 +382,7 @@ function ArchivedGroup({
         <p className="text-sm text-muted">
           {errorMessage(error)}{" "}
           <button type="button" onClick={() => void onRetry()} className="font-semibold text-accent hover:underline">
-            Retry
+            {t("retry")}
           </button>
         </p>
       ) : children?.length ? (
@@ -388,18 +396,19 @@ function ArchivedGroup({
 
 /** The shayari saved from Create (drafts too), above what was asked for. Nothing while there are none. */
 function MadeShayari() {
+  const t = useT("historyScreen");
   const q = useShayaris();
   const list = q.data ?? [];
   if (!list.length) return null;
   return (
     <section className="mb-8">
-      <h2 className="mb-3 text-[15px] font-semibold">Your shayari</h2>
+      <h2 className="mb-3 text-[15px] font-semibold">{t("yourShayari")}</h2>
       <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {list.map((s) => (
           <ShayariTile key={s.id} s={s} />
         ))}
       </ul>
-      <h2 className="mt-8 text-[15px] font-semibold">What you asked for</h2>
+      <h2 className="mt-8 text-[15px] font-semibold">{t("whatYouAsked")}</h2>
     </section>
   );
 }

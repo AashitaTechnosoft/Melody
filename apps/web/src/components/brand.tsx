@@ -1,7 +1,10 @@
+"use client";
+
 import Link from "next/link";
 import type { Song } from "@songmate/shared";
 import { cx } from "./ui";
 import { partColor } from "@/lib/theme";
+import { useT } from "@/lib/i18n";
 
 /** The Melody brand red, the same diagonal gradient as the app icon (mobile launcher icons and favicon). */
 const BRAND_TILE = "linear-gradient(135deg, #FF5A68, #D5283F)";
@@ -33,8 +36,9 @@ export function LogoMark({ className }: { className?: string }) {
  * (landing, sign-in); inside the app the name is just "Melody".
  */
 export function Logo({ href = "/", compact, byline }: { href?: string; compact?: boolean; byline?: boolean }) {
+  const t = useT("commonUi");
   return (
-    <Link href={href} className="inline-flex items-center gap-2 text-fg" aria-label={byline ? "Melody by Aashita, home" : "Melody home"}>
+    <Link href={href} className="inline-flex items-center gap-2 text-fg" aria-label={byline ? t("logoHomeBy") : t("logoHome")}>
       <LogoMark className={byline && !compact ? "size-8" : "size-6"} />
       {!compact &&
         (byline ? (

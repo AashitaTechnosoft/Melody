@@ -4,15 +4,18 @@ import { useState, useSyncExternalStore } from "react";
 import { Check, Copy, Download, EllipsisVertical, ExternalLink, Share, SquarePlus, X } from "lucide-react";
 import { isAndroid, openInChromeHref, promptInstall, useInstallKind, type InstallKind } from "@/lib/install";
 import { Button, Card, cx } from "@/components/ui";
+import { useT } from "@/lib/i18n";
+import type { AppKey } from "@songmate/shared";
 
 /** Kinds with something to offer: a dialog, or steps to follow. */
 const OFFERED: InstallKind[] = ["prompt", "ios", "in-app", "android", "mac-safari"];
 
-const BUTTON_LABEL: Partial<Record<InstallKind, string>> = {
-  prompt: "Install app",
-  "in-app": "Open in your browser",
-  android: "How to install",
-  "mac-safari": "Add to Dock",
+/** The install button's words (`pwaInstall`), by kind. */
+const BUTTON_LABEL: Partial<Record<InstallKind, AppKey<"pwaInstall">>> = {
+  prompt: "installApp",
+  "in-app": "openInBrowser",
+  android: "howToInstall",
+  "mac-safari": "addToDock",
 };
 
 /** What the install button does here: the browser's own dialog, or showing the steps. */
@@ -34,6 +37,7 @@ const Key = ({ children }: { children: React.ReactNode }) => <span className="fo
 const inlineIcon = "mx-0.5 inline size-[1.1em] -translate-y-px align-middle";
 
 function CopyLink() {
+  const t = useT("pwaInstall");
   const [copied, setCopied] = useState(false);
   return (
     <Button
@@ -44,12 +48,12 @@ function CopyLink() {
           await navigator.clipboard.writeText(window.location.href);
           setCopied(true);
         } catch {
-          window.prompt("Copy this link:", window.location.href);
+          window.prompt(t("copyPrompt"), window.location.href);
         }
       }}
     >
       {copied ? <Check className="size-4" aria-hidden /> : <Copy className="size-4" aria-hidden />}
-      {copied ? "Link copied" : "Copy link"}
+      {copied ? t("linkCopied") : t("copyLink")}
     </Button>
   );
 }
@@ -59,11 +63,12 @@ function CopyLink() {
  * shown straight away (newer iOS puts Share under the ⋯ button).
  */
 function IosHint({ className }: { className?: string }) {
+  const t = useT("pwaInstall");
   return (
     <p className={cx("flex items-center gap-2.5 rounded-[12px] bg-fg/[0.05] px-3.5 py-3 text-[15px] text-muted", className)}>
       <Share className="size-5 shrink-0 text-accent" aria-hidden />
       <span>
-        Tap <Key>Share</Key> (or <Key>⋯</Key> then Share), then <Key>Add to Home Screen</Key>
+        {t.rich("iosHint", { share: <Key>{t("menuShare")}</Key>, more: <Key>⋯</Key>, add: <Key>{t("menuAddHome")}</Key> })}
         <SquarePlus className={inlineIcon} aria-hidden />
       </span>
     </p>
@@ -72,19 +77,24 @@ function IosHint({ className }: { className?: string }) {
 
 /** How to install on browsers without a dialog for it. */
 export function InstallSteps({ kind, className }: { kind: InstallKind; className?: string }) {
+  const t = useT("pwaInstall");
   if (kind === "ios") return <IosHint className={className} />;
   if (kind === "in-app") {
     const chrome = openInChromeHref();
     return (
       <div className={cx("text-[15px] text-muted", className)}>
         <p>
-          You&apos;re inside another app (like WhatsApp or Instagram), which can&apos;t install apps. Tap <Key>⋯</Key> or <Key>⋮</Key> and choose{" "}
-          <Key>{isAndroid() ? "Open in Chrome" : "Open in Safari"}</Key> (or <Key>Open in browser</Key>), then install from there.
+          {t.rich("inApp", {
+            more: <Key>⋯</Key>,
+            more2: <Key>⋮</Key>,
+            open: <Key>{isAndroid() ? t("menuOpenChrome") : t("menuOpenSafari")}</Key>,
+            openBrowser: <Key>{t("menuOpenBrowser")}</Key>,
+          })}
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
           {chrome && (
             <a href={chrome} className="inline-flex h-9 items-center gap-1.5 rounded-[10px] bg-accent px-3.5 text-sm font-semibold text-accent-ink">
-              <ExternalLink className="size-4" aria-hidden /> Open in Chrome
+              <ExternalLink className="size-4" aria-hidden /> {t("openInChrome")}
             </a>
           )}
           <CopyLink />
@@ -95,13 +105,17 @@ export function InstallSteps({ kind, className }: { kind: InstallKind; className
   if (kind === "android")
     return (
       <p className={cx("text-[15px] text-muted", className)}>
-        Open your browser&apos;s menu <EllipsisVertical className={inlineIcon} aria-label="(three dots)" /> and tap <Key>Install app</Key> or <Key>Add to Home screen</Key>.
+        {t.rich("android", {
+          dots: <EllipsisVertical className={inlineIcon} aria-label={t("threeDots")} />,
+          install: <Key>{t("menuInstall")}</Key>,
+          addHome: <Key>{t("menuAddHomeAndroid")}</Key>,
+        })}
       </p>
     );
   if (kind === "mac-safari")
     return (
       <p className={cx("text-[15px] text-muted", className)}>
-        In the menu bar, choose <Key>File</Key> → <Key>Add to Dock</Key>.
+        {t.rich("mac", { file: <Key>{t("menuFile")}</Key>, dock: <Key>{t("menuAddDock")}</Key> })}
       </p>
     );
   return null;
@@ -113,11 +127,12 @@ export function InstallSteps({ kind, className }: { kind: InstallKind; className
  * open under it. Hidden where there is nothing to offer (or it is installed).
  */
 export function InstallButton({ className, variant = "pill" }: { className?: string; variant?: "pill" | "icon" | "row" }) {
+  const t = useT("pwaInstall");
   const { kind, offered, showSteps, declined, act } = useInstall();
   if (!offered) return null;
   const row = variant === "row";
   const note = declined ? (
-    <p className="text-[13px] text-muted">No problem. You can install it any time from here or from your browser&apos;s menu.</p>
+    <p className="text-[13px] text-muted">{t("declinedNote")}</p>
   ) : (
     <InstallSteps kind={kind} />
   );
@@ -127,7 +142,7 @@ export function InstallButton({ className, variant = "pill" }: { className?: str
         type="button"
         onClick={act}
         aria-expanded={kind === "prompt" ? undefined : showSteps}
-        aria-label={variant === "icon" ? "Install the app" : undefined}
+        aria-label={variant === "icon" ? t("installTheApp") : undefined}
         className={cx(
           "inline-flex items-center gap-1.5 font-medium transition-colors",
           row
@@ -138,7 +153,7 @@ export function InstallButton({ className, variant = "pill" }: { className?: str
         )}
       >
         <Download className="size-4" aria-hidden />
-        {variant === "pill" ? "Install" : row ? "Install the app" : null}
+        {variant === "pill" ? t("install") : row ? t("installTheApp") : null}
       </button>
       {(showSteps || declined) &&
         (row ? (
@@ -152,33 +167,34 @@ export function InstallButton({ className, variant = "pill" }: { className?: str
 
 /** A row for Settings. Says so when the app is already installed. */
 export function InstallRow() {
+  const t = useT("pwaInstall");
   const { kind, offered, showSteps, declined, act } = useInstall();
   if (kind === "installed")
     return (
       <div className="flex min-h-14 items-center gap-3.5 px-4 py-3">
         <Check className="size-5 shrink-0 text-success" aria-hidden />
-        <span className="text-[15px] font-medium">You&apos;re using the installed app</span>
+        <span className="text-[15px] font-medium">{t("installed")}</span>
       </div>
     );
   if (!offered)
     return (
       <div className="px-4 py-3 text-[15px] text-muted">
-        Open SongMate in Chrome, Edge or Safari on your phone to install it as an app.
+        {t("notOffered")}
       </div>
     );
   return (
     <div className="px-4 py-3">
       <div className="flex min-h-8 items-center gap-3.5">
         <Download className="size-5 shrink-0 text-muted" strokeWidth={1.75} aria-hidden />
-        <span className="min-w-0 flex-1 text-[15px] font-medium">Save SongMate as an app</span>
+        <span className="min-w-0 flex-1 text-[15px] font-medium">{t("saveAsApp")}</span>
         {kind !== "ios" && (
           <Button size="sm" onClick={act} aria-expanded={kind === "prompt" ? undefined : showSteps}>
-            {BUTTON_LABEL[kind]}
+            {BUTTON_LABEL[kind] && t(BUTTON_LABEL[kind])}
           </Button>
         )}
       </div>
       {kind === "ios" && <IosHint className="mt-3 mb-1" />}
-      {declined && <p className="mt-2 text-[13px] text-muted">You can install it any time from here or from your browser&apos;s menu.</p>}
+      {declined && <p className="mt-2 text-[13px] text-muted">{t("declinedShort")}</p>}
       {showSteps && <InstallSteps kind={kind} className="mt-3 mb-1" />}
     </div>
   );
@@ -214,6 +230,7 @@ function subscribeBanner(l: () => void) {
  * Settings and on the landing page). Gone for good once closed or installed.
  */
 export function InstallBanner() {
+  const t = useT("pwaInstall");
   const { kind, offered, showSteps, act } = useInstall();
   const dismissed = useSyncExternalStore(subscribeBanner, bannerDismissed, () => true);
   const touch = useSyncExternalStore(
@@ -223,15 +240,15 @@ export function InstallBanner() {
   );
   if (dismissed || !offered || !touch) return null;
   return (
-    <Card className="animate-fade-up mb-6 p-4" role="region" aria-label="Install the app">
+    <Card className="animate-fade-up mb-6 p-4" role="region" aria-label={t("installTheApp")}>
       <div className="flex items-start gap-3.5">
         {/* eslint-disable-next-line @next/next/no-img-element -- a fixed 40 px icon from /public */}
         <img src="/icons/icon-192.png" alt="" width={40} height={40} className="size-10 shrink-0 rounded-[10px]" />
         <div className="min-w-0 flex-1">
-          <p className="text-[15px] font-semibold">Save SongMate as an app</p>
-          {kind !== "ios" && <p className="text-[13px] text-muted">Open it from your home screen and get told when songs are ready.</p>}
+          <p className="text-[15px] font-semibold">{t("saveAsApp")}</p>
+          {kind !== "ios" && <p className="text-[13px] text-muted">{t("bannerSub")}</p>}
         </div>
-        <button type="button" onClick={dismissBanner} className="-m-2 grid size-10 shrink-0 place-items-center rounded-full text-muted hover:text-fg" aria-label="Not now">
+        <button type="button" onClick={dismissBanner} className="-m-2 grid size-10 shrink-0 place-items-center rounded-full text-muted hover:text-fg" aria-label={t("notNow")}>
           <X className="size-5" aria-hidden />
         </button>
       </div>
@@ -248,7 +265,7 @@ export function InstallBanner() {
           if (kind === "prompt") dismissBanner();
         }}
       >
-        <Download className="size-4" aria-hidden /> {BUTTON_LABEL[kind]}
+        <Download className="size-4" aria-hidden /> {BUTTON_LABEL[kind] && t(BUTTON_LABEL[kind])}
       </Button>
       )}
       {showSteps && <InstallSteps kind={kind} className="mt-4" />}

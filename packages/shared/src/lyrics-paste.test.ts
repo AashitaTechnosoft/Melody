@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { keptWords, looksLikeLyrics, lyricsPlainText, parseHeader, PASTE_LIMITS, tidyLyrics } from './lyrics-paste.ts';
+import { looksLikeLyrics, sameWords, tooLongText, lyricsPlainText, parseHeader, PASTE_LIMITS, tidyLyrics, splitInstructions, INSTRUCTIONS_MAX } from './lyrics-paste.ts';
 
 const HINDI = `मुखड़ा
 तेरी यादों में खोया रहता हूँ
@@ -57,6 +57,12 @@ test('looksLikeLyrics: thoughts stay thoughts', () => {
     'Line one.\nThis is a long sentence that explains what I want the song to be about in detail.\nAnother long sentence that continues the story about how we met in Pune.\nAnd a final sentence about the wedding next month and the family.',
   ])
     assert.ok(!looksLikeLyrics(t), t);
+});
+
+test('looksLikeLyrics: one paragraph with section headers inside reads as lyrics, as tidyLyrics reads it', () => {
+  assert.ok(looksLikeLyrics('मेरा रेयान, मेरी दुआ ❤️ [SPOKEN INTRO – Mother’s Message] मेरे प्यारे रेयान… यह गीत आपके लिए। [मुखड़ा] मेरे रेयान, मेरे अरमान, आपसे रोशन मेरा जहान। [अंतरा 1] ये अल्हड़ उम्र, ये मस्ती के दिन'));
+  // One header in a request is still a request.
+  assert.ok(!looksLikeLyrics('Write a song for my sister with a big [Chorus] about our childhood in Jaipur and the mango tree'));
 });
 
 test('parseHeader: section and voice headers, not lyric lines', () => {
@@ -165,11 +171,125 @@ test('tidyLyrics: a "repeat" in the words is kept', () => {
   assert.equal(lyrics.lines.length, 4);
 });
 
-test('keptWords: the AI may only reshape the words', () => {
-  const original = 'tum ho to gaata hai dil\ntum nahi to geet kahan';
-  assert.ok(keptWords(original, { title: 'x', lines: [{ section: 'chorus', part: 'both', text: 'tum ho to gaata hai dil' }, { section: 'chorus', part: 'both', text: 'tum nahi to geet kahan' }] }));
-  // Rewritten.
-  assert.ok(!keptWords(original, { title: 'x', lines: [{ section: 'chorus', part: 'both', text: 'when you are here my heart sings' }] }));
-  // Half of it dropped.
-  assert.ok(!keptWords(original, { title: 'x', lines: [{ section: 'chorus', part: 'both', text: 'tum ho to gaata hai dil' }] }));
+test('sameWords: the tidied lyrics must sing every word as written, in order', () => {
+  const line = (text: string) => ({ section: 'chorus' as const, part: 'both' as const, text });
+  const theirs = { title: 'x', lines: [line('Tum ho to gaata hai dil,'), line('tum nahi to geet kahan ❤️')] };
+  // Lines broken elsewhere, case and punctuation: the same words.
+  assert.ok(sameWords(theirs, { title: 'y', lines: [line('tum ho to'), line('gaata hai dil tum nahi'), line('to geet kahan!')] }));
+  // Rewritten, one word changed, one left out, one added, two swapped, a line sung twice: not.
+  assert.ok(!sameWords(theirs, { title: 'x', lines: [line('when you are here my heart sings')] }));
+  assert.ok(!sameWords(theirs, { title: 'x', lines: [line('tum ho to gaata hai mann'), line('tum nahi to geet kahan')] }));
+  assert.ok(!sameWords(theirs, { title: 'x', lines: [line('tum ho to gaata dil'), line('tum nahi to geet kahan')] }));
+  assert.ok(!sameWords(theirs, { title: 'x', lines: [line('tum ho to gaata hai dil'), line('tum nahi to geet kahan yaar')] }));
+  assert.ok(!sameWords(theirs, { title: 'x', lines: [line('tum ho to hai gaata dil'), line('tum nahi to geet kahan')] }));
+  assert.ok(!sameWords(theirs, { title: 'x', lines: [...theirs.lines, line('tum nahi to geet kahan')] }));
+  assert.ok(!sameWords({ title: 'x', lines: [] }, { title: 'x', lines: [] }));
+});
+
+test('tidyLyrics: lyrics pasted in one paragraph, headers inside the lines', () => {
+  const text =
+    'TITLE: मेरा रेयान [SPOKEN INTRO – Mother’s Message] मेरे प्यारे रेयान… यह गीत आपके लिए। [मुखड़ा] मेरे रेयान, मेरे अरमान, आपसे रोशन मेरा जहान। [अंतरा 1] ये अल्हड़ उम्र, ये मस्ती के दिन, [Am] सपनों से सजे पल। [OUTRO – Soft Voice] I love you, my child.';
+  const { lyrics, report } = tidyLyrics(text, false);
+  assert.equal(lyrics.title, 'मेरा रेयान');
+  assert.ok(report.labelled);
+  const by = (s: string) => lyrics.lines.filter((l) => l.section === s).map((l) => l.text).join(' ');
+  assert.equal(by('intro'), 'मेरे प्यारे रेयान… यह गीत आपके लिए।');
+  assert.ok(lyrics.lines.filter((l) => l.section === 'intro').every((l) => l.spoken));
+  assert.equal(by('chorus'), 'मेरे रेयान, मेरे अरमान, आपसे रोशन मेरा जहान।');
+  // A chord in brackets is not a header: it goes, the line goes on.
+  assert.equal(by('verse'), 'ये अल्हड़ उम्र, ये मस्ती के दिन, सपनों से सजे पल।');
+  assert.equal(by('outro'), 'I love you, my child.');
+});
+
+test('tooLongText: says how many lines to take out', () => {
+  assert.match(tooLongText(1), /Take out 1 line:/);
+  assert.match(tooLongText(3), /Take out 3 lines:/);
+});
+
+test('a spoken intro and outro: "[SPOKEN INTRO – …]" lines are said, not sung; the song keeps its words', () => {
+  assert.deepEqual(parseHeader("[SPOKEN INTRO – Mother's Personal Message to Her Son]"), { section: 'intro', part: undefined, repeat: 1, spoken: true });
+  assert.deepEqual(parseHeader('Spoken outro:'), { section: 'outro', part: undefined, repeat: 1, spoken: true });
+  assert.equal(parseHeader('[OUTRO – Soft, Emotional Mother’s Voice]')?.spoken, undefined);
+  const text = [
+    '[SPOKEN INTRO – Mother’s Personal Message to Her Son]',
+    'मेरे प्यारे रेयान… आज मैं यह गीत सिर्फ़ आपके लिए लिख रही हूँ।',
+    '',
+    '[मुखड़ा]',
+    'मेरे रेयान, मेरे अरमान, आपसे रोशन मेरा जहान।',
+    'आपकी शरारत, आपकी हँसी, महकाए जीवन की हर एक घड़ी।',
+    '',
+    '[Spoken Outro]',
+    'मैं हमेशा आपके साथ हूँ… I love you, my child.',
+  ].join('\n');
+  const { lyrics } = tidyLyrics(text, false);
+  assert.deepEqual(
+    lyrics.lines.map((l) => [l.section, !!l.spoken]),
+    [['intro', true], ['chorus', false], ['chorus', false], ['outro', true]],
+  );
+  assert.equal(lyrics.lines[0].text, 'मेरे प्यारे रेयान… आज मैं यह गीत सिर्फ़ आपके लिए लिख रही हूँ।');
+});
+
+const RAYAN_TAIL = `[OUTRO – Soft, Emotional Mother’s Voice] मेरे रेयान, मेरी हर दुआ, आपके संग चले बनकर रोशनी सदा। I love you, my child. [COMPOSITION & VOICE INSTRUCTIONS] Create an original, heart-touching Hindi Bollywood birthday ballad. VOICE: * Warm, expressive Indian female playback voice. MUSIC: * Tempo: approximately 96 BPM, 4/4. Preserve all lyrics.`;
+
+test('splitInstructions: a bracketed block inside a run-on paste goes to the end', () => {
+  const { lyrics, instructions } = splitInstructions(RAYAN_TAIL);
+  assert.ok(lyrics.endsWith('I love you, my child.'), lyrics);
+  assert.ok(!lyrics.includes('INSTRUCTIONS'));
+  assert.ok(instructions.startsWith('Create an original'), instructions);
+  assert.ok(instructions.endsWith('Preserve all lyrics.'));
+});
+
+test('splitInstructions: a block ends at the next lyric header', () => {
+  const text = `[Verse]\nline one of the song\nline two of the song\n\n[Notes]\nsoft piano, slow\nChorus:\nbig drums here\n\n[Chorus]\nla la la la\nla la la la`;
+  const { lyrics, instructions } = splitInstructions(text);
+  // "Chorus:" with a colon inside the notes stays theirs; "[Chorus]" starts the lyrics again.
+  assert.equal(instructions, 'soft piano, slow\nChorus:\nbig drums here');
+  assert.equal(lyrics, '[Verse]\nline one of the song\nline two of the song\n\n[Chorus]\nla la la la\nla la la la');
+});
+
+test('splitInstructions: "Instructions: …" on one line runs to the blank line; capitals alone on a line count', () => {
+  const a = splitInstructions('Instructions: slow, female voice, 80 bpm\n\nTujhe dekha to ye jaana sanam\nPyaar hota hai deewana sanam');
+  assert.equal(a.instructions, 'slow, female voice, 80 bpm');
+  assert.equal(a.lyrics, 'Tujhe dekha to ye jaana sanam\nPyaar hota hai deewana sanam');
+  const b = splitInstructions('मुखड़ा\nतेरी यादों में खोया रहता हूँ\n\nSONG NOTES\nsoft tabla\nflute in the end');
+  assert.equal(b.instructions, 'soft tabla\nflute in the end');
+  assert.equal(b.lyrics, 'मुखड़ा\nतेरी यादों में खोया रहता हूँ');
+});
+
+test('splitInstructions: lyrics without instructions are given back as they are', () => {
+  for (const t of [HINDI, ENGLISH_CHORDS, 'Notes of love fill the air\nwhen you are here\n\n[Chorus]\nnotes notes notes']) {
+    const s = splitInstructions(t);
+    assert.equal(s.instructions, '', t);
+    assert.equal(s.lyrics, t);
+  }
+  // A section header with "notes" in it is a section, not instructions.
+  assert.equal(splitInstructions('[Chorus notes]\nla la la').instructions, '');
+});
+
+test('splitInstructions: instructions are kept within INSTRUCTIONS_MAX', () => {
+  const { instructions } = splitInstructions(`[Verse]\nla la la\n[Instructions]\n${'soft piano and flute, '.repeat(200)}`);
+  assert.ok(instructions.length <= INSTRUCTIONS_MAX && instructions.length > INSTRUCTIONS_MAX - 40);
+  assert.ok(instructions.endsWith('flute,') || instructions.endsWith('piano') || instructions.endsWith('and') || instructions.endsWith('soft'), instructions.slice(-20));
+});
+
+test('tidyLyrics: instructions are never sung and come back in `instructions`', () => {
+  const r = tidyLyrics(`${HINDI}\n\n[COMPOSITION & VOICE INSTRUCTIONS]\nVOICE:\n* Warm female voice.\nMUSIC:\n* Begin with soft piano.`, false);
+  assert.equal(r.instructions, 'VOICE:\n* Warm female voice.\nMUSIC:\n* Begin with soft piano.');
+  assert.ok(!r.lyrics.lines.some((l) => /voice|piano/i.test(l.text)));
+  assert.equal(tidyLyrics(HINDI, false).instructions, '');
+});
+
+test('tidyLyrics: one short line above the first section header is the title', () => {
+  const r = tidyLyrics('मेरा रेयान, मेरी दुआ ❤️ [मुखड़ा] मेरे रेयान, मेरे अरमान, आपसे रोशन मेरा जहान। [अंतरा 1] ये अल्हड़ उम्र, ये मस्ती के दिन', false);
+  assert.equal(r.lyrics.title, 'मेरा रेयान, मेरी दुआ ❤️');
+  assert.deepEqual(r.lyrics.lines.map((l) => l.section), ['chorus', 'verse']);
+  // Not when it says "Title:" already, and not two lines or no headers.
+  assert.equal(tidyLyrics('Title: Saath\nPehli line\n\n[Chorus]\nla la la', false).lyrics.lines[0].text, 'Pehli line');
+  assert.equal(tidyLyrics('one line here\nand another\n\n[Chorus]\nla la la', false).lyrics.lines.length, 3);
+  // titleGiven: the person named the song; a title made from the chorus is not theirs.
+  assert.ok(r.titleGiven);
+  assert.ok(tidyLyrics('Title: Saath\nPehli line\n\n[Chorus]\nla la la', false).titleGiven);
+  assert.ok(!tidyLyrics('one line here\nand another\n\n[Chorus]\nla la la', false).titleGiven);
+  // A title line is the title, not a credit removed.
+  assert.equal(tidyLyrics('Title: Saath\nPehli line\n\n[Chorus]\nla la la', false).report.credits, 0);
 });

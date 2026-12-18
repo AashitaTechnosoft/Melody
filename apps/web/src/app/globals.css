@@ -251,6 +251,16 @@ html {
   background: var(--sm-bg);
 }
 
+/* A saved language other than Hindi is being put on screen (langWaitScript in lib/words.ts): hide the
+   default's words until it is, never longer than 1.2 s. */
+html.lang-wait body {
+  visibility: hidden;
+  animation: lang-wait-end 0s 1.2s forwards;
+}
+@keyframes lang-wait-end {
+  to { visibility: visible; }
+}
+
 body {
   background: var(--sm-bg);
   color: var(--sm-text);

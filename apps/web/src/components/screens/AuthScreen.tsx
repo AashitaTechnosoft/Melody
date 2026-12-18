@@ -14,7 +14,7 @@ import { Button, cx } from "@/components/ui";
 import { SiteHeader } from "@/components/landing/SiteHeader";
 import { SiteFooter } from "@/components/landing/SiteFooter";
 import { MusicScene } from "@/components/site/MusicScene";
-import { SITE_NAV } from "@/lib/siteNav";
+import { useT } from "@/lib/i18n";
 
 /** The button (or field) an attempt started from: its spinner and its error show right there, and nowhere else. */
 type Spot = "google" | "passkey" | "newPasskey" | "email" | "code";
@@ -34,6 +34,7 @@ const RESEND_AFTER_MS = 30_000;
 
 export function AuthScreen({ next }: { next?: string }) {
   const router = useRouter();
+  const t = useT("signin");
   const token = useToken();
   const me = useMe();
   const [options, setOptions] = useState<AuthOptions | null>(null);
@@ -76,6 +77,10 @@ export function AuthScreen({ next }: { next?: string }) {
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [cooling]);
+
+  useEffect(() => {
+    document.title = `${t("pageTitle")} · Melody`;
+  }, [t]);
 
   const passkeysOn = canPasskey && options?.passkeys !== false;
   const google = options?.google ?? null;
@@ -122,7 +127,7 @@ export function AuthScreen({ next }: { next?: string }) {
   const withGoogle = (credential: string) => run("google", () => api.google(credential), (auth) => finish(auth, false));
 
   const passkeySignIn = () =>
-    run("passkey", signInWithPasskey, (auth) => finish(auth, false), (err) => passkeyError(err, "No passkey was used. Try again, or use your email."));
+    run("passkey", signInWithPasskey, (auth) => finish(auth, false), (err) => passkeyError(err, t("noPasskeyUsed")));
 
   const passkeySignUp = () =>
     run(
@@ -133,7 +138,7 @@ export function AuthScreen({ next }: { next?: string }) {
         return r;
       },
       (auth) => finish(auth, false),
-      (err) => passkeyError(err, "No passkey was made. Try again, or use your email."),
+      (err) => passkeyError(err, t("noPasskeyMade")),
     );
 
   /** Sends a code to `em`: the first one from the email form, or a new one from the code step. */
@@ -152,14 +157,14 @@ export function AuthScreen({ next }: { next?: string }) {
       // Codes off, or a server too old to have them: say so plainly, and point to the other two ways.
       (err) =>
         isApiError(err, "email_code_off") || isApiError(err, "not_found")
-          ? "Email codes aren’t working on this server yet. Use Google or your passkey for now."
+          ? t("codesOff")
           : errorMessage(err),
     );
 
   const startEmail = (e: FormEvent) => {
     e.preventDefault();
     const em = email.trim();
-    if (!EMAIL_RE.test(em)) return fail("email", "Enter a valid email address, like name@example.com.");
+    if (!EMAIL_RE.test(em)) return fail("email", t("badEmail"));
     void sendCode(em, false);
   };
 
@@ -204,7 +209,7 @@ export function AuthScreen({ next }: { next?: string }) {
 
   return (
     <div className="flex min-h-dvh flex-col overflow-x-clip">
-      <SiteHeader nav={SITE_NAV} />
+      <SiteHeader />
 
       <main className="mx-auto grid w-full max-w-6xl flex-1 content-start gap-4 px-4 pb-16 sm:px-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] lg:content-center lg:items-center lg:gap-16 lg:py-10">
         {/* Music, almost no words: a wave band on a phone, a tall card on wide screens */}
@@ -216,21 +221,18 @@ export function AuthScreen({ next }: { next?: string }) {
         </div>
 
         <div className="mx-auto w-full max-w-sm lg:mx-0">
-          <h1 className="text-[2.125rem] leading-[1.12] font-bold tracking-[-0.03em]">{sent ? "Check your email" : "Sign in to Melody"}</h1>
-          <p className="mt-2 text-muted">{sent ? "One step left: the code we just sent you." : "New here? Any of these makes your account."}</p>
+          <h1 className="text-[2.125rem] leading-[1.12] font-bold tracking-[-0.03em]">{sent ? t("codeTitle") : t("title")}</h1>
+          <p className="mt-2 text-muted">{sent ? t("codeSub") : t("sub")}</p>
 
           {signedInUser && (
             <p className="mt-5 rounded-[14px] bg-card px-4 py-3 text-sm text-muted">
               {signedInUser.email || signedInUser.displayName.trim() ? (
-                <>
-                  You&apos;re already signed in as{" "}
-                  <span className="font-semibold text-fg">{signedInUser.email || signedInUser.displayName.trim()}</span>.{" "}
-                </>
+                <>{t.rich("alreadyAs", { who: <span className="font-semibold text-fg">{signedInUser.email || signedInUser.displayName.trim()}</span> })} </>
               ) : (
-                <>You&apos;re already signed in with a passkey. </>
+                <>{t("alreadyPasskey")} </>
               )}
               <Link href={dest} className="text-accent hover:underline">
-                Go to the app
+                {t("goToApp")}
               </Link>
             </p>
           )}
@@ -238,11 +240,11 @@ export function AuthScreen({ next }: { next?: string }) {
           {sent ? (
             /* The code step */
             <div className="mt-7">
-              <p className="text-muted">We sent a 6-digit code to</p>
+              <p className="text-muted">{t("sentTo")}</p>
               <p className="mt-0.5">
                 <span className="font-semibold [overflow-wrap:anywhere] text-fg">{sent.to}</span>{" "}
                 <button type="button" onClick={changeEmail} className={cx(linkClass, "-my-2 ml-1 py-2 text-sm")}>
-                  Change
+                  {t("change")}
                 </button>
               </p>
 
@@ -252,11 +254,11 @@ export function AuthScreen({ next }: { next?: string }) {
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (code.length === CODE_LENGTH) verify(code);
-                  else fail("code", "Enter all 6 digits from the email.");
+                  else fail("code", t("allDigits"));
                 }}
               >
                 <label htmlFor="code" className="text-sm font-medium">
-                  Code
+                  {t("codeLabel")}
                 </label>
                 <input
                   id="code"
@@ -286,23 +288,24 @@ export function AuthScreen({ next }: { next?: string }) {
                   {busy === "code" ? (
                     <p className="mt-2 flex items-center gap-2 text-sm text-muted">
                       <Loader2 className="size-4 animate-spin" aria-hidden />
-                      Checking your code…
+                      {t("checking")}
                     </p>
                   ) : error && (error.at === "code" || error.at === "email") ? (
                     errorAt("code", "email")
                   ) : (
                     <p className="mt-2 text-sm text-muted">
-                      {sent.again ? "A new code is on its way. " : ""}It works for {sent.minutes} minutes.
+                      {sent.again ? `${t("newCodeSent")} ` : ""}
+                      {t("worksFor", { minutes: sent.minutes })}
                     </p>
                   )}
                 </div>
               </form>
 
               <div className="mt-8 text-sm">
-                <p className="text-muted">Didn&apos;t get it? Check your spam folder.</p>
+                <p className="text-muted">{t("noCode")}</p>
                 <button type="button" onClick={() => void sendCode(sent.email, true)} disabled={cooling || busy === "email"} className={cx(linkClass, "inline-flex min-h-11 items-center gap-1.5")}>
                   {busy === "email" && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
-                  {cooling ? `Send a new code in ${waitSec} s` : "Send a new code"}
+                  {cooling ? t("sendNewIn", { seconds: waitSec }) : t("sendNew")}
                 </button>
               </div>
             </div>
@@ -321,22 +324,22 @@ export function AuthScreen({ next }: { next?: string }) {
                   <div>
                     <Button variant="secondary" className="w-full" onClick={passkeySignIn} disabled={busy === "passkey"}>
                       {busy === "passkey" ? <Loader2 className="size-5 animate-spin" aria-hidden /> : <Fingerprint className="size-5" aria-hidden />}
-                      Use your passkey
+                      {t("usePasskey")}
                     </Button>
                     {errorAt("passkey")}
                     <p className="mt-3 text-center text-sm text-muted">
-                      New here?{" "}
+                      {t("newHere")}{" "}
                       <button type="button" onClick={passkeySignUp} disabled={busy === "newPasskey"} className={cx(linkClass, "-my-2 inline-flex items-center gap-1.5 py-2")}>
                         {busy === "newPasskey" && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
-                        Create an account with your fingerprint
+                        {t("createWithFinger")}
                       </button>
                     </p>
                     {errorAt("newPasskey")}
                     {passkeyWaiting && (
                       <p className="mt-2 text-center text-sm text-muted">
-                        Waiting for your device…{" "}
+                        {t("waitingDevice")}{" "}
                         <button type="button" onClick={stop} className={cx(linkClass, "-my-2 py-2")}>
-                          Cancel
+                          {t("cancel")}
                         </button>
                       </p>
                     )}
@@ -347,7 +350,7 @@ export function AuthScreen({ next }: { next?: string }) {
               {(google || passkeysOn) && (
                 <div className="my-6 flex items-center gap-3 text-sm text-muted" role="separator">
                   <span className="h-px flex-1 bg-line" />
-                  or with your email
+                  {t("orEmail")}
                   <span className="h-px flex-1 bg-line" />
                 </div>
               )}
@@ -355,7 +358,7 @@ export function AuthScreen({ next }: { next?: string }) {
               <form onSubmit={startEmail} className="space-y-4" noValidate>
                 <div>
                   <label htmlFor="email" className="text-sm font-medium">
-                    Email
+                    {t("emailLabel")}
                   </label>
                   <input
                     id="email"
@@ -373,7 +376,7 @@ export function AuthScreen({ next }: { next?: string }) {
                 </div>
                 <Button type="submit" size="lg" className="w-full" disabled={busy === "email"}>
                   {busy === "email" && <Loader2 className="size-5 animate-spin" aria-hidden />}
-                  Email me a code
+                  {t("emailMe")}
                 </Button>
               </form>
             </>

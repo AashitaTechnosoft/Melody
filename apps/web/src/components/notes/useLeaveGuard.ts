@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { tr } from "@/lib/words";
 
 /** Asks before the page is left with unsaved changes: closing the tab, following a link or going back. */
 export function useLeaveGuard(on: boolean) {
@@ -10,7 +11,7 @@ export function useLeaveGuard(on: boolean) {
     const click = (e: MouseEvent) => {
       const a = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
       if (!a || a.download || a.target === "_blank" || e.metaKey || e.ctrlKey || e.shiftKey) return;
-      if (window.confirm("Leave without saving your changes?")) return;
+      if (window.confirm(tr("notesEditor", "askLeave"))) return;
       e.preventDefault();
       e.stopPropagation();
     };
@@ -20,7 +21,7 @@ export function useLeaveGuard(on: boolean) {
       const { navigationType, hashChange, destination } = e as Event & { navigationType?: string; hashChange?: boolean; destination?: { sameDocument: boolean } };
       // Leaving the site is asked about by the browser itself.
       if (navigationType !== "traverse" || hashChange || !destination?.sameDocument || !e.cancelable) return;
-      if (!window.confirm("Leave without saving your changes?")) e.preventDefault();
+      if (!window.confirm(tr("notesEditor", "askLeave"))) e.preventDefault();
     };
     window.addEventListener("beforeunload", unload);
     document.addEventListener("click", click, true);

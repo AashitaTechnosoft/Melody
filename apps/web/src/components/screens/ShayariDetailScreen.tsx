@@ -9,6 +9,7 @@ import { deleteShayari, useShayari } from "@/lib/data";
 import { ErrorState, InlineError } from "@/components/ApiState";
 import { ShayariStudio } from "@/components/shayari/ShayariStudio";
 import { Button, PageSkeleton } from "@/components/ui";
+import { useT } from "@/lib/i18n";
 
 const toInput = (s: Shayari): SaveShayariInput => ({
   thoughts: s.thoughts,
@@ -25,6 +26,7 @@ const toInput = (s: Shayari): SaveShayariInput => ({
 });
 
 function Studio({ shayari }: { shayari: Shayari }) {
+  const t = useT("shayariScreen");
   const router = useRouter();
   // Fixed when the page opens: saving updates the cache, and the studio keeps its own state.
   const [initial] = useState(() => toInput(shayari));
@@ -53,17 +55,17 @@ function Studio({ shayari }: { shayari: Shayari }) {
         <div className="mt-6 border-t border-line pt-4">
           {confirming ? (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm text-muted">Delete this shayari for good?</span>
+              <span className="text-sm text-muted">{t("askDelete")}</span>
               <Button variant="danger" size="sm" disabled={deleting} onClick={() => void remove()}>
-                {deleting ? "Deleting…" : "Delete"}
+                {deleting ? t("deleting") : t("delete")}
               </Button>
               <Button variant="ghost" size="sm" disabled={deleting} onClick={() => setConfirming(false)}>
-                Keep it
+                {t("keep")}
               </Button>
             </div>
           ) : (
             <Button variant="ghost" size="sm" className="text-danger" onClick={() => setConfirming(true)}>
-              <Trash2 className="size-4" aria-hidden /> Delete
+              <Trash2 className="size-4" aria-hidden /> {t("delete")}
             </Button>
           )}
           {error != null && <InlineError className="mt-2" error={error} />}
@@ -74,19 +76,20 @@ function Studio({ shayari }: { shayari: Shayari }) {
 }
 
 export function ShayariDetailScreen({ id }: { id: string }) {
+  const t = useT("shayariScreen");
   const q = useShayari(id);
   return (
     <div className="mx-auto max-w-5xl animate-fade-up">
       <Link href="/app/shayari" className="-ml-2 mb-2 inline-flex h-11 items-center gap-0.5 rounded-xl pr-3 pl-1 text-[15px] font-medium text-accent hover:bg-fg/[0.04]">
-        <ChevronLeft className="size-5" aria-hidden /> My shayari
+        <ChevronLeft className="size-5" aria-hidden /> {t("back")}
       </Link>
       {q.error ? (
-        <ErrorState error={q.error} onRetry={q.reload} title="Couldn't open this shayari" />
+        <ErrorState error={q.error} onRetry={q.reload} title={t("openFailed")} />
       ) : !q.data ? (
         <PageSkeleton />
       ) : (
         <>
-          <h1 className="mb-6 text-[2.125rem] leading-[1.12] font-bold tracking-[-0.03em]">{q.data.title || "Your shayari"}</h1>
+          <h1 className="mb-6 text-[2.125rem] leading-[1.12] font-bold tracking-[-0.03em]">{q.data.title || t("yourShayari")}</h1>
           <Studio key={q.data.id} shayari={q.data} />
         </>
       )}

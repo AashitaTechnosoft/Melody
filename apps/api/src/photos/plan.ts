@@ -6,7 +6,7 @@
  * Song times are in ms from the song's start; everything in a VideoPlan except its startMs is in ms from
  * the clip's start ("clip time"), and zoom keys are in ms from their photo's start.
  */
-import { VIDEO_RANGE_MIN_MS, type LyricLine, type SectionKind, type Song, type VideoLength, type VideoRange } from '../shared.ts';
+import { storyOnly, videoTurns, VIDEO_RANGE_MIN_MS, type LyricLine, type PhotoGroup, type PhotoOrder, type SectionKind, type Song, type VideoLength, type VideoRange } from '../shared.ts';
 
 /** Each photo without a song. */
 export const PHOTO_MS = 3500;
@@ -69,6 +69,9 @@ export interface ZoomKey {
 /** One photo's turn, in clip time. */
 export interface VideoSegment {
   photoIndex: number;
+  /** Which part of the video it is in (PhotoOrder); `again`: an opening photo come back in the story. */
+  group: PhotoGroup;
+  again?: boolean;
   startMs: number;
   endMs: number;
   /** The part of the song it opens on: "Verse 1", "Chorus", "Music"; "" without a song. */
@@ -87,7 +90,7 @@ export interface VideoPlan {
   /** Where in the song the clip starts (song time). */
   startMs: number;
   durationMs: number;
-  /** One per photo, in order, back to back over [0, durationMs]. */
+  /** One per turn (each photo once, in order, without groups), back to back over [0, durationMs]. */
   segments: VideoSegment[];
   /** The lines inside the clip, every time in them (line, words, notes) shifted to clip time and cut to the clip. */
   lines: LyricLine[];
@@ -149,19 +152,37 @@ function partLabels(parts: SongPart[]): string[] {
 
 const NAMES: Record<SectionKind, string> = { intro: 'Intro', verse: 'Verse', prechorus: 'Pre-chorus', chorus: 'Chorus', bridge: 'Bridge', outro: 'Outro' };
 
+/** In clip time: where the singing proper starts (after music and any spoken or sung intro), if inside the clip. */
+function introEnd(parts: { kind: PartKind; startMs: number; endMs: number }[], durationMs: number): number | undefined {
+  const first = parts.find((p) => p.kind !== 'music' && p.kind !== 'intro' && p.endMs > 0);
+  return first && first.startMs > 0 && first.startMs < durationMs ? first.startMs : undefined;
+}
+
+/** In clip time: where the singing proper ends (before an outro and the music after it), if inside the clip. */
+function outroStart(parts: { kind: PartKind; startMs: number; endMs: number }[], durationMs: number): number | undefined {
+  const last = [...parts].reverse().find((p) => p.kind !== 'music' && p.kind !== 'outro' && p.startMs < durationMs);
+  return last && last.endMs > 0 && last.endMs < durationMs ? last.endMs : undefined;
+}
+
 /**
  * Plans the video. Without a song (or its music) each photo shows PHOTO_MS in silence. With one, the
  * clip is the whole song ('full'), about SONG_CLIP_MS from just before the first chorus ('clip'), or the
  * part the person picked ('custom', `range` in song time; without one, as 'clip'), and the photos change on the starts of the song's parts where one is near an equal share, else on a line
  * start, so a photo changes with the song rather than mid-line.
+ *
+ * `order` (default: every photo in the story, in order): the opening photos fill the clip up to where the
+ * singing proper starts and the closing ones from where it ends, when the clip has room there; else each
+ * group takes its share of the clip like any other photos.
  */
-export function planVideo(photos: number, song?: SongLike, length: VideoLength = 'clip', range?: VideoRange): VideoPlan {
-  const n = Math.max(0, Math.floor(photos));
+export function planVideo(photos: number, song?: SongLike, length: VideoLength = 'clip', range?: VideoRange, order: PhotoOrder = storyOnly(photos)): VideoPlan {
+  const turns = videoTurns(order);
+  const n = turns.length;
+  const turn = (i: number) => ({ photoIndex: turns[i].photoIndex, group: turns[i].group, ...(turns[i].again && { again: true }) });
   if (!song) {
     const segments = Array.from({ length: n }, (_, i) => {
       // Alternately in and out, so one photo doesn't seem to jump into the next.
       const zoom = i % 2 === 0 ? [key(0, 1), key(PHOTO_MS, 1 + PLAIN_PUSH)] : [key(0, 1 + PLAIN_PUSH), key(PHOTO_MS, 1)];
-      return { photoIndex: i, startMs: i * PHOTO_MS, endMs: (i + 1) * PHOTO_MS, label: '', zoom };
+      return { ...turn(i), startMs: i * PHOTO_MS, endMs: (i + 1) * PHOTO_MS, label: '', zoom };
     });
     return { startMs: 0, durationMs: n * PHOTO_MS, segments, lines: [], chorus: [], music: [] };
   }
@@ -173,13 +194,33 @@ export function planVideo(photos: number, song?: SongLike, length: VideoLength =
   // The parts in clip time (they may run before 0 or past the end).
   const clipParts = parts.map((p, i) => ({ kind: p.kind, startMs: p.startMs - startMs, endMs: p.endMs - startMs, label: labels[i] }));
 
-  const cuts = photoCuts(
-    n,
-    durationMs,
-    clipParts.map((p) => p.startMs),
-    lines.map((l) => l.startMs - startMs),
-  );
-  const edges = [0, ...cuts, durationMs];
+  const partStarts = clipParts.map((p) => p.startMs);
+  const lineStarts = lines.map((l) => l.startMs - startMs);
+  /** Where `count` photos change between `from` and `to`. */
+  const cutsIn = (count: number, from: number, to: number) =>
+    photoCuts(
+      count,
+      to - from,
+      partStarts.map((t) => t - from),
+      lineStarts.map((t) => t - from),
+    ).map((t) => t + from);
+
+  // Where the opening ends and the closing starts: at the singing's own start and end when the clip has
+  // room there for every photo, else where an equal share of the clip would put them.
+  const o = order.opening.length;
+  const c = order.closing.length;
+  const middle = n - o - c;
+  const even = [0, ...cutsIn(n, 0, durationMs), durationMs];
+  let a = even[o];
+  let b = even[n - c];
+  if (middle > 0) {
+    const intro = o ? introEnd(clipParts, durationMs) : undefined;
+    if (intro !== undefined && intro >= o * MIN_PHOTO_MS && durationMs - intro >= (n - o) * MIN_PHOTO_MS) a = intro;
+    const outro = c ? outroStart(clipParts, durationMs) : undefined;
+    if (outro !== undefined && durationMs - outro >= c * MIN_PHOTO_MS && outro - a >= middle * MIN_PHOTO_MS) b = outro;
+  }
+  // Group by group; with no story between them, the opening ends where the closing starts (a = b).
+  const edges = [0, ...cutsIn(o, 0, a), ...(o && middle + c ? [a] : []), ...cutsIn(middle, a, b), ...(c && middle ? [b] : []), ...cutsIn(c, b, durationMs), durationMs];
   const segments: VideoSegment[] = [];
   for (let i = 0; i < n; i++) {
     const s = edges[i];
@@ -192,7 +233,7 @@ export function planVideo(photos: number, song?: SongLike, length: VideoLength =
     const sung = seen.find((p) => p.kind !== 'music');
     const opens = seen[0]?.kind === 'music' && sung && onScreen(sung) > onScreen(seen[0]) ? sung : (seen[0] ?? shown[0] ?? clipParts.at(-1));
     const easeOut = length === 'full' && i === n - 1;
-    segments.push({ photoIndex: i, startMs: s, endMs: e, label: opens?.label ?? '', zoom: zoomKeys(s, e, shown, easeOut) });
+    segments.push({ ...turn(i), startMs: s, endMs: e, label: opens?.label ?? '', zoom: zoomKeys(s, e, shown, easeOut) });
   }
 
   const spans = (kind: PartKind) =>

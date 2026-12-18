@@ -28,7 +28,7 @@
  *  - TODO(storage): upload the instrumental + gated male/female tracks to Supabase Storage and return URLs.
  *  - TODO(licence): confirm the plan's licence allows commercial use of generated songs (PLAN.md §5).
  */
-import { cleanBlendGenres, cleanStyleText, songBpm } from '../shared.ts';
+import { cleanBlendGenres, cleanStyleText, emphasisedLines, respell, songBpm, songDirections } from '../shared.ts';
 import type { Song } from '../shared.ts';
 import type { GeneratedSong, GenerationProgress, MusicProvider } from './provider.ts';
 
@@ -60,10 +60,14 @@ const clampSection = (ms: number) => Math.max(3000, Math.min(120000, Math.round(
  * Builds a music_v1 composition plan from our song. Each run of consecutive lines
  * with the same section kind AND the same part becomes one ElevenLabs section, so
  * the voice style can be set per section and section durations match our line
- * timings (which the duet gating relies on).
+ * timings (which the duet gating relies on). The person's own instructions (Song.instructions) add their
+ * voice and arrangement notes to the global styles, mark the section with a line to sing with feeling, and
+ * write names as they should sound in the lines sent (never in the song's own lines).
  */
 export function buildCompositionPlan(song: Song): ElevenLabsMusicPrompt {
   const sections: ElevenLabsSection[] = [];
+  const asked = songDirections(song.instructions);
+  const felt = new Set(emphasisedLines(song.lines, asked.emphasis));
   const first = song.lines[0];
   if (first && first.startMs >= 3000) {
     sections.push({ section_name: 'Intro', positive_local_styles: ['instrumental intro'], negative_local_styles: ['vocals'], duration_ms: clampSection(first.startMs), lines: [] });
@@ -73,16 +77,18 @@ export function buildCompositionPlan(song: Song): ElevenLabsMusicPrompt {
   while (i < song.lines.length) {
     const l = song.lines[i];
     let j = i;
-    while (j + 1 < song.lines.length && song.lines[j + 1].section === l.section && song.lines[j + 1].part === l.part && j + 1 - i < 30) j++;
+    while (j + 1 < song.lines.length && song.lines[j + 1].section === l.section && song.lines[j + 1].part === l.part && !!song.lines[j + 1].spoken === !!l.spoken && j + 1 - i < 30) j++;
     const run = song.lines.slice(i, j + 1);
     counts[l.section] = (counts[l.section] ?? 0) + 1;
-    const voice = song.isDuet ? VOICE_STYLE[l.part] : 'lead vocal';
+    const voice = song.isDuet ? VOICE_STYLE[l.part] : asked.voice ? VOICE_STYLE[asked.voice] : 'lead vocal';
+    const peak = run.some((_, k) => felt.has(i + k)) ? ['special emotional emphasis, the emotional peak of the song'] : [];
     sections.push({
-      section_name: `${l.section[0].toUpperCase()}${l.section.slice(1)} ${counts[l.section]}${song.isDuet ? ` (${l.part})` : ''}`.slice(0, 100),
-      positive_local_styles: [voice],
-      negative_local_styles: song.isDuet && l.part !== 'both' ? [l.part === 'male' ? 'female vocals' : 'male vocals'] : [],
+      section_name: `${l.spoken ? 'Spoken ' : ''}${l.section[0].toUpperCase()}${l.section.slice(1)} ${counts[l.section]}${song.isDuet ? ` (${l.part})` : ''}`.slice(0, 100),
+      // A spoken part: the voice talks over soft music.
+      positive_local_styles: l.spoken ? [voice, 'spoken word', 'talking, not singing', 'soft music underneath', ...peak] : [voice, ...peak],
+      negative_local_styles: [...(song.isDuet && l.part !== 'both' ? [l.part === 'male' ? 'female vocals' : 'male vocals'] : []), ...(l.spoken ? ['singing', 'melody in the voice'] : [])],
       duration_ms: clampSection(run.at(-1)!.endMs - run[0].startMs),
-      lines: run.map((r) => r.text.slice(0, 200)),
+      lines: run.map((r) => respell(r.text, asked.pronounce).slice(0, 200)),
     });
     i = j + 1;
   }
@@ -102,6 +108,7 @@ export function buildCompositionPlan(song: Song): ElevenLabsMusicPrompt {
       ...(song.rhythm && song.rhythm !== 'auto' ? [`${song.rhythm} rhythm`] : []),
       ...(song.light ? ['light, soft, sparse arrangement'] : []),
       ...(cleanStyleText(song.styleText) ? [cleanStyleText(song.styleText)] : []),
+      ...(asked.music ? [asked.music] : []),
     ],
     negative_global_styles: [],
     sections,

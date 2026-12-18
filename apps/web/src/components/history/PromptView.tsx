@@ -6,14 +6,12 @@ import {
   isRtl,
   LANGUAGES,
   MOODS,
-  SHAYARI_LANGUAGE_LABEL,
   SHAYARI_LANGUAGES,
   SHAYARI_LENGTH_LABEL,
-  SHAYARI_STYLE_LABEL,
   SHAYARI_STYLES,
-  SHAYARI_THEME_LABEL,
   SHAYARI_THEMES,
   GENRES,
+  type AppKey,
   type ShayariLanguage,
   type ShayariLength,
   type ShayariText,
@@ -21,6 +19,9 @@ import {
 } from "@songmate/shared";
 import { fontFor, SHAYARI_FONTS } from "@/lib/shayariFonts";
 import { cap, GENRE_LABEL } from "@/lib/songs";
+import { useT } from "@/lib/i18n";
+import { hasWord, tr } from "@/lib/words";
+import { shayariOptionLabels } from "@/components/screens/ShayariListScreen";
 import { cx } from "@/components/ui";
 
 /** What a suggestion was asked for: the request body of POST /api/songs/suggest or /api/shayari/suggest. */
@@ -30,7 +31,17 @@ const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object"
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 const oneOf = <T extends string>(all: readonly T[], v: unknown): T | null => (all.includes(v as T) ? (v as T) : null);
 
-/** The thought and the options chosen with it, as short labels. */
+/**
+ * A song option's name in the language on screen, from the songsStyles area (`mood_happy`, `genre_pop`,
+ * `language_hindi`); the English label when that area lacks it.
+ */
+export function songOptionLabel(kind: "mood" | "genre" | "language", id: string): string {
+  const key = `${kind}_${id}`;
+  if (hasWord("songsStyles", key)) return tr("songsStyles", key as AppKey<"songsStyles">);
+  return kind === "genre" ? (GENRE_LABEL[id as keyof typeof GENRE_LABEL] ?? id) : cap(id);
+}
+
+/** The thought and the options chosen with it, as short labels (in the language on screen). */
 export function describePrompt(kind: PromptKind, prompt: unknown): { thoughts: string; options: string[] } {
   const p = obj(prompt);
   const thoughts = str(p.thoughts).trim();
@@ -39,29 +50,34 @@ export function describePrompt(kind: PromptKind, prompt: unknown): { thoughts: s
     const mood = oneOf(MOODS, p.mood);
     const genre = oneOf(GENRES, p.genre);
     const language = oneOf(LANGUAGES, p.language);
-    if (mood) options.push(cap(mood));
+    if (mood) options.push(songOptionLabel("mood", mood));
     const blend = Array.isArray(p.blendGenres) ? p.blendGenres.flatMap((g) => oneOf(GENRES, g) ?? []) : [];
-    if (genre) options.push([genre, ...blend].map((g) => GENRE_LABEL[g]).join(" + "));
-    if (language) options.push(cap(language));
-    if (typeof p.isDuet === "boolean") options.push(p.isDuet ? "Duet" : "Solo");
+    if (genre) options.push([genre, ...blend].map((g) => songOptionLabel("genre", g)).join(" + "));
+    if (language) options.push(songOptionLabel("language", language));
+    if (typeof p.isDuet === "boolean") options.push(p.isDuet ? tr("historyParts", "duet") : tr("historyParts", "solo"));
   } else {
     const lines = Number(p.lines) as ShayariLength;
     const theme = oneOf(SHAYARI_THEMES, p.theme);
     const style = oneOf(SHAYARI_STYLES, p.style);
     const language = oneOf(SHAYARI_LANGUAGES, p.language);
-    if (SHAYARI_LENGTH_LABEL[lines]) options.push(`${SHAYARI_LENGTH_LABEL[lines].label} · ${SHAYARI_LENGTH_LABEL[lines].caption}`);
-    if (language) options.push(SHAYARI_LANGUAGE_LABEL[language].label);
-    if (theme && theme !== "auto") options.push(SHAYARI_THEME_LABEL[theme]);
-    if (style) options.push(SHAYARI_STYLE_LABEL[style].label);
-    if (p.ghazal === true) options.push("Ghazal style");
+    const labels = shayariOptionLabels((key, vars) => tr("shayariOptionsScreen", key, vars));
+    if (SHAYARI_LENGTH_LABEL[lines]) {
+      const { label, caption } = labels.length(lines);
+      options.push(`${label} · ${caption}`);
+    }
+    if (language) options.push(labels.language(language).label);
+    if (theme && theme !== "auto") options.push(labels.theme(theme));
+    if (style) options.push(labels.style(style).label);
+    if (p.ghazal === true) options.push(tr("historyParts", "ghazalStyle"));
     const pen = str(p.penName).trim();
-    if (pen) options.push(`Pen name: ${pen}`);
+    if (pen) options.push(tr("historyParts", "penName", { name: pen }));
   }
   return { thoughts, options };
 }
 
 /** The thought in quotes and the options as quiet tags; `action` goes at the end of the tags. */
 export function PromptSummary({ kind, prompt, clamp, action }: { kind: PromptKind; prompt: unknown; clamp?: boolean; action?: ReactNode }) {
+  const t = useT("historyParts");
   const { thoughts, options } = describePrompt(kind, prompt);
   return (
     <div className="min-w-0 space-y-2.5">
@@ -71,13 +87,13 @@ export function PromptSummary({ kind, prompt, clamp, action }: { kind: PromptKin
             &ldquo;<bdi>{thoughts}</bdi>&rdquo;
           </>
         ) : (
-          "No thought written"
+          t("noThought")
         )}
       </p>
       {(options.length > 0 || action) && (
         <div className="flex flex-wrap items-center gap-1.5">
           {options.length > 0 && (
-            <ul role="list" className="contents" aria-label="Options">
+            <ul role="list" className="contents" aria-label={t("options")}>
               {options.map((o) => (
                 <li key={o} className="rounded-lg bg-fg/[0.06] px-2 py-0.5 text-xs font-medium text-muted">
                   {o}
@@ -97,10 +113,11 @@ export function PromptSummary({ kind, prompt, clamp, action }: { kind: PromptKin
  * on wide screens (see PromptLayout) and above the results on phones.
  */
 export function PromptPanel({ kind, prompt, onEdit, className }: { kind: PromptKind; prompt: unknown; onEdit?: () => void; className?: string }) {
+  const t = useT("historyParts");
   return (
     <details open className={cx("group rounded-[18px] bg-card", className)}>
       <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-[18px] px-4 text-[13px] font-semibold text-muted select-none hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden">
-        Your prompt
+        {t("yourPrompt")}
         <ChevronDown className="size-4 transition-transform duration-150 group-open:rotate-180" aria-hidden />
       </summary>
       <div className="px-4 pb-3">
@@ -115,7 +132,7 @@ export function PromptPanel({ kind, prompt, onEdit, className }: { kind: PromptK
                 onClick={onEdit}
                 className="-my-2 inline-flex min-h-11 items-center gap-1 rounded-lg px-1.5 text-[13px] font-semibold text-accent hover:underline"
               >
-                <Pencil className="size-3.5" aria-hidden /> Change
+                <Pencil className="size-3.5" aria-hidden /> {t("change")}
               </button>
             )
           }

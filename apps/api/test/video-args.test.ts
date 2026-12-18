@@ -88,3 +88,9 @@ test('pingPongArgs plays the clip forward then backward, silent', () => {
   assert.ok(args.includes('-an'));
   assert.equal(args.at(-1), '/tmp/out.mp4');
 });
+
+test('a crossfade after a cut or flash gets the photos\' timebase back (concat changes it, xfade needs it)', () => {
+  const g = graph(parts(4, { transitions: ['cut', 'fade', 'flash'] }));
+  assert.equal(count(g, 'concat=n=2:v=1:a=0,settb=1/30'), 2);
+  assert.match(g, /\[x1\]\[p2\]xfade=transition=fade/);
+});

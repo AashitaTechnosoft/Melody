@@ -4,6 +4,10 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { Check, ChevronDown, Palette } from "lucide-react";
 import { cx } from "@/components/ui";
 import { isLightColor } from "@/lib/pictureText";
+import { useT } from "@/lib/i18n";
+
+/** A colour's name: a `pictureParts` word. */
+type ColorName = "white" | "black" | "gold" | "saffron" | "red" | "pink" | "sky" | "green" | "cream" | "maroon" | "navy" | "plum";
 
 export function Slider({
   label,
@@ -44,25 +48,25 @@ export function Slider({
 }
 
 /** Colours for words. */
-export const TEXT_COLORS: { value: string; label: string }[] = [
-  { value: "#ffffff", label: "White" },
-  { value: "#1d1d1f", label: "Black" },
-  { value: "#ffd54a", label: "Gold" },
-  { value: "#f7a35c", label: "Saffron" },
-  { value: "#e8344a", label: "Red" },
-  { value: "#ff8fb1", label: "Pink" },
-  { value: "#7cc4ff", label: "Sky" },
-  { value: "#7ee0a1", label: "Green" },
+export const TEXT_COLORS: { value: string; name: ColorName }[] = [
+  { value: "#ffffff", name: "white" },
+  { value: "#1d1d1f", name: "black" },
+  { value: "#ffd54a", name: "gold" },
+  { value: "#f7a35c", name: "saffron" },
+  { value: "#e8344a", name: "red" },
+  { value: "#ff8fb1", name: "pink" },
+  { value: "#7cc4ff", name: "sky" },
+  { value: "#7ee0a1", name: "green" },
 ];
 
 /** Colours for the solid panel behind the words. */
-export const PANEL_COLORS: { value: string; label: string }[] = [
-  { value: "#111114", label: "Black" },
-  { value: "#ffffff", label: "White" },
-  { value: "#f3e7cb", label: "Cream" },
-  { value: "#7a1626", label: "Maroon" },
-  { value: "#13233f", label: "Navy" },
-  { value: "#2c1f4a", label: "Plum" },
+export const PANEL_COLORS: { value: string; name: ColorName }[] = [
+  { value: "#111114", name: "black" },
+  { value: "#ffffff", name: "white" },
+  { value: "#f3e7cb", name: "cream" },
+  { value: "#7a1626", name: "maroon" },
+  { value: "#13233f", name: "navy" },
+  { value: "#2c1f4a", name: "plum" },
 ];
 
 /** A row of colour dots, an "Auto" choice (when `auto` is given) and any colour of one's own. */
@@ -76,10 +80,11 @@ export function Swatches({
   label: string;
   value: string | null;
   onChange: (v: string | null) => void;
-  colors: { value: string; label: string }[];
+  colors: { value: string; name: ColorName }[];
   /** The label of "no colour of its own". */
   auto?: string;
 }) {
+  const t = useT("pictureParts");
   const own = value !== null && !colors.some((c) => c.value === value);
   const dot = "relative grid size-9 shrink-0 place-items-center rounded-full ring-1 ring-line-strong transition-transform active:scale-95";
   return (
@@ -90,12 +95,12 @@ export function Swatches({
         </button>
       )}
       {colors.map((c) => (
-        <button key={c.value} type="button" aria-label={c.label} title={c.label} aria-pressed={value === c.value} onClick={() => onChange(c.value)} className={cx(dot, value === c.value && "ring-2 ring-accent ring-offset-2 ring-offset-bg")} style={{ background: c.value }}>
+        <button key={c.value} type="button" aria-label={t(c.name)} title={t(c.name)} aria-pressed={value === c.value} onClick={() => onChange(c.value)} className={cx(dot, value === c.value && "ring-2 ring-accent ring-offset-2 ring-offset-bg")} style={{ background: c.value }}>
           {value === c.value && <Check className="size-4" style={{ color: isLightColor(c.value) ? "#1d1d1f" : "#ffffff" }} aria-hidden />}
         </button>
       ))}
-      <label className={cx(dot, "cursor-pointer overflow-hidden", own && "ring-2 ring-accent ring-offset-2 ring-offset-bg")} title="Another colour" style={own ? { background: value! } : { background: "conic-gradient(#e8344a, #ffd54a, #7ee0a1, #7cc4ff, #b388ff, #e8344a)" }}>
-        <span className="sr-only">Another colour</span>
+      <label className={cx(dot, "cursor-pointer overflow-hidden", own && "ring-2 ring-accent ring-offset-2 ring-offset-bg")} title={t("anotherColour")} style={own ? { background: value! } : { background: "conic-gradient(#e8344a, #ffd54a, #7ee0a1, #7cc4ff, #b388ff, #e8344a)" }}>
+        <span className="sr-only">{t("anotherColour")}</span>
         {!own && <Palette className="size-4 text-white drop-shadow" aria-hidden />}
         <input type="color" value={value ?? "#ffffff"} onChange={(e) => onChange(e.target.value.toLowerCase())} className="absolute inset-0 cursor-pointer opacity-0" />
       </label>

@@ -7,7 +7,9 @@ import { ArrowLeft, Loader2, Mic, Pencil, Trash2 } from "lucide-react";
 import type { Song } from "@songmate/shared";
 import { deleteSong, useTakes, useVoiceProfile } from "@/lib/data";
 import { InlineError } from "@/components/ApiState";
-import { cap, isCatalog, keyAfter, singHref, songDuration, songHref, songSubtitle, suggestedTranspose } from "@/lib/songs";
+import { isCatalog, keyAfter, languageLabel, moodLabel, singHref, songDuration, songHref, songSubtitle, suggestedTranspose } from "@/lib/songs";
+import { useT } from "@/lib/i18n";
+import { tr } from "@/lib/words";
 import { defaultVersion, singVersions, type SingVersion } from "@/lib/versions";
 import { WithSong } from "@/components/WithSong";
 import { SongArt } from "@/components/songs/SongArt";
@@ -27,11 +29,12 @@ export function SongDetailScreen({ id }: { id: string }) {
 }
 
 function notReady(song: Song): string {
-  if (isCatalog(song)) return song.status === "draft" ? "Not ready yet" : "Getting it ready…";
-  return song.status === "draft" ? "Still a draft" : "Making the music…";
+  if (isCatalog(song)) return tr("songDetail", song.status === "draft" ? "notReadyYet" : "gettingReady");
+  return tr("songDetail", song.status === "draft" ? "stillDraft" : "makingMusic");
 }
 
 function Detail({ song }: { song: Song }) {
+  const t = useT("songDetail");
   const router = useRouter();
   const profile = useVoiceProfile();
   const takesQ = useTakes(song.id);
@@ -48,14 +51,14 @@ function Detail({ song }: { song: Song }) {
   const versions = singVersions(song);
   const version = versions.find((v) => v.id === picked) ?? defaultVersion(song, profile);
   const choice = version.choice;
-  const songTakes = (takesQ.data ?? []).filter((t) => t.songId === song.id);
+  const songTakes = (takesQ.data ?? []).filter((take) => take.songId === song.id);
   // A duet opens in the key that suits this voice (or the last one used); a solo version has its own key.
   const suggested = song.isDuet ? suggestedTranspose(song, choice, profile) : 0;
   const meta = [
-    !catalog && cap(song.mood),
-    !catalog && cap(song.language),
+    !catalog && moodLabel(song.mood),
+    !catalog && languageLabel(song.language),
     song.key,
-    `${song.bpm} bpm`,
+    t("bpm", { count: song.bpm }),
     songDuration(song),
   ].filter(Boolean);
 
@@ -76,7 +79,7 @@ function Detail({ song }: { song: Song }) {
   return (
     <div className="animate-fade-up mx-auto max-w-[1120px]">
       <Link href="/app/search" className="-mt-2 mb-3 inline-flex min-h-11 items-center gap-1.5 rounded-full text-sm font-medium text-muted transition-colors duration-150 hover:text-fg">
-        <ArrowLeft className="size-4" aria-hidden /> Sing
+        <ArrowLeft className="size-4" aria-hidden /> {t("sing")}
       </Link>
 
       <header className="flex items-center gap-3.5 sm:gap-8">
@@ -87,7 +90,7 @@ function Detail({ song }: { song: Song }) {
           <p className="mt-0.5 text-[13px] text-muted tabular-nums sm:mt-1 sm:text-[15px]">{meta.join(" · ")}</p>
           {(song.isDuet || song.ownVoice || !ready) && (
             <div className="mt-2 flex flex-wrap gap-2 sm:mt-3">
-              {song.isDuet && <Badge color={partColor.both}>Duet</Badge>}
+              {song.isDuet && <Badge color={partColor.both}>{t("duet")}</Badge>}
               {song.ownVoice && <OwnVoiceBadge />}
               <StatusBadge song={song} />
             </div>
@@ -106,7 +109,7 @@ function Detail({ song }: { song: Song }) {
         {catalog ? (
           song.catalog && (
             <LinkButton href={songHref(song)} size="lg" className="w-full sm:w-auto">
-              <Mic className="size-5" aria-hidden /> {ready ? "Choose your version" : "Open song"}
+              <Mic className="size-5" aria-hidden /> {ready ? t("chooseVersion") : t("openSong")}
             </LinkButton>
           )
         ) : ready ? (
@@ -116,7 +119,7 @@ function Detail({ song }: { song: Song }) {
             version={version}
             onVersion={(v) => setPicked(v.id)}
             sing={singNow}
-            hint={suggested !== 0 ? `${keyAfter(song, suggested)} suits your voice.` : undefined}
+            hint={suggested !== 0 ? t("suitsVoice", { key: keyAfter(song, suggested) }) : undefined}
             dedicate={() => setDedicating(true)}
           />
         ) : (
@@ -127,7 +130,7 @@ function Detail({ song }: { song: Song }) {
               title={notReady(song)}
             />
             <LinkButton href={song.status === "draft" ? `/app/songs/${song.id}/edit` : `/app/songs/${song.id}/generating`} size="lg" className="w-full">
-              {song.status === "draft" ? "Finish lyrics" : "View progress"}
+              {song.status === "draft" ? t("finishLyrics") : t("viewProgress")}
             </LinkButton>
           </div>
         )}
@@ -137,10 +140,10 @@ function Detail({ song }: { song: Song }) {
         {takesQ.error != null && <InlineError error={takesQ.error} onRetry={takesQ.reload} />}
         {songTakes.length > 0 && (
           <section className="max-w-[720px]">
-            <SectionTitle title="Your takes" />
+            <SectionTitle title={t("yourTakes")} />
             <ListGroup>
-              {songTakes.slice(0, 5).map((t) => (
-                <TakeRow key={t.id} take={t} />
+              {songTakes.slice(0, 5).map((take) => (
+                <TakeRow key={take.id} take={take} />
               ))}
             </ListGroup>
           </section>
@@ -148,16 +151,16 @@ function Detail({ song }: { song: Song }) {
 
         <section className="max-w-[720px] min-w-0">
           <SectionTitle
-            title="Lyrics"
+            title={t("lyrics")}
             action={
               !catalog && (
                 <LinkButton href={`/app/songs/${song.id}/edit`} variant="ghost" className="-my-2.5 -mr-3 !px-3">
-                  <Pencil className="size-4" aria-hidden /> Edit lyrics
+                  <Pencil className="size-4" aria-hidden /> {t("editLyrics")}
                 </LinkButton>
               )
             }
           />
-          {song.lines.length === 0 && <p className="text-muted">No lyrics yet.</p>}
+          {song.lines.length === 0 && <p className="text-muted">{t("noLyrics")}</p>}
           <PhotoBackdrop url={backgroundOf(song)} className="py-3 sm:px-2 sm:py-5">
             <SongLyrics song={song} choice={choice} audio={audio} onPhoto={!!backgroundOf(song)} />
           </PhotoBackdrop>
@@ -171,21 +174,21 @@ function Detail({ song }: { song: Song }) {
             {confirming ? (
               <Card className="space-y-4 p-5">
                 <p>
-                  Delete <span className="font-semibold">“{song.title}”</span> and all its takes? This can&apos;t be undone.
+                  {t.rich("deleteConfirm", { title: <span className="font-semibold">“{song.title}”</span> })}
                 </p>
                 {deleteError != null && <InlineError error={deleteError} />}
                 <div className="flex gap-2">
                   <Button variant="secondary" className="flex-1" disabled={deleting} onClick={() => setConfirming(false)}>
-                    Cancel
+                    {t("cancel")}
                   </Button>
                   <Button variant="danger" className="flex-1" disabled={deleting} onClick={() => void remove()}>
-                    {deleting ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Trash2 className="size-4" aria-hidden />} Delete
+                    {deleting ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Trash2 className="size-4" aria-hidden />} {t("delete")}
                   </Button>
                 </div>
               </Card>
             ) : (
               <Button variant="ghost" className="-ml-3 !px-3 !text-danger" onClick={() => setConfirming(true)}>
-                <Trash2 className="size-4" aria-hidden /> Delete song
+                <Trash2 className="size-4" aria-hidden /> {t("deleteSong")}
               </Button>
             )}
           </div>

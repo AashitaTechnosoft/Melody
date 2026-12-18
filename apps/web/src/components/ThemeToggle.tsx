@@ -4,6 +4,7 @@ import { useCallback, useLayoutEffect, useState } from "react";
 import { Moon, Sun } from "lucide-react";
 import { THEME_KEY, type Theme } from "@/lib/theme";
 import { cx } from "./ui";
+import { useT } from "@/lib/i18n";
 
 /** Fired on window whenever the theme changes, so every toggle on the page stays in sync. */
 const THEME_EVENT = "songmate:theme";
@@ -62,9 +63,10 @@ export function useTheme(): [Theme, (t: Theme) => void] {
 
 /** Light/dark switch: an icon button, or icon plus label with `withLabel`. */
 export function ThemeToggle({ className, withLabel }: { className?: string; withLabel?: boolean }) {
+  const t = useT("commonUi");
   const [theme, setTheme] = useTheme();
   const Icon = theme === "dark" ? Sun : Moon;
-  const label = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
+  const label = theme === "dark" ? t("toLight") : t("toDark");
   return (
     <button
       type="button"
@@ -79,7 +81,7 @@ export function ThemeToggle({ className, withLabel }: { className?: string; with
       )}
     >
       <Icon className="size-[18px]" strokeWidth={1.75} />
-      {withLabel && <span>{theme === "dark" ? "Light mode" : "Dark mode"}</span>}
+      {withLabel && <span>{theme === "dark" ? t("lightMode") : t("darkMode")}</span>}
     </button>
   );
 }

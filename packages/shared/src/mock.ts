@@ -15,7 +15,9 @@ import type {
   Take,
   VoiceProfile,
 } from './types.ts';
-import { genreBpm, lineBars } from './tempo.ts';
+import { clampGenreBpm, genreBpm, lineBars } from './tempo.ts';
+import { cutInstructions } from './lyrics-paste.ts';
+import { songDirections } from './song-instructions.ts';
 import { syllableCount } from './words.ts';
 
 // ---------- melody builder ----------
@@ -60,6 +62,7 @@ interface RawLine {
   section: SectionKind;
   text: string;
   part: Part;
+  spoken?: boolean;
 }
 
 /** Root note per part: male guide sits an octave-ish below the female guide. */
@@ -104,6 +107,7 @@ export function buildLines(songId: string, raw: RawLine[], bpm: number): LyricLi
       startMs: Math.round(t),
       endMs: Math.round(t + len),
       notes: melodyFor(r.text, Math.round(t), Math.round(t + len), ROOT[r.part], hash(songId + i)),
+      ...(r.spoken && { spoken: true }),
     };
     t += len;
     return line;
@@ -294,8 +298,11 @@ export const cleanBlendGenres = (genre: Genre, blend: readonly Genre[] | undefin
 /** A new draft song with the user's choices and no lyrics yet: the AI or the user writes the title and lines. */
 export function newSong(input: CreateSongInput): Song {
   const id = `song-${Date.now()}`;
-  // The genre sets the tempo range; slow / medium / fast is a place inside it (tempo.ts).
-  const bpm = genreBpm(input.genre, input.tempo);
+  // The genre sets the tempo range; slow / medium / fast is a place inside it (tempo.ts). A tempo the
+  // person's instructions ask for wins, kept inside the genre's range.
+  const instructions = cutInstructions(input.instructions ?? '');
+  const asked = songDirections(instructions).bpm;
+  const bpm = asked ? clampGenreBpm(input.genre, asked) : genreBpm(input.genre, input.tempo);
   return {
     id,
     title: 'Untitled Song',
@@ -313,6 +320,8 @@ export function newSong(input: CreateSongInput): Song {
     ownVoice: input.ownVoice ?? false,
     ...(cleanStyleText(input.styleText) ? { styleText: cleanStyleText(input.styleText) } : {}),
     ...(cleanBlendGenres(input.genre, input.blendGenres).length ? { blendGenres: cleanBlendGenres(input.genre, input.blendGenres) } : {}),
+    ...(input.lyrics && input.lyricsLocked ? { lyricsLocked: true } : {}),
+    ...(instructions ? { instructions } : {}),
     createdAt: new Date().toISOString(),
     coverGradient: GRADIENTS[hash(id) % GRADIENTS.length],
     lines: [],
@@ -327,7 +336,7 @@ export function newSong(input: CreateSongInput): Song {
 export function relayoutSong(song: Song): Song {
   const lines = buildLines(
     song.id,
-    song.lines.map((l) => ({ section: l.section, text: l.text, part: l.part })),
+    song.lines.map((l) => ({ section: l.section, text: l.text, part: l.part, spoken: l.spoken })),
     song.bpm,
   );
   return { ...song, lines, durationMs: Math.round((lines.at(-1)?.endMs ?? 0) + phraseMs(song.bpm)) };
