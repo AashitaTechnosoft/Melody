@@ -426,6 +426,36 @@ export class PgRepo implements Repo {
     await this.pool.query('delete from sessions where token_hash = $1', [tokenHash]);
   }
 
+  async getPin(userId: string) {
+    const { rows } = await this.pool.query('select pin_hash, pin_failures from users where id = $1 and pin_hash is not null', [userId]);
+    return rows[0] ? { hash: rows[0].pin_hash as string, failures: rows[0].pin_failures as number } : undefined;
+  }
+
+  async setPin(userId: string, hash: string) {
+    await this.pool.query('update users set pin_hash = $2, pin_failures = 0 where id = $1', [userId, hash]);
+  }
+
+  async takePinTry(userId: string, max: number) {
+    const { rows } = await this.pool.query(
+      'update users set pin_failures = pin_failures + 1 where id = $1 and pin_hash is not null and pin_failures < $2 returning pin_hash, pin_failures',
+      [userId, max],
+    );
+    return rows[0] ? { hash: rows[0].pin_hash as string, failures: rows[0].pin_failures as number } : undefined;
+  }
+
+  async resetPinFailures(userId: string) {
+    await this.pool.query('update users set pin_failures = 0 where id = $1', [userId]);
+  }
+
+  async allowPinSetup(tokenHash: string, until: Date) {
+    await this.pool.query('update sessions set pin_setup_until = $2 where token_hash = $1', [tokenHash, until]);
+  }
+
+  async pinSetupUntil(tokenHash: string) {
+    const { rows } = await this.pool.query('select pin_setup_until from sessions where token_hash = $1', [tokenHash]);
+    return (rows[0]?.pin_setup_until as Date | null | undefined) ?? undefined;
+  }
+
   async setPlan(userId: string, plan: User['plan']) {
     await this.pool.query('update users set plan = $2 where id = $1', [userId, plan]);
     return this.getUser(userId);

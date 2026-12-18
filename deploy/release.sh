@@ -18,6 +18,9 @@ API_URL=$(grep -E '^NEXT_PUBLIC_API_URL=' "$ENV_FILE" | cut -d= -f2- || true)
 NEXT_PUBLIC_API_URL="$API_URL" NEXT_TELEMETRY_DISABLED=1 npm run build -w web
 chown -R s-melody:s-melody "$REL/apps/web/.next"
 
+echo "== tools"
+bash "$REL/deploy/tools-setup.sh" || echo "!! tools setup failed: song search may not work"
+
 echo "== stem split (CPU)"
 # A failed split setup does not stop the deploy: songs then need the GPU PC, as before.
 bash "$REL/deploy/split-setup.sh" "$REL" || echo "!! split setup failed: melody-split keeps its old venv/unit"

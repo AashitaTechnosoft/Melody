@@ -74,7 +74,8 @@ CATALOG_ENABLED=1
 CATALOG_DOWNLOAD=split         # video lookups and downloads on the stem-split service
 ```
 
-The server needs `yt-dlp` (search; the standalone binary in `/usr/local/bin`, not apt's) and
+The server needs `yt-dlp` (search; the standalone binary in `/usr/local/bin`, not apt's: every
+deploy installs it with `deploy/tools-setup.sh` and fetches it again when it is a week old) and
 `ffmpeg`; the GPU PC needs the current `server.py` + `youtube.py` and yt-dlp in its venv (see
 `apps/stem-split/README.md`). A restart is enough: the website asks `GET /api/catalog` whether
 search is on. The API log then says `catalog: on (private testing, downloads on the GPU box)`.

@@ -59,6 +59,8 @@ import {
   DraftSongBodySchema,
   EmailCodeStartBodySchema,
   EmailCodeVerifyBodySchema,
+  PinBodySchema,
+  PinLoginBodySchema,
   ExercisePatchBodySchema,
   GenerationIdSchema,
   HistoryQuerySchema,
@@ -151,9 +153,9 @@ export interface AppDeps {
 
 const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 /** Reachable without a token on private-guest servers: signing in, and audio that players load by its unguessable URL. */
-const OPEN_PATH = /^\/api\/(auth\/(signup|login|logout|guest|google|email\/(start|verify)|passkey\/(register|login)\/(options|verify))\/?$|auth-options\/?$|i18n\/(story|app)\/?$|audio\/mock\/|media\/)/;
+const OPEN_PATH = /^\/api\/(auth\/(signup|login|logout|guest|google|email\/(start|verify|method)|pin\/login|passkey\/(register|login)\/(options|verify))\/?$|auth-options\/?$|i18n\/(story|app)\/?$|audio\/mock\/|media\/)/;
 /** Signing in or making an account: a session that ended must not get in the way. */
-const SIGNUP_PATH = /^\/api\/auth\/(signup|google|email\/(start|verify)|passkey\/(register|login)\/(options|verify))\/?$/;
+const SIGNUP_PATH = /^\/api\/auth\/(signup|google|email\/(start|verify)|pin\/login|passkey\/(register|login)\/(options|verify))\/?$/;
 /** How long a passkey prompt may stay open. */
 const PASSKEY_CHALLENGE_MS = 5 * 60_000;
 /** The name a passkey is saved under on the device when its new account has no email and no name. */
@@ -243,6 +245,31 @@ function bearer(c: Context): string | undefined {
 
 /** New guests per address in GUEST_WINDOW_MS (a school or office shares one address). */
 const GUESTS_PER_WINDOW = 30;
+/** Wrong MPINs in a row that lock it until a new one is set (after an email code). */
+export const PIN_TRIES = 5;
+/** How long after an email-code sign-in that session may set an MPIN. */
+export const PIN_SETUP_MINUTES = 30;
+/** Keypad shapes and well-known numbers that the patterns in isWeakPin miss. */
+const COMMON_PINS = new Set([
+  '147258', '258369', '147369', '369258', '963852', '852741', '741852', '159753', '159357', '357159', '753951', '951753',
+  '789456', '456789', '654987', '987456', '456123', '321654', '147852', '369852', '102030', '112358', '314159', '271828',
+]);
+/**
+ * Not 6 digits, or easy to guess within five tries: a run up or down (890123 too), a block of 1, 2
+ * or 3 digits repeated (121212, 123123), pairs (112233), the same both ways (123321), or a common one.
+ */
+export function isWeakPin(pin: string): boolean {
+  if (!/^\d{6}$/.test(pin)) return true;
+  const d = [...pin].map(Number);
+  const step = (d[1]! - d[0]! + 10) % 10;
+  const run = (step === 1 || step === 9) && d.every((x, i) => i === 0 || (x - d[i - 1]! + 10) % 10 === step);
+  return (
+    run ||
+    /^(\d)\1{5}$|^(\d\d)\2{2}$|^(\d{3})\3$|^(\d)\4(\d)\5(\d)\6$/.test(pin) ||
+    pin === [...pin].reverse().join('') ||
+    COMMON_PINS.has(pin)
+  );
+}
 const GUEST_WINDOW_MS = 60 * 60_000;
 
 /** The caller's address: the first X-Forwarded-For hop behind a proxy, else the socket's. */
@@ -656,7 +683,65 @@ export function createApp(deps: AppDeps) {
       if (passwordHash) await repo.dropPassword(u.id);
     }
     const r = await signInOrCreate(c, existing, { email: b.email, passwordHash: null, displayName: b.displayName ?? b.email.split('@')[0] });
-    return c.json(r, r.created ? 201 : 200);
+    // The email is proven: this session may set an MPIN for a while. A locked MPIN stays locked
+    // (the wrong tries are not reset) until a new one is set.
+    await repo.allowPinSetup(hashToken(r.token), new Date(now().getTime() + PIN_SETUP_MINUTES * 60_000));
+    return c.json({ ...r, setPin: true }, r.created ? 201 : 200);
+  });
+
+  // ----- MPIN: 6 digits set after an email code, then used instead of one -----
+
+  /** The account (not a guest) with this email, and its MPIN when it has one. */
+  const pinAccount = async (email: string) => {
+    const found = await repo.getUserByEmail(email);
+    if (!found || found.isGuest) return undefined;
+    const { passwordHash: _, ...user } = found;
+    return { user, pin: await repo.getPin(user.id) };
+  };
+
+  // Whether the sign-in page asks for the MPIN or sends a code. This tells anyone whether an email
+  // has an account with an MPIN (the owner's choice, for one fewer step).
+  app.post('/api/auth/email/method', async (c) => {
+    const { email } = await body(c, EmailCodeStartBodySchema);
+    await limitPerAddress(c, 'email-method', 60);
+    const a = await pinAccount(email);
+    return c.json({ method: a?.pin && a.pin.failures < PIN_TRIES ? 'pin' : 'code' });
+  });
+
+  app.post('/api/auth/pin/login', async (c) => {
+    const b = await body(c, PinLoginBodySchema);
+    await limitPerAddress(c, 'login', 60);
+    const a = await pinAccount(b.email);
+    const locked = () => new HttpError(423, 'pin_locked', 'Too many wrong tries. Sign in with a code from your email.');
+    if (!a?.pin) {
+      // Checked against a stand-in hash, so no MPIN takes as long as a wrong one.
+      await verifyPassword(b.pin, NO_PASSWORD_HASH);
+      throw new HttpError(401, 'pin_invalid', 'That email and MPIN don’t match.');
+    }
+    // The try is counted before the check, so guesses sent at once get five in all. A lock is not
+    // a guess counter: once five are used, even the right MPIN is not checked.
+    const tried = await repo.takePinTry(a.user.id, PIN_TRIES);
+    if (!tried) throw locked();
+    if (!(await verifyPassword(b.pin, tried.hash))) {
+      const left = PIN_TRIES - tried.failures;
+      if (left <= 0) throw locked();
+      throw new HttpError(401, 'pin_invalid', `That MPIN isn’t right. ${left} ${left === 1 ? 'try' : 'tries'} left.`, { triesLeft: left });
+    }
+    await repo.resetPinFailures(a.user.id);
+    return c.json(await startSession(a.user));
+  });
+
+  // Sets (or replaces) the MPIN: only from a session an email code started in the last 30 minutes.
+  app.post('/api/auth/pin', async (c) => {
+    const b = await body(c, PinBodySchema);
+    const account = await accountOf(c);
+    const tokenHash = c.get('tokenHash');
+    if (!account || !tokenHash) throw new HttpError(401, 'sign_in_required', 'Please sign in.');
+    const until = await repo.pinSetupUntil(tokenHash);
+    if (!until || until <= now()) throw new HttpError(403, 'pin_setup_expired', 'Sign in with a code from your email to set your MPIN.');
+    if (isWeakPin(b.pin)) throw new HttpError(400, 'pin_weak', 'Pick 6 digits that aren’t easy to guess, like not 123456.');
+    await repo.setPin(account.id, await hashPassword(b.pin));
+    return c.body(null, 204);
   });
 
   // ----- passkeys (WebAuthn): fingerprint, face or the device's PIN -----
@@ -1261,6 +1346,12 @@ export function createApp(deps: AppDeps) {
 
   app.post('/api/songs/:id/generate', async (c) => {
     const song = await getSongOr404(c, c.req.param('id'));
+    if (song.source === 'catalog') {
+      // A found song is imported, never composed: only its running import can be followed here.
+      const running = await repo.activeJobForSong(song.id);
+      if (!running) throw new HttpError(400, 'catalog_song', 'This song was found, not made here. Open it from Search to get it again.');
+      return c.json({ jobId: running.id, status: running.status, existing: true }, 202);
+    }
     if (!song.lines.length) throw new HttpError(400, 'no_lyrics', 'Add some lyrics before generating music.');
     if (deps.musicReady === false) {
       throw new HttpError(503, 'music_not_configured', 'Music making is not set up on this server yet. Your lyrics are saved, so you can create the music later.');

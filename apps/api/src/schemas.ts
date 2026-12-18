@@ -427,6 +427,17 @@ export const EmailCodeVerifyBodySchema = z.object({
   displayName: z.preprocess((v) => (typeof v === 'string' && !v.trim() ? undefined : v), z.string().trim().min(1).max(60).optional()),
 });
 
+/** POST /api/auth/pin/login: email and MPIN. Any text is accepted so a wrong one is always a 401 pin_invalid. */
+export const PinLoginBodySchema = z.object({
+  email: z.string().trim().toLowerCase().pipe(z.email('Enter a valid email address.')).pipe(z.string().max(254)),
+  pin: z.string().max(20),
+});
+
+/** POST /api/auth/pin: the new MPIN (6 digits, checked by the route so the answer is pin_weak). */
+export const PinBodySchema = z.object({
+  pin: z.string().max(20),
+});
+
 /** POST /api/auth/google: the ID token from Google's sign-in button. */
 export const GoogleSignInBodySchema = z.object({
   credential: z.string().min(20).max(8192),

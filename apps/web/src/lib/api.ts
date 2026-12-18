@@ -93,7 +93,14 @@ export function errorMessage(err: unknown): string {
     if (err.code === "ai_refused") return err.message;
     const first = err.details?.[0]?.message;
     // In English the server's own sentence (it can be more exact); otherwise ours for this code, if we have one.
-    const ours = currentLang() !== "en" && hasWord("errors", err.code) ? tr("errors", err.code as AppKey<"errors">) : null;
+    const translate = currentLang() !== "en" && hasWord("errors", err.code);
+    // A wrong MPIN says how many tries are left (in `details`), worded for the language on screen.
+    const left = err.info?.triesLeft;
+    const ours = !translate
+      ? null
+      : err.code === "pin_invalid" && typeof left === "number"
+        ? tr("errors", "pinWrongLeft", { left })
+        : tr("errors", err.code as AppKey<"errors">);
     const base = ours ?? (err.code === "validation_error" && first ? first : err.message);
     if (err.retryAfterSec) return tr("errors", "retryIn", { message: base, seconds: err.retryAfterSec });
     return base;
@@ -399,6 +406,8 @@ export interface AuthResponse {
   guestKept?: boolean;
   /** Email code: true when this sign-in made a new account. */
   created?: boolean;
+  /** Email code: this session may set an MPIN now (for 30 minutes). */
+  setPin?: boolean;
 }
 
 /** What the sign-in page can offer (GET /api/auth-options). */
@@ -538,6 +547,12 @@ export const api = {
   /** Signs in (or makes the account) with the emailed code. Sent with this browser's guest, if any, so a new account keeps its songs. */
   emailVerify: (input: { email: string; code: string; displayName?: string }) =>
     request<AuthResponse>("POST", "/api/auth/email/verify", input, { auth: "ifAny" }),
+  /** Whether this email signs in with its MPIN or gets a code. */
+  emailMethod: (email: string) => request<{ method: "pin" | "code" }>("POST", "/api/auth/email/method", { email }, { auth: false }),
+  /** Signs in with email and MPIN. 401 pin_invalid (tries left in the message and in details.triesLeft), 423 pin_locked. */
+  pinLogin: (input: { email: string; pin: string }) => request<AuthResponse>("POST", "/api/auth/pin/login", input, { auth: "ifAny" }),
+  /** Sets the MPIN: only right after an email-code sign-in (403 pin_setup_expired otherwise). */
+  setPin: (pin: string) => request<void>("POST", "/api/auth/pin", { pin }),
   /** Signed out: a new account (email optional). Signed in: a passkey for this account. */
   passkeyRegisterOptions: <O>(input: { email?: string; displayName?: string }) =>
     request<PasskeyChallenge<O>>("POST", "/api/auth/passkey/register/options", input, { auth: "ifAny" }),

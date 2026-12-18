@@ -17,7 +17,7 @@ import { MusicScene } from "@/components/site/MusicScene";
 import { useT } from "@/lib/i18n";
 
 /** The button (or field) an attempt started from: its spinner and its error show right there, and nowhere else. */
-type Spot = "google" | "passkey" | "newPasskey" | "email" | "code";
+type Spot = "google" | "passkey" | "newPasskey" | "email" | "code" | "pin" | "setPin";
 
 const inputClass =
   "mt-2 h-13 w-full rounded-[14px] border-[1.5px] border-transparent bg-card px-4 text-base text-fg transition-colors placeholder:text-faint hover:bg-card-hover focus:border-accent focus:bg-card focus:outline-none";
@@ -30,6 +30,7 @@ const linkClass = "font-medium text-accent hover:underline disabled:pointer-even
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CODE_LENGTH = 6;
+const PIN_LENGTH = 6;
 const RESEND_AFTER_MS = 30_000;
 
 export function AuthScreen({ next }: { next?: string }) {
@@ -45,13 +46,23 @@ export function AuthScreen({ next }: { next?: string }) {
   // The code step: set once a code is on its way.
   const [sent, setSent] = useState<{ email: string; to: string; minutes: number; at: number; again: boolean } | null>(null);
   const [code, setCode] = useState("");
+  // The MPIN step: the email whose MPIN is asked for.
+  const [pinFor, setPinFor] = useState<string | null>(null);
+  const [pinCode, setPinCode] = useState("");
+  // Said above the code step, e.g. why a code was sent instead of asking for the MPIN.
+  const [notice, setNotice] = useState<string | null>(null);
+  // The set-MPIN step, after an email code: the account's email.
+  const [newPinFor, setNewPinFor] = useState<string | null>(null);
+  const [newPin, setNewPin] = useState("");
+  const [newPin2, setNewPin2] = useState("");
   const [now, setNow] = useState(0);
   /** Counts attempts: a result or error from anything but the latest one is dropped. */
   const attempt = useRef(0);
   const emailRef = useRef<HTMLInputElement>(null);
   const codeRef = useRef<HTMLInputElement>(null);
+  const pinRef = useRef<HTMLInputElement>(null);
   const dest = safeNext(next);
-  const signedInUser = token && me.data && !me.data.user.isGuest ? me.data.user : null;
+  const signedInUser = token && me.data && !me.data.user.isGuest && !newPinFor ? me.data.user : null;
 
   useEffect(() => {
     // Only known in the browser.
@@ -117,10 +128,23 @@ export function AuthScreen({ next }: { next?: string }) {
     }
   };
 
-  /** Signed in: this browser's guest became the account (if `guestKept`), then on to the app. */
+  /**
+   * Signed in: this browser's guest became the account (if `guestKept`), then on to the app; after an
+   * email code, first the set-MPIN step.
+   */
   const finish = (auth: AuthResponse, sameVisitor: boolean) => {
     if (auth.guestKept) setGuestToken(null);
     signIn(auth, sameVisitor || !!auth.guestKept);
+    if (auth.setPin) {
+      setBusy(null);
+      setNewPinFor(auth.user.email ?? sent?.email ?? "");
+      setNewPin("");
+      setNewPin2("");
+      setSent(null);
+      setPinFor(null);
+      setNotice(null);
+      return;
+    }
     router.push(dest);
   };
 
@@ -151,6 +175,7 @@ export function AuthScreen({ next }: { next?: string }) {
         const at = Date.now();
         setNow(at);
         setSent({ email: em, to: r.sentTo || em, minutes: r.expiresInMinutes, at, again });
+        setPinFor(null);
         setCode("");
         if (again) codeRef.current?.focus();
       },
@@ -165,8 +190,69 @@ export function AuthScreen({ next }: { next?: string }) {
     e.preventDefault();
     const em = email.trim();
     if (!EMAIL_RE.test(em)) return fail("email", t("badEmail"));
-    void sendCode(em, false);
+    setNotice(null);
+    void run(
+      "email",
+      async () => {
+        try {
+          return await api.emailMethod(em);
+        } catch (err) {
+          // A server too old to know about MPINs: send a code as before. A private-guest server
+          // answers an unknown route without a token with sign_in_required, not not_found.
+          if (isApiError(err, "not_found") || isApiError(err, "sign_in_required")) return { method: "code" as const };
+          throw err;
+        }
+      },
+      (r) => {
+        if (r.method === "code") return void sendCode(em, false);
+        setBusy(null);
+        setPinCode("");
+        setPinFor(em);
+      },
+    );
   };
+
+  const verifyPin = (digits: string) => {
+    if (!pinFor) return;
+    const em = pinFor;
+    void run(
+      "pin",
+      async () => {
+        try {
+          return { auth: await api.pinLogin({ email: em, pin: digits }) };
+        } catch (err) {
+          // Locked: a code is the way in now, and it goes out right away.
+          if (isApiError(err, "pin_locked")) return { locked: errorMessage(err) };
+          throw err;
+        }
+      },
+      (r) => {
+        if (r.auth) return finish(r.auth, false);
+        setNotice(r.locked);
+        void sendCode(em, false);
+      },
+      (err) => {
+        requestAnimationFrame(() => pinRef.current?.select());
+        return errorMessage(err);
+      },
+    );
+  };
+
+  const enterPin = (raw: string) => {
+    const digits = raw.replace(/\D/g, "").slice(0, PIN_LENGTH);
+    setPinCode(digits);
+    if (error?.at === "pin" || error?.at === "email") setError(null);
+    if (digits.length === PIN_LENGTH && digits !== pinCode) verifyPin(digits);
+  };
+
+  const saveNewPin = (e: FormEvent) => {
+    e.preventDefault();
+    if (newPin.length !== PIN_LENGTH) return fail("setPin", t("sixDigits"));
+    if (newPin !== newPin2) return fail("setPin", t("pinsDiffer"));
+    void run("setPin", () => api.setPin(newPin), () => router.push(dest));
+  };
+
+  const digitsOnly = (raw: string) => raw.replace(/\D/g, "").slice(0, PIN_LENGTH);
 
   const verify = (digits: string) => {
     if (!sent) return;
@@ -195,6 +281,9 @@ export function AuthScreen({ next }: { next?: string }) {
     setError(null);
     setSent(null);
     setCode("");
+    setPinFor(null);
+    setPinCode("");
+    setNotice(null);
     requestAnimationFrame(() => emailRef.current?.focus());
   };
 
@@ -221,8 +310,18 @@ export function AuthScreen({ next }: { next?: string }) {
         </div>
 
         <div className="mx-auto w-full max-w-sm lg:mx-0">
-          <h1 className="text-[2.125rem] leading-[1.12] font-bold tracking-[-0.03em]">{sent ? t("codeTitle") : t("title")}</h1>
-          <p className="mt-2 text-muted">{sent ? t("codeSub") : t("sub")}</p>
+          <h1 className="text-[2.125rem] leading-[1.12] font-bold tracking-[-0.03em]">
+            {newPinFor != null ? t("setPinTitle") : sent ? t("codeTitle") : pinFor ? t("pinTitle") : t("title")}
+          </h1>
+          <p className="mt-2 text-muted">
+            {newPinFor != null
+              ? t("setPinSub")
+              : sent
+                ? t("codeSub")
+                : pinFor
+                  ? t("pinSub")
+                  : t("sub")}
+          </p>
 
           {signedInUser && (
             <p className="mt-5 rounded-[14px] bg-card px-4 py-3 text-sm text-muted">
@@ -237,9 +336,68 @@ export function AuthScreen({ next }: { next?: string }) {
             </p>
           )}
 
-          {sent ? (
+          {newPinFor != null ? (
+            /* The set-MPIN step, right after an email code */
+            <form className="mt-7 space-y-4" noValidate onSubmit={saveNewPin}>
+              {/* For password managers: whose MPIN this is. */}
+              <input type="email" name="username" autoComplete="username" value={newPinFor} readOnly hidden />
+              <div>
+                <label htmlFor="new-pin" className="text-sm font-medium">
+                  MPIN
+                </label>
+                <input
+                  id="new-pin"
+                  type="password"
+                  value={newPin}
+                  onChange={(e) => {
+                    setNewPin(digitsOnly(e.target.value));
+                    if (error?.at === "setPin") setError(null);
+                  }}
+                  autoComplete="new-password"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={PIN_LENGTH}
+                  placeholder="••••••"
+                  autoFocus
+                  className={codeInputClass}
+                />
+              </div>
+              <div>
+                <label htmlFor="new-pin-2" className="text-sm font-medium">
+                  {t("pinAgain")}
+                </label>
+                <input
+                  id="new-pin-2"
+                  type="password"
+                  value={newPin2}
+                  onChange={(e) => {
+                    setNewPin2(digitsOnly(e.target.value));
+                    if (error?.at === "setPin") setError(null);
+                  }}
+                  autoComplete="new-password"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={PIN_LENGTH}
+                  placeholder="••••••"
+                  className={codeInputClass}
+                />
+              </div>
+              <div>
+                <Button type="submit" size="lg" className="w-full" disabled={busy === "setPin"}>
+                  {busy === "setPin" && <Loader2 className="size-5 animate-spin" aria-hidden />}
+                  {t("savePin")}
+                </Button>
+                {errorAt("setPin")}
+              </div>
+            </form>
+          ) : sent ? (
             /* The code step */
             <div className="mt-7">
+              {notice && (
+                <p className="mb-4 rounded-[14px] bg-card px-4 py-3 text-sm text-fg" role="status">
+                  {notice}
+                </p>
+              )}
               <p className="text-muted">{t("sentTo")}</p>
               <p className="mt-0.5">
                 <span className="font-semibold [overflow-wrap:anywhere] text-fg">{sent.to}</span>{" "}
@@ -306,6 +464,68 @@ export function AuthScreen({ next }: { next?: string }) {
                 <button type="button" onClick={() => void sendCode(sent.email, true)} disabled={cooling || busy === "email"} className={cx(linkClass, "inline-flex min-h-11 items-center gap-1.5")}>
                   {busy === "email" && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
                   {cooling ? t("sendNewIn", { seconds: waitSec }) : t("sendNew")}
+                </button>
+              </div>
+            </div>
+          ) : pinFor ? (
+            /* The MPIN step */
+            <div className="mt-7">
+              <p className="text-muted">{t("pinFor")}</p>
+              <p className="mt-0.5">
+                <span className="font-semibold [overflow-wrap:anywhere] text-fg">{pinFor}</span>{" "}
+                <button type="button" onClick={changeEmail} className={cx(linkClass, "-my-2 ml-1 py-2 text-sm")}>
+                  {t("change")}
+                </button>
+              </p>
+
+              <form
+                className="mt-6"
+                noValidate
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (pinCode.length === PIN_LENGTH) verifyPin(pinCode);
+                  else fail("pin", t("pinAllDigits"));
+                }}
+              >
+                {/* For password managers: whose MPIN this is. */}
+                <input type="email" name="username" autoComplete="username" value={pinFor} readOnly hidden />
+                <label htmlFor="pin" className="text-sm font-medium">
+                  MPIN
+                </label>
+                <input
+                  id="pin"
+                  ref={pinRef}
+                  type="password"
+                  value={pinCode}
+                  onChange={(e) => enterPin(e.target.value)}
+                  autoComplete="current-password"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={PIN_LENGTH}
+                  placeholder="••••••"
+                  autoFocus
+                  readOnly={busy === "pin"}
+                  aria-invalid={error?.at === "pin" || undefined}
+                  aria-describedby="pin-status"
+                  className={codeInputClass}
+                />
+                <div id="pin-status" aria-live="polite">
+                  {busy === "pin" ? (
+                    <p className="mt-2 flex items-center gap-2 text-sm text-muted">
+                      <Loader2 className="size-4 animate-spin" aria-hidden />
+                      {t("pinChecking")}
+                    </p>
+                  ) : (
+                    errorAt("pin", "email")
+                  )}
+                </div>
+              </form>
+
+              <div className="mt-8 text-sm">
+                <p className="text-muted">{t("forgotPin")}</p>
+                <button type="button" onClick={() => void sendCode(pinFor, false)} disabled={busy === "email"} className={cx(linkClass, "inline-flex min-h-11 items-center gap-1.5")}>
+                  {busy === "email" && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
+                  {t("emailMe")}
                 </button>
               </div>
             </div>
@@ -376,7 +596,7 @@ export function AuthScreen({ next }: { next?: string }) {
                 </div>
                 <Button type="submit" size="lg" className="w-full" disabled={busy === "email"}>
                   {busy === "email" && <Loader2 className="size-5 animate-spin" aria-hidden />}
-                  {t("emailMe")}
+                  {t("continueBtn")}
                 </Button>
               </form>
             </>

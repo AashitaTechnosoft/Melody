@@ -41,7 +41,7 @@ export const appI18nSettingName = (area: AppArea, lang: StoryLang, version = APP
 /** Written in Latin letters in every language: names, formats and the like. */
 const KEEP_LATIN = [
   'Melody', 'Aashita', 'AI', 'Google', 'WhatsApp', 'YouTube', 'Instagram', 'Spotify', 'Reels', 'Chrome', 'Edge', 'Safari', 'Firefox', 'Brave',
-  'iPhone', 'iPad', 'Android', 'BPM', 'MIDI', 'MP3', 'MP4', 'M4A', 'WAV', 'FLAC', 'AAC', 'OGG', 'WebM', 'PNG', 'JPG', 'JPEG', 'EDM', '9:16',
+  'iPhone', 'iPad', 'Android', 'BPM', 'MIDI', 'MPIN', 'MP3', 'MP4', 'M4A', 'WAV', 'FLAC', 'AAC', 'OGG', 'WebM', 'PNG', 'JPG', 'JPEG', 'EDM', '9:16',
 ];
 const KEEP_LATIN_SET = new Set(KEEP_LATIN.map((w) => w.toLowerCase()));
 

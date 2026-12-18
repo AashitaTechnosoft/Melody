@@ -3,7 +3,7 @@ import { defineArea } from './define.ts';
 /** The sign-in screen (/signin): Google, passkey, or a 6-digit code by email. */
 export const signin = defineArea({
   about:
-    'The sign-in screen of Melody, a song-making app. Three ways in: Google, a passkey (fingerprint, face or PIN), or a 6-digit code sent by email. "Passkey" may stay as the usual word apps use in the language.',
+    'The sign-in screen of Melody, a song-making app. Three ways in: Google, a passkey (fingerprint, face or PIN), or a 6-digit code sent by email. Someone who has set an MPIN (a 6-digit number of their own, as in a bank app) types it instead of a code. "Passkey" may stay as the usual word apps use in the language; "MPIN" stays as MPIN.',
   en: {
     pageTitle: 'Sign in',
     title: 'Sign in to Melody',
@@ -37,6 +37,19 @@ export const signin = defineArea({
     noPasskeyMade: 'No passkey was made. Try again, or use your email.',
     googleUnfinished: 'Google sign-in didn’t finish. Please try again.',
     googleNoLoad: 'Google sign-in couldn’t load. Check your connection, or use another way below.',
+    continueBtn: 'Continue',
+    pinTitle: 'Welcome back',
+    pinSub: 'One step left: your MPIN.',
+    pinFor: 'Enter your 6-digit MPIN for',
+    pinChecking: 'Checking your MPIN…',
+    pinAllDigits: 'Enter all 6 digits of your MPIN.',
+    forgotPin: 'Forgot your MPIN?',
+    setPinTitle: 'Set your MPIN',
+    setPinSub: 'Next time, sign in with your email and this MPIN.',
+    pinAgain: 'Enter it again',
+    savePin: 'Save MPIN',
+    sixDigits: 'Enter 6 digits.',
+    pinsDiffer: 'The two MPINs don’t match.',
   },
   hi: {
     pageTitle: 'साइन इन',
@@ -71,5 +84,18 @@ export const signin = defineArea({
     noPasskeyMade: 'पासकी नहीं बनी। फिर कोशिश करें, या ईमेल से आएँ।',
     googleUnfinished: 'Google से साइन इन पूरा नहीं हुआ। फिर कोशिश करें।',
     googleNoLoad: 'Google साइन इन लोड नहीं हुआ। अपना कनेक्शन देखें, या नीचे का कोई और तरीक़ा अपनाएँ।',
+    continueBtn: 'आगे बढ़ें',
+    pinTitle: 'फिर से स्वागत है',
+    pinSub: 'बस एक क़दम बाक़ी: आपका MPIN।',
+    pinFor: 'इस ईमेल का 6 अंकों वाला MPIN डालें',
+    pinChecking: 'आपका MPIN जाँच रहे हैं…',
+    pinAllDigits: 'MPIN के सभी 6 अंक डालें।',
+    forgotPin: 'MPIN भूल गए?',
+    setPinTitle: 'अपना MPIN बनाएँ',
+    setPinSub: 'अगली बार अपने ईमेल और इस MPIN से साइन इन करें।',
+    pinAgain: 'फिर से डालें',
+    savePin: 'MPIN सेव करें',
+    sixDigits: '6 अंक डालें।',
+    pinsDiffer: 'दोनों MPIN एक जैसे नहीं हैं।',
   },
 });
