@@ -1,0 +1,147 @@
+import type { CreateSongInput, Language, Mood } from './types.ts';
+
+/** "For someone": a spoken shayari for one person, then a song for them, in one video. */
+export const DEDICATION_OCCASIONS = ['birthday', 'anniversary', 'wedding', 'farewell', 'thanks', 'achievement', 'justBecause'] as const;
+export type DedicationOccasion = (typeof DEDICATION_OCCASIONS)[number];
+
+/** (photos.ts already has DEDICATION_LIMITS, for the dedication strip on photo videos.) */
+export const DEDICATION_INPUT_LIMITS = {
+  name: 40,
+  relation: 80,
+  from: 60,
+  details: 1500,
+  detailsMin: 10,
+  tributeLine: 70,
+  openingMin: 4,
+  openingMax: 8,
+  closingMin: 2,
+  closingMax: 4,
+  photos: 20,
+  creator: 60,
+} as const;
+
+export type ReciteVoice = 'male' | 'female';
+
+export interface DedicationPerson {
+  name: string;
+  relation: string;
+  occasion: DedicationOccasion;
+  details: string;
+  from: string;
+  language: Language;
+}
+
+/** The shayari: a title, lines spoken before the song and lines spoken after it. */
+export interface Tribute {
+  headline: string;
+  opening: string[];
+  closing: string[];
+}
+
+export interface RecitedPart {
+  url: string;
+  durationMs: number;
+  lines: { text: string; startMs: number; endMs: number }[];
+}
+
+export interface Recitation {
+  voice: ReciteVoice;
+  opening: RecitedPart;
+  closing: RecitedPart | null;
+  /** tributeKey of the tribute that was spoken; a different key means the recitation is old. */
+  tributeKey: string;
+}
+
+export interface Dedication {
+  id: string;
+  person: DedicationPerson;
+  photoIds: string[];
+  tribute: Tribute | null;
+  songId: string | null;
+  recitation: Recitation | null;
+  videoId: string | null;
+  credit: { show: boolean; creator: string };
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Stable text for the spoken lines (opening and closing, each trimmed). */
+export function tributeKey(t: Tribute): string {
+  return JSON.stringify([t.opening.map((s) => s.trim()), t.closing.map((s) => s.trim())]);
+}
+
+/** The credit card's lines; none when it is off. */
+export function creditLines(c: Dedication['credit']): string[] {
+  if (!c.show) return [];
+  const creator = c.creator.trim();
+  const last = 'Aashita.ai (Authentic Intelligence)';
+  return creator ? [`Creativity - ${creator}`, last] : [last];
+}
+
+const GREETINGS: Record<DedicationOccasion, { en: string; hindi: string; hinglish: string; urdu: string }> = {
+  birthday: { en: 'Happy Birthday, {name}!', hindi: 'जन्मदिन मुबारक हो {name}!', hinglish: 'Janamdin mubarak ho {name}!', urdu: 'سالگرہ مبارک {name}!' },
+  anniversary: { en: 'Happy Anniversary, {name}!', hindi: 'सालगिरह मुबारक हो {name}!', hinglish: 'Saalgirah mubarak ho {name}!', urdu: 'سالگرہ مبارک {name}!' },
+  wedding: { en: 'Congratulations on your wedding, {name}!', hindi: 'शादी की बहुत बधाई {name}!', hinglish: 'Shaadi ki bahut badhai {name}!', urdu: 'شادی بہت مبارک {name}!' },
+  farewell: { en: 'Farewell, {name}. We will miss you!', hindi: 'अलविदा {name}, आपकी बहुत याद आएगी!', hinglish: 'Alvida {name}, aapki bahut yaad aayegi!', urdu: 'الوداع {name}، آپ بہت یاد آئیں گے!' },
+  thanks: { en: 'Thank you, {name}!', hindi: 'शुक्रिया {name}!', hinglish: 'Shukriya {name}!', urdu: 'شکریہ {name}!' },
+  achievement: { en: 'Congratulations, {name}!', hindi: 'बहुत बधाई {name}!', hinglish: 'Bahut badhai {name}!', urdu: 'بہت مبارک {name}!' },
+  justBecause: { en: 'This one is for you, {name}!', hindi: 'ये आपके लिए है {name}!', hinglish: 'Ye aapke liye hai {name}!', urdu: 'یہ آپ کے لیے ہے {name}!' },
+};
+
+/** A greeting for the occasion in the song's language (other languages: English). The name goes in as written. */
+export function occasionGreeting(o: DedicationOccasion, name: string, language: Language): string {
+  const g = GREETINGS[o];
+  const text = language === 'hindi' ? g.hindi : language === 'hinglish' ? g.hinglish : language === 'urdu' ? g.urdu : g.en;
+  return text.replace('{name}', () => name);
+}
+
+const MOOD: Record<DedicationOccasion, Mood> = {
+  birthday: 'happy',
+  wedding: 'happy',
+  achievement: 'happy',
+  anniversary: 'romantic',
+  farewell: 'nostalgic',
+  thanks: 'hopeful',
+  justBecause: 'hopeful',
+};
+
+const OCCASION_WORDS: Record<DedicationOccasion, string> = {
+  birthday: 'their birthday',
+  anniversary: 'their anniversary',
+  wedding: 'their wedding',
+  farewell: 'their farewell',
+  thanks: 'saying thank you to them',
+  achievement: 'their achievement',
+  justBecause: 'no special occasion, just because',
+};
+
+const THOUGHTS_MAX = 2000;
+
+/** The song for this person: everything the lyric writer needs, with the name and the greeting always kept. */
+export function dedicationSongInput(p: DedicationPerson, t: Tribute, photoIds: string[]): CreateSongInput {
+  const name = p.name.trim();
+  const relation = p.relation.trim();
+  const from = p.from.trim();
+  const greeting = occasionGreeting(p.occasion, name, p.language);
+  const head = `A song for ${name}${relation ? ` (${relation})` : ''}${from ? `, from ${from}` : ''}, for ${OCCASION_WORDS[p.occasion]}.`;
+  const chorus = `Sing the name "${name}" in the chorus (like "${name}… o ${name}…"). End with a chorus that is a greeting for ${name}: "${greeting}".`;
+  const spoken = `A shayari is spoken before the song; do not repeat its lines: ${t.opening.map((s) => s.trim()).join(' / ')}`;
+  const join = (details: string) => [head, details, chorus, spoken].filter(Boolean).join('\n');
+  let details = p.details.trim();
+  let thoughts = join(details);
+  if (thoughts.length > THOUGHTS_MAX) {
+    details = details.slice(0, Math.max(0, details.length - (thoughts.length - THOUGHTS_MAX))).trimEnd();
+    thoughts = join(details);
+  }
+  // Still too long (very long shayari lines): the spoken lines give way, never the name or greeting.
+  if (thoughts.length > THOUGHTS_MAX) thoughts = [head, chorus].join('\n').slice(0, THOUGHTS_MAX);
+  return {
+    thoughts,
+    mood: MOOD[p.occasion],
+    genre: p.language === 'english' ? 'pop' : 'bollywood',
+    language: p.language,
+    isDuet: false,
+    tempo: 'medium',
+    photoIds,
+  };
+}

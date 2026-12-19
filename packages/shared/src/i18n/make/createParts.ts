@@ -14,6 +14,8 @@ export const createParts = defineArea({
     kindMusicCaption: 'a song from your idea',
     kindShayari: 'Shayari',
     kindShayariCaption: 'poetry to share',
+    kindForSomeone: 'For someone',
+    kindForSomeoneCaption: 'shayari + song',
 
     earlierLyrics: 'Earlier lyrics ({count})',
     bringBack: 'Bring back',
@@ -116,6 +118,8 @@ export const createParts = defineArea({
     kindMusicCaption: 'आपके आइडिया से एक गाना',
     kindShayari: 'शायरी',
     kindShayariCaption: 'शेयर करने के लिए शायरी',
+    kindForSomeone: 'किसी के लिए',
+    kindForSomeoneCaption: 'शायरी + गाना',
 
     earlierLyrics: 'पहले के लिरिक्स ({count})',
     bringBack: 'वापस लाएँ',

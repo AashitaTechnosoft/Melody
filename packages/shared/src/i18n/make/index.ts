@@ -1,6 +1,7 @@
 /** The make group's areas: one file per area in this folder, each listed here. */
 import { createParts } from './createParts.ts';
 import { createScreen } from './createScreen.ts';
+import { dedication } from './dedication.ts';
 import { createStyle } from './createStyle.ts';
 import { generating } from './generating.ts';
 import { lyricsEditor } from './lyricsEditor.ts';
@@ -19,6 +20,7 @@ export const makeAreas = {
   createScreen,
   createParts,
   createStyle,
+  dedication,
   lyricsEditor,
   generating,
   songDetail,
