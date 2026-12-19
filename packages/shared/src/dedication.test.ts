@@ -28,6 +28,8 @@ test('dedicationSongInput picks mood and genre', () => {
   assert.equal(dedicationSongInput({ ...person, occasion: 'farewell' }, tribute, []).mood, 'nostalgic');
   assert.equal(dedicationSongInput({ ...person, occasion: 'thanks', language: 'english' }, tribute, []).genre, 'pop');
   assert.equal(dedicationSongInput(person, tribute, []).genre, 'bollywood');
+  for (const language of ['english', 'spanish', 'french'] as const) assert.equal(dedicationSongInput({ ...person, language }, tribute, []).genre, 'pop');
+  for (const language of ['hindi', 'hinglish', 'urdu', 'punjabi', 'tamil'] as const) assert.equal(dedicationSongInput({ ...person, language }, tribute, []).genre, 'bollywood');
 });
 
 test('occasionGreeting never changes the name', () => {

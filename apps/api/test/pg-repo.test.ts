@@ -544,6 +544,13 @@ test('dedications: round-trip, upsert, newest first, scoped by user, cascade on 
   assert.equal(await repo.getDedication(b.id, d.id), undefined);
   assert.equal(await repo.deleteDedication(b.id, d.id), false);
   assert.equal(await repo.deleteDedication(a.id, later.id), true);
+  // Read-modify-write under a row lock: two at once both land; undefined saves nothing; a throw rolls back.
+  await Promise.all([1, 2, 3].map((n) => repo.updateDedication(a.id, d.id, (s) => ({ ...s!, photoIds: [...s!.photoIds, `n${n}`] }))));
+  assert.equal((await repo.getDedication(a.id, d.id))!.photoIds.length, 4);
+  assert.equal(await repo.updateDedication(a.id, '3b2c1c1e-3c55-4b0e-9d3a-0a2f3b4c5d6e', () => undefined), undefined);
+  assert.equal(await repo.getDedication(a.id, '3b2c1c1e-3c55-4b0e-9d3a-0a2f3b4c5d6e'), undefined);
+  assert.equal((await repo.updateDedication(a.id, '4b2c1c1e-3c55-4b0e-9d3a-0a2f3b4c5d6e', (s) => (s ? undefined : { ...d, id: '4b2c1c1e-3c55-4b0e-9d3a-0a2f3b4c5d6e' })))!.id, '4b2c1c1e-3c55-4b0e-9d3a-0a2f3b4c5d6e');
+  await assert.rejects(repo.updateDedication(a.id, d.id, () => { throw new Error('refused'); }), /refused/);
   await repo.deleteUser(a.id);
   assert.equal((await pool.query('select count(*)::int as n from dedications')).rows[0].n, 0);
 });

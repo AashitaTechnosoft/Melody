@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { PHOTO_LIMITS } from '../shared.ts';
-import { DEDICATION_INPUT_LIMITS } from '../shared.ts';
+import { DEDICATION_INPUT_LIMITS, DEDICATION_LIMITS, occasionGreeting } from '../shared.ts';
 import type { CreateSongInput, DedicationPerson, Exercise, WriteFromPhotosInput, LyricLine, Part, SectionKind, ShayariText, Song, SongLyrics, SuggestLyricsInput, SuggestShayariInput, Take, TakeScore, Tribute, VoiceKind, VoiceProfile } from '../shared.ts';
 import { HttpError } from '../errors.ts';
 import { PartSchema, SectionKindSchema } from '../schemas.ts';
@@ -639,19 +639,23 @@ export function pickShayari(
   return takes;
 }
 
-/** A line cut to `max` characters at a word boundary (a single long word is cut hard). */
+/** A line cut to `max` characters (code points) at a word boundary (a single long word is cut hard). */
 function cutLine(line: string, max: number): string {
-  if (line.length <= max) return line;
-  const cut = line.slice(0, max);
+  const chars = Array.from(line);
+  if (chars.length <= max) return line;
+  // A space right after the cut means the last word is whole.
+  if (chars[max] === ' ') return chars.slice(0, max).join('').trimEnd();
+  const cut = chars.slice(0, max).join('');
   const space = cut.lastIndexOf(' ');
   return (space > 0 ? cut.slice(0, space) : cut).trimEnd();
 }
 
 /**
  * The tributes worth showing: lines trimmed, empties dropped, each cut to 70 characters at a word boundary,
- * the opening and closing kept to their limits. A take whose opening has fewer than 4 lines is refused.
+ * the opening and closing kept to their limits. A take whose opening or closing is too short for the server to accept is refused,
+ * and an empty headline becomes the occasion's greeting for the person.
  */
-export function pickTribute(raw: { headline: string; opening: string[]; closing: string[] }[], input: { count: number }): Tribute[] {
+export function pickTribute(raw: { headline: string; opening: string[]; closing: string[] }[], input: { count: number; person: DedicationPerson }): Tribute[] {
   const L = DEDICATION_INPUT_LIMITS;
   const clean = (lines: string[]) =>
     lines
@@ -662,7 +666,10 @@ export function pickTribute(raw: { headline: string; opening: string[]; closing:
   for (const t of raw) {
     const opening = clean(t.opening).slice(0, L.openingMax);
     if (opening.length < L.openingMin) continue;
-    takes.push({ headline: cutLine(cleanText(t.headline), 40), opening, closing: clean(t.closing).slice(0, L.closingMax) });
+    const closing = clean(t.closing).slice(0, L.closingMax);
+    if (closing.length < L.closingMin) continue;
+    const headline = cutLine(cleanText(t.headline), DEDICATION_LIMITS.message) || occasionGreeting(input.person.occasion, input.person.name.trim(), input.person.language);
+    takes.push({ headline, opening, closing });
     if (takes.length === input.count) break;
   }
   if (takes.length < input.count) {

@@ -8,7 +8,7 @@ import type { Ffmpeg } from '../tools/audio.ts';
 import { tributeKey } from '../shared.ts';
 import type { LyricLine, Recitation, RecitedPart, Song } from '../shared.ts';
 
-export const MIX = { bedVolume: 0.12, songFadeInMs: 1500, closingOverlapMs: 0, closingBedVolume: 0.12 } as const;
+export const MIX = { bedVolume: 0.12, songFadeInMs: 1500, closingOverlapMs: 0, closingBedVolume: 0.12, tailMs: 4000 } as const;
 
 /** Marker for `audio.full` of the combined song; the caller stores the mixed bytes and swaps in the real URL. */
 export const COMBINED_AUDIO_MARKER = 'dedication://combined';
@@ -19,12 +19,12 @@ export interface MixTimes {
   durationMs: number;
 }
 
-/** The song fades in under the last `songFadeInMs` of the voice; the closing follows the song. */
+/** The song fades in under the last `songFadeInMs` of the voice; the closing follows the song, then `tailMs` of quiet so the credit card never lies over the last greeting. */
 export function mixTimes(o: { openingMs: number; songMs: number; closingMs: number }): MixTimes {
   const songStartMs = Math.max(0, o.openingMs - MIX.songFadeInMs);
   const songEnd = songStartMs + o.songMs;
   const closingStartMs = Math.max(0, songEnd - MIX.closingOverlapMs);
-  return { songStartMs, closingStartMs, durationMs: o.closingMs > 0 ? closingStartMs + o.closingMs : songEnd };
+  return { songStartMs, closingStartMs, durationMs: o.closingMs > 0 ? closingStartMs + o.closingMs + MIX.tailMs : songEnd };
 }
 
 const FMT = 'aformat=sample_rates=44100:channel_layouts=stereo';
@@ -42,7 +42,8 @@ export function mixArgs(o: { opening: string; closing?: string; song: string; be
   if (o.bed) args.push('-i', o.bed);
   if (o.bed && o.closing) args.push('-i', o.bed);
 
-  const closingMs = Math.max(0, t.durationMs - t.closingStartMs);
+  // The closing's own length: the rest of the track is the quiet tail, where the bed fades out.
+  const closingMs = Math.max(0, t.durationMs - t.closingStartMs - MIX.tailMs);
   const openingMs = t.songStartMs + MIX.songFadeInMs;
   const fadeOutStart = Math.max(0, openingMs - 1000);
   const f: string[] = [];
@@ -59,11 +60,11 @@ export function mixArgs(o: { opening: string; closing?: string; song: string; be
     f.push(`[${closingIx}:a]${FMT},adelay=${t.closingStartMs}|${t.closingStartMs}[close]`);
     labels.push('[close]');
     if (o.bed) {
-      f.push(`[${bed2Ix}:a]${FMT},volume=${MIX.closingBedVolume},atrim=0:${sec(closingMs)},asetpts=PTS-STARTPTS,adelay=${t.closingStartMs}|${t.closingStartMs}[bed2]`);
+      f.push(`[${bed2Ix}:a]${FMT},volume=${MIX.closingBedVolume},atrim=0:${sec(closingMs + MIX.tailMs)},afade=t=out:st=${sec(closingMs)}:d=${sec(MIX.tailMs)},asetpts=PTS-STARTPTS,adelay=${t.closingStartMs}|${t.closingStartMs}[bed2]`);
       labels.push('[bed2]');
     }
   }
-  f.push(`${labels.join('')}amix=inputs=${labels.length}:normalize=0:duration=longest,alimiter=limit=0.95[out]`);
+  f.push(`${labels.join('')}amix=inputs=${labels.length}:normalize=0:duration=longest,alimiter=limit=0.95,apad[out]`);
   args.push('-filter_complex', f.join(';'), '-map', '[out]', '-ar', '44100', '-ac', '2', '-c:a', 'aac', '-b:a', '160k', '-t', sec(t.durationMs), o.out);
   return args;
 }

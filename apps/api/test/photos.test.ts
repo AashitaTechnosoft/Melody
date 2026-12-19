@@ -793,7 +793,9 @@ test('with the real ffmpeg: the whole song, with its title, its words turning go
 
 test('a dedication video plays the combined track (not the song URL), whole, framed, with the credit; without the mixer it is a 503', async () => {
   const seen: string[][] = [];
+  const framedStills: string[][] = [];
   const ffmpeg: Ffmpeg = async (args) => {
+    if (args.at(-1)?.includes('framed-')) framedStills.push(args);
     if (!isVideo(args)) return '';
     seen.push(args);
     writeFileSync(args.at(-1)!, 'mp4');
@@ -825,6 +827,10 @@ test('a dedication video plays the combined track (not the song URL), whole, fra
   const args = seen[0];
   assert.ok(args.some((x) => x.endsWith('song.m4a')));
   const g = args[args.indexOf('-filter_complex') + 1];
-  assert.match(g, /boxblur=30:2/);
+  // Each photo was framed once, before the video; the video itself works on those pictures.
+  assert.equal(framedStills.length, 2);
+  assert.ok(framedStills.every((a) => a.join(' ').includes('boxblur=30:2')));
+  assert.ok(args.some((x) => x.endsWith('framed-0.jpg')) && args.some((x) => x.endsWith('framed-1.jpg')));
+  assert.doesNotMatch(g, /boxblur/);
   assert.match(g, /\[credit\]overlay=0:0:enable='gte\(t,115\)'/);
 });

@@ -43,13 +43,13 @@ test('tributeUserPrompt carries the person as data and asks for N takes', () => 
 
 test('pickTribute cleans and refuses short takes', () => {
   const long = 'word '.repeat(16).trim(); // 79 chars
-  const out = pickTribute([take(['a1', 'b2', 'c3']), take(['  one ', '', long, 'three', 'four'])], { count: 1 });
+  const out = pickTribute([take(['a1', 'b2', 'c3']), take(['  one ', '', long, 'three', 'four'])], { count: 1, person });
   assert.equal(out.length, 1);
   assert.equal(out[0].opening.length, 4);
   assert.equal(out[0].opening[0], 'one');
   assert.ok(out[0].opening[1].length <= 70 && out[0].opening[1].length > 40);
   assert.ok(!out[0].opening[1].endsWith(' ') && !out[0].opening[1].endsWith('wor'));
-  assert.throws(() => pickTribute([take(['a1', 'b2', 'c3'])], { count: 1 }), /ai_bad_output|only 0 of 1/);
+  assert.throws(() => pickTribute([take(['a1', 'b2', 'c3'])], { count: 1, person }), /ai_bad_output|only 0 of 1/);
 });
 
 test('repo saves, lists newest first, and deletes dedications', async () => {
@@ -98,10 +98,12 @@ const tribute: Tribute = { headline: 'Happy Birthday Archana', opening: ['one', 
 async function setupRoutes(opts: { reciter?: Reciter } = {}) {
   const mixes: string[][] = [];
   const videos: string[][] = [];
+  const frames: string[][] = [];
   const ffmpeg: Ffmpeg = async (args) => {
     const out = args.at(-1)!;
     if (out.endsWith('.m4a')) mixes.push(args);
     if (out.endsWith('.mp4')) videos.push(args);
+    if (out.includes('framed-')) frames.push(args);
     if (out.endsWith('.m4a') || out.endsWith('.mp4')) writeFileSync(out, 'x');
     return '';
   };
@@ -116,7 +118,7 @@ async function setupRoutes(opts: { reciter?: Reciter } = {}) {
     };
     return { id: r.json.user.id as string, call, photo };
   };
-  return { ...ctx, mixes, videos, signUp };
+  return { ...ctx, mixes, videos, frames, signUp };
 }
 
 const put = (photoIds: string[], extra: Record<string, unknown> = {}) => ({
@@ -331,7 +333,9 @@ test('video: 409 recitation_missing, then song_not_ready while the song is gener
   // The mix delays the song by the recited opening (6.8 s here) less its fade-in; the video is the whole song, framed.
   assert.ok(ctx.mixes[0].join(' ').includes('adelay='));
   const graph = ctx.videos[0][ctx.videos[0].indexOf('-filter_complex') + 1];
-  assert.match(graph, /boxblur/);
+  assert.doesNotMatch(graph, /boxblur/); // the photos were framed beforehand, one small call each
+  assert.equal(ctx.frames.length, 1);
+  assert.match(ctx.frames[0].join(' '), /boxblur=30:2/);
   assert.match(graph, /credit/);
   assert.equal((await a.call('GET', `/api/dedications/${D1}`)).json.videoId, started.json.id);
 
@@ -386,4 +390,126 @@ test('languageReciter: Gemini first, OpenAI first for Urdu, and only the provide
   await languageReciter({ openai: fake('openai') }).recite('x', { voice: 'male', language: 'hindi' });
   assert.deepEqual(calls, ['openai']);
   await assert.rejects(languageReciter({}).recite('x', { voice: 'male', language: 'hindi' }), /No speech provider/);
+});
+
+/** Makes getDedication answer late (what it read is stale by then), the way a slow database does: `delays` is used up one per call, then 0. */
+function slowReads(repo: MemoryRepo) {
+  const state = { delays: [] as number[] };
+  const read = repo.getDedication.bind(repo);
+  repo.getDedication = async (userId, id) => {
+    const at = state.delays.shift() ?? 0;
+    const d = await read(userId, id);
+    await new Promise((r) => setTimeout(r, at));
+    return d;
+  };
+  return state;
+}
+
+test('PUT and recite at the same time lose nothing, whichever one reads first', async () => {
+  const ctx = await setupRoutes({ reciter: fakeReciter });
+  const a = await ctx.signUp('a@example.test');
+  const song: Song = { ...structuredClone(mockSongs[0]), id: 'ded-song', status: 'generating' };
+  await ctx.repo.saveSong(a.id, song);
+  await a.call('PUT', `/api/dedications/${D1}`, put([]));
+  const first = (await a.call('POST', `/api/dedications/${D1}/recite`, {})).json.recitation;
+  assert.ok(first);
+  const slow = slowReads(ctx.repo);
+  const filesOf = (r: any) => [r.opening.url, r.closing?.url].map((u: string) => ctx.storage.keyForUrl(u)!);
+
+  // The recite is slow: it speaks, then PUT saves the songId, then the recite saves. The songId must survive.
+  slow.delays = [0, 150];
+  const reciting = a.call('POST', `/api/dedications/${D1}/recite`, { voice: 'male' });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal((await a.call('PUT', `/api/dedications/${D1}`, put([], { songId: song.id }))).status, 200);
+  assert.equal((await reciting).status, 200);
+  const afterB = (await a.call('GET', `/api/dedications/${D1}`)).json;
+  assert.equal(afterB.songId, song.id);
+  assert.equal(afterB.recitation.voice, 'male');
+  for (const key of filesOf(afterB.recitation)) assert.ok(await ctx.storage.get(key), 'the stored recitation has its files');
+
+  // The PUT is the slow one: the recite saves first. The new recitation must stay, with its files.
+  slow.delays = [150];
+  const putting = a.call('PUT', `/api/dedications/${D1}`, put([], { songId: song.id }));
+  await new Promise((r) => setTimeout(r, 30));
+  slow.delays = [];
+  const second = await a.call('POST', `/api/dedications/${D1}/recite`, { voice: 'female' });
+  assert.equal(second.status, 200);
+  assert.equal((await putting).status, 200);
+  const afterA = (await a.call('GET', `/api/dedications/${D1}`)).json;
+  assert.equal(afterA.recitation.voice, 'female');
+  assert.deepEqual(afterA.recitation, second.json.recitation);
+  for (const key of filesOf(afterA.recitation)) assert.ok(await ctx.storage.get(key), 'the stored recitation has its files');
+});
+
+test('video: what was saved while it started is kept, and the videoId is added', async () => {
+  const ctx = await setupRoutes({ reciter: fakeReciter });
+  const a = await ctx.signUp('a@example.test');
+  const photo = await a.photo();
+  const audio = await ctx.storage.put('songs/ded/full.wav', new Uint8Array([1, 2, 3]), 'audio/wav');
+  const song: Song = { ...structuredClone(mockSongs[0]), id: 'ded-song', status: 'ready', durationMs: 20_000, audio: { full: audio } };
+  await ctx.repo.saveSong(a.id, song);
+  await a.call('PUT', `/api/dedications/${D1}`, put([photo], { songId: song.id }));
+  await a.call('POST', `/api/dedications/${D1}/recite`, {});
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const start = ctx.photoVideos!.start.bind(ctx.photoVideos);
+  ctx.photoVideos!.start = async (userId, input) => (await gate, start(userId, input));
+  const making = a.call('POST', `/api/dedications/${D1}/video`, {});
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal((await a.call('PUT', `/api/dedications/${D1}`, put([photo], { songId: song.id, credit: { show: false, creator: 'Meera' } }))).status, 200);
+  release();
+  const started = await making;
+  assert.equal(started.status, 202);
+  await ctx.photoVideos!.idle();
+  const now = (await a.call('GET', `/api/dedications/${D1}`)).json;
+  assert.equal(now.videoId, started.json.id);
+  assert.deepEqual(now.credit, { show: false, creator: 'Meera' });
+  assert.ok(now.recitation);
+});
+
+test('updateDedication: the change sees the stored row, may refuse, and saves nothing for undefined', async () => {
+  const repo = new MemoryRepo();
+  const d = dedication('d1', '2026-12-19T10:00:00.000Z');
+  assert.deepEqual(await repo.updateDedication('u1', 'd1', (s) => (s ? undefined : d)), d);
+  assert.deepEqual(await repo.getDedication('u1', 'd1'), d);
+  assert.equal(await repo.updateDedication('u1', 'd1', () => undefined), undefined);
+  await assert.rejects(repo.updateDedication('u1', 'd1', () => { throw new Error('no'); }), /no/);
+  // Two at once: neither is lost (no await between the read and the write).
+  await Promise.all([1, 2, 3].map((n) => repo.updateDedication('u1', 'd1', (s) => ({ ...s!, photoIds: [...s!.photoIds, `n${n}`] }))));
+  assert.equal((await repo.getDedication('u1', 'd1'))!.photoIds.length, 4);
+});
+
+test('pickTribute skips takes the server would refuse, and keeps the name in the headline', () => {
+  const ok = take(['a1', 'b2', 'c3', 'd4']);
+  // A closing of one line cannot be saved (it needs 2): the take is skipped, the next one is used.
+  assert.deepEqual(pickTribute([take(['a1', 'b2', 'c3', 'd4'], { closing: ['only one'] }), ok], { count: 1, person }).map((t) => t.closing.length), [2]);
+  assert.throws(() => pickTribute([take(['a1', 'b2', 'c3', 'd4'], { closing: ['only one'] })], { count: 1, person }), /only 0 of 1/);
+  // A headline is cut at 120, not 40, so the name stays; an empty one becomes the greeting for the person.
+  const name = 'Archana Venkataraman-Subramaniam';
+  const long = `Happy Birthday to the one and only ${name}`;
+  assert.equal(pickTribute([{ ...ok, headline: long }], { count: 1, person })[0].headline, long);
+  assert.equal(pickTribute([{ ...ok, headline: '   ' }], { count: 1, person })[0].headline, 'जन्मदिन मुबारक हो Archana!');
+  assert.equal(pickTribute([{ ...ok, headline: '' }], { count: 1, person: { ...person, language: 'english' } })[0].headline, 'Happy Birthday, Archana!');
+});
+
+test('pickTribute cuts a line at a word, never mid-word or mid-character', () => {
+  // 70 characters then a space: the last word is whole and kept.
+  const exact = `${'a'.repeat(34)} ${'b'.repeat(35)}`; // 70 chars
+  assert.equal(exact.length, 70);
+  const out = pickTribute([take([`${exact} tail`, 'x', 'y', 'z'])], { count: 1, person })[0];
+  assert.equal(out.opening[0], exact);
+  // A hard cut keeps whole characters (an emoji is one code point, two UTF-16 units).
+  const emoji = '😀'.repeat(80);
+  const cut = pickTribute([take([emoji, 'x', 'y', 'z'])], { count: 1, person })[0].opening[0];
+  assert.equal(cut, '😀'.repeat(70));
+});
+
+test('recite tells the voice the language the shayari is written in, not the chosen song language', async () => {
+  const seen: string[] = [];
+  const reciter: Reciter = { name: 'spy', recite: async (_line, o) => (seen.push(o.language), { samples: new Int16Array(1000).fill(1000), sampleRate: 1000 }) };
+  const ctx = await setupRoutes({ reciter });
+  const a = await ctx.signUp('a@example.test');
+  await a.call('PUT', `/api/dedications/${D1}`, put([], { person: { ...person, language: 'tamil' } }));
+  assert.equal((await a.call('POST', `/api/dedications/${D1}/recite`, {})).status, 200);
+  assert.deepEqual([...new Set(seen)], ['hinglish']);
 });

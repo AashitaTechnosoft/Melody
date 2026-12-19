@@ -121,6 +121,15 @@ function toShayari(r: Row): Shayari {
   return withShayariDefaults({ ...(r.data as Omit<Shayari, 'id' | 'songId' | 'createdAt' | 'updatedAt'>), id: r.id, songId: r.song_id, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at) });
 }
 
+async function upsertDedication(db: pg.Pool | pg.PoolClient, userId: string, d: Dedication) {
+  const { id, songId, videoId, createdAt, updatedAt, ...data } = d;
+  await db.query(
+    `insert into dedications (user_id, id, data, song_id, video_id, created_at, updated_at) values ($1, $2, $3, $4, $5, $6, $7)
+     on conflict (user_id, id) do update set data = excluded.data, song_id = excluded.song_id, video_id = excluded.video_id, updated_at = excluded.updated_at`,
+    [userId, id, JSON.stringify(data), songId, videoId, createdAt, updatedAt],
+  );
+}
+
 function toDedication(r: Row): Dedication {
   return {
     ...(r.data as Omit<Dedication, 'id' | 'songId' | 'videoId' | 'createdAt' | 'updatedAt'>),
@@ -819,12 +828,17 @@ export class PgRepo implements Repo {
   }
 
   async saveDedication(userId: string, d: Dedication) {
-    const { id, songId, videoId, createdAt, updatedAt, ...data } = d;
-    await this.pool.query(
-      `insert into dedications (user_id, id, data, song_id, video_id, created_at, updated_at) values ($1, $2, $3, $4, $5, $6, $7)
-       on conflict (user_id, id) do update set data = excluded.data, song_id = excluded.song_id, video_id = excluded.video_id, updated_at = excluded.updated_at`,
-      [userId, id, JSON.stringify(data), songId, videoId, createdAt, updatedAt],
-    );
+    await upsertDedication(this.pool, userId, d);
+  }
+
+  updateDedication(userId: string, id: string, change: (d: Dedication | undefined) => Dedication | undefined) {
+    return this.tx(async (c) => {
+      const { rows } = await c.query('select * from dedications where user_id = $1 and id = $2 for update', [userId, id]);
+      const next = change(rows[0] ? toDedication(rows[0]) : undefined);
+      if (!next) return undefined;
+      await upsertDedication(c, userId, next);
+      return next;
+    });
   }
 
   async deleteDedication(userId: string, id: string) {

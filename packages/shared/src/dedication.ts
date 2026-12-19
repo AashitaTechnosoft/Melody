@@ -146,7 +146,7 @@ export function dedicationSongInput(p: DedicationPerson, t: Tribute, photoIds: s
   return {
     thoughts,
     mood: MOOD[p.occasion],
-    genre: p.language === 'english' ? 'pop' : 'bollywood',
+    genre: p.language === 'english' || p.language === 'spanish' || p.language === 'french' ? 'pop' : 'bollywood',
     language: p.language,
     isDuet: false,
     tempo: 'medium',

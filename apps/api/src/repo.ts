@@ -287,6 +287,8 @@ export interface Repo {
   getDedication(userId: string, id: string): Promise<Dedication | undefined>;
   /** Creates or replaces it, as given (createdAt and updatedAt included). */
   saveDedication(userId: string, d: Dedication): Promise<void>;
+  /** Atomic read-modify-write: `change` gets the stored row (or undefined) and returns the row to save (undefined: save nothing). It is synchronous and may throw. */
+  updateDedication(userId: string, id: string, change: (d: Dedication | undefined) => Dedication | undefined): Promise<Dedication | undefined>;
   /** False when it doesn't exist for this user. */
   deleteDedication(userId: string, id: string): Promise<boolean>;
 
@@ -787,6 +789,15 @@ export class MemoryRepo implements Repo {
   async saveDedication(userId: string, d: Dedication) {
     const mine = this.dedications.get(userId) ?? new Map<string, Dedication>();
     this.dedications.set(userId, mine.set(d.id, clone(d)));
+  }
+  async updateDedication(userId: string, id: string, change: (d: Dedication | undefined) => Dedication | undefined) {
+    // No await between the read and the write: nothing can interleave.
+    const stored = this.dedications.get(userId)?.get(id);
+    const next = change(stored && clone(stored));
+    if (!next) return undefined;
+    const mine = this.dedications.get(userId) ?? new Map<string, Dedication>();
+    this.dedications.set(userId, mine.set(next.id, clone(next)));
+    return clone(next);
   }
   async deleteDedication(userId: string, id: string) {
     return this.dedications.get(userId)?.delete(id) ?? false;

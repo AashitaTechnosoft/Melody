@@ -53,9 +53,10 @@ const TITLE_S = 4;
 const CREDIT_S = 5;
 const CREDIT_FADE_S = 0.5;
 /** The framed layout: the photo fits this box (plus a border), its centre at FRAME_CY. */
+// Clear of the headline strip above (its text ends near y 350) and of the lyric band below (LYRIC_Y 1380).
 const FRAME_W = 960;
-const FRAME_H = 1240;
-const FRAME_CY = 860;
+const FRAME_H = 960;
+const FRAME_CY = 890;
 const FRAME_BORDER = 6;
 /** Sparkles and music bars come and go over this long. */
 const EASE_S = 0.8;
@@ -116,10 +117,32 @@ export interface VideoParts {
   transitions?: VideoTransition[];
   /** The dedication strip (dedicationCard's PNG), at the top for the whole video. */
   dedication?: string;
-  /** 'framed' fits each photo whole inside a border over a blurred copy of it; default 'fill' crops it to the screen. */
+  /**
+   * 'framed' fits each photo whole inside a border over a blurred copy of it; default 'fill' crops it to the screen.
+   * A photo is drawn that way once, before the video (framedStillArgs), and goes through the fill path from there;
+   * only a photo with an AI clip is framed in this graph, since its picture moves.
+   */
   frame?: 'fill' | 'framed';
   /** The closing credit card (creditCard's PNG): over the last CREDIT_S, topmost. */
   credit?: string;
+}
+
+/** The filters that draw one framed picture: the blurred, darkened copy filling the screen, the photo fitted in a bordered frame over it. */
+function framing(bg: string, fg: string, out: string, n: number): string[] {
+  return [
+    `${bg}scale=${VIDEO_W}:${VIDEO_H}:force_original_aspect_ratio=increase,crop=${VIDEO_W}:${VIDEO_H},boxblur=30:2,eq=brightness=-0.18[bgb${n}]`,
+    `${fg}scale=${FRAME_W}:${FRAME_H}:force_original_aspect_ratio=decrease,pad=iw+${2 * FRAME_BORDER}:ih+${2 * FRAME_BORDER}:${FRAME_BORDER}:${FRAME_BORDER}:color=white@0.85[fgb${n}]`,
+    `[bgb${n}][fgb${n}]overlay=(W-w)/2:${FRAME_CY}-h/2:eof_action=repeat${out}`,
+  ];
+}
+
+/**
+ * One framed picture, drawn once (a 1080x1920 high-quality JPEG: the video re-reads a looped still on every frame,
+ * and a PNG of this size cost 3x the render time to decode): the photo touched up, then framed over its own blurred copy.
+ */
+export function framedStillArgs(src: string, touchUp: string, out: string): string[] {
+  const graph = [`[0:v]${touchUp ? `${touchUp},` : ''}split=2[bg][fg]`, ...framing('[bg]', '[fg]', '[framed]', 0)].join(';');
+  return ['-y', '-protocol_whitelist', 'file', '-i', src, '-filter_complex', graph, '-map', '[framed]', '-frames:v', '1', '-q:v', '2', out];
 }
 
 /**
@@ -157,7 +180,7 @@ export function videoArgs(v: VideoParts): string[] {
       ? input(['-protocol_whitelist', 'file', '-stream_loop', '-1', '-t', sec(ms), '-i', photo.clip])
       : input(['-protocol_whitelist', 'file', '-loop', '1', '-framerate', String(FPS), '-t', sec(ms), '-i', photo.path]);
     const touch = photo.touchUp;
-    const framed = v.frame === 'framed';
+    const framed = v.frame === 'framed' && !!photo.clip;
     const fades = [
       before === 'flash' ? `fade=t=in:st=0:d=${FLASH_IN_S}:c=${FLASH}` : '',
       after === 'flash' ? `fade=t=out:st=${(frames / FPS - FLASH_OUT_S).toFixed(3)}:d=${FLASH_OUT_S}:c=${FLASH}` : '',
@@ -176,16 +199,13 @@ export function videoArgs(v: VideoParts): string[] {
     let src = `[${k}:v]`;
     let body = clip || `${fill}${move}`;
     if (framed) {
-      // The photo fitted whole in a bordered frame over a blurred, darkened copy that fills the screen; the
-      // zoom (not for a clip, which moves by itself) then works on the whole composite.
+      // The clip fitted whole in a bordered frame over a blurred, darkened copy that fills the screen; it keeps its own motion.
       filters.push(
-        `${src}${photo.clip ? `fps=${FPS},setpts=PTS-STARTPTS,` : touch ? `${touch},` : ''}split=2[bg${i}][fg${i}]`,
-        `[bg${i}]scale=${VIDEO_W}:${VIDEO_H}:force_original_aspect_ratio=increase,crop=${VIDEO_W}:${VIDEO_H},boxblur=30:2,eq=brightness=-0.18[bgb${i}]`,
-        `[fg${i}]scale=${FRAME_W}:${FRAME_H}:force_original_aspect_ratio=decrease,pad=iw+${2 * FRAME_BORDER}:ih+${2 * FRAME_BORDER}:${FRAME_BORDER}:${FRAME_BORDER}:color=white@0.85[fgb${i}]`,
-        `[bgb${i}][fgb${i}]overlay=(W-w)/2:${FRAME_CY}-h/2:eof_action=repeat[fr${i}]`,
+        `${src}fps=${FPS},setpts=PTS-STARTPTS,split=2[bg${i}][fg${i}]`,
+        ...framing(`[bg${i}]`, `[fg${i}]`, `[fr${i}]`, i),
       );
       src = `[fr${i}]`;
-      body = photo.clip ? '' : `${motion === 'still' ? '' : `scale=${VIDEO_W * 2}:${VIDEO_H * 2}:flags=lanczos,`}${move}`;
+      body = '';
     }
     filters.push(`${src}${body}trim=end_frame=${frames},setsar=1${fades.map((f) => `,${f}`).join('')},scale=out_range=tv,format=yuv420p,settb=1/${FPS}[p${i}]`);
     return `[p${i}]`;
@@ -491,6 +511,19 @@ export class PhotoVideoMaker {
       if (gone) return;
       const still = input.motion === 'animate' && clips.some((c) => !c);
 
+      // A framed photo is drawn once here, so the video's own filters work on a plain 9:16 picture.
+      if (input.frame === 'framed') {
+        await save({ progress: 20, step: 'Framing your photos' });
+        for (const [i, path] of paths.entries()) {
+          if (clips[i]) continue;
+          const framed = join(dir, `framed-${i}.jpg`);
+          await ffmpeg(framedStillArgs(path, touchUps[i], framed));
+          paths[i] = framed;
+          touchUps[i] = '';
+        }
+        if (gone) return;
+      }
+
       // The words and title only go with the song they belong to.
       const parts: VideoParts = {
         photos: paths.map((path, i) => ({ path, touchUp: touchUps[i], clip: clips[i] })),
@@ -540,7 +573,8 @@ export class PhotoVideoMaker {
       if (gone) await this.deleteFile(url);
     } catch (err) {
       const message = err instanceof ToolError || err instanceof HttpError ? err.message : 'The video could not be made. Please try again.';
-      if (!(err instanceof ToolError || err instanceof HttpError)) console.error(`[video] ${v.id}:`, err instanceof Error ? err.message : err);
+      // The person sees only the safe text; the log keeps the cause of anything that is not their doing.
+      if (!(err instanceof ToolError || err instanceof HttpError) || (err instanceof HttpError && err.status >= 500)) console.error(`[video] ${v.id}:`, err instanceof Error ? err.message : err);
       await save({ status: 'failed', step: '', error: message }).catch(() => {});
     } finally {
       clearInterval(beat);

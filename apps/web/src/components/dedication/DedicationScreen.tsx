@@ -151,7 +151,8 @@ function Loaded({ first }: { first: Dedication }) {
         throw err;
       });
       if (song?.status === "ready") return;
-      if (song?.status === "generating") {
+      // A draft is a song whose earlier generate failed to start: generate that one, not a second song.
+      if (song?.status === "generating" || song?.status === "draft") {
         await waitForSong((await api.generate(song.id)).jobId);
         return;
       }

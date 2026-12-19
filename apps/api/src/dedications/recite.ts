@@ -1,4 +1,5 @@
 import { HttpError } from '../errors.ts';
+import { shayariLanguageFor } from '../shared.ts';
 import type { Language, ReciteVoice } from '../shared.ts';
 
 /** Mono 16-bit audio. */
@@ -143,7 +144,13 @@ export class OpenAiReciter implements Reciter {
   }
 }
 
-/** The first provider that succeeds, per line. */
+/** The language the lines are written in, as the voice should hear it (Roman Hindi/Urdu is Hinglish). */
+export function spokenLanguage(lines: string[], chosen: Language): Language {
+  const written = shayariLanguageFor(lines.join('\n'), chosen);
+  return written === 'roman' ? 'hinglish' : written;
+}
+
+/** The first provider that succeeds (with some audio), per line. */
 export class FallbackReciter implements Reciter {
   readonly name: string;
   constructor(private readonly list: Reciter[]) {
@@ -154,7 +161,10 @@ export class FallbackReciter implements Reciter {
     let last: unknown = new Error('No speech provider is set up.');
     for (const r of this.list) {
       try {
-        return await r.recite(line, o);
+        const pcm = await r.recite(line, o);
+        // No audio from this provider: the next one gets the line.
+        if (pcm.samples.length === 0) throw new Error('returned no audio');
+        return pcm;
       } catch (e) {
         last = e;
         console.warn(`[recite] ${r.name} failed: ${e instanceof Error ? e.message : String(e)}`);

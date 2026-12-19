@@ -13,7 +13,7 @@ import { DedicationIdSchema, DedicationTributeBodySchema, DedicationVideoBodySch
 import { creditLines, PHOTO_LIMITS, tributeKey } from '../shared.ts';
 import type { Dedication, MakePhotoVideoInput, PhotoVideo, RecitedPart, Recitation } from '../shared.ts';
 import type { AudioStorage } from '../storage/storage.ts';
-import { joinRecitation, reciteAll } from './recite.ts';
+import { joinRecitation, reciteAll, spokenLanguage } from './recite.ts';
 import type { Reciter } from './recite.ts';
 
 export interface DedicationRoutesDeps {
@@ -87,25 +87,29 @@ export function dedicationRoutes(deps: DedicationRoutesDeps) {
     const id = idOf(c);
     const input = SaveDedicationBodySchema.parse(await jsonOrEmpty(c));
     if (input.songId && !(await repo.getSong(uid(c), input.songId))) throw notFound('Song', input.songId);
-    const stored = await repo.getDedication(uid(c), id);
-    // A changed tribute makes the stored recitation old: it is dropped, so the video never speaks old words.
-    const current = stored?.recitation && input.tribute && stored.recitation.tributeKey === tributeKey(input.tribute) ? stored.recitation : null;
     const at = deps.now().toISOString();
-    const saved: Dedication = {
-      id,
-      person: input.person,
-      photoIds: input.photoIds,
-      tribute: input.tribute,
-      songId: input.songId ?? null,
-      recitation: current,
-      videoId: stored?.videoId ?? null,
-      credit: input.credit,
-      createdAt: stored?.createdAt ?? at,
-      updatedAt: at,
-    };
-    await repo.saveDedication(uid(c), saved);
+    let dropped: Recitation | null = null;
+    // Read and written under one lock: a recite or video save running at the same time is not overwritten.
+    const saved = await repo.updateDedication(uid(c), id, (stored) => {
+      // A changed tribute makes the stored recitation old: it is dropped, so the video never speaks old words.
+      const current = stored?.recitation && input.tribute && stored.recitation.tributeKey === tributeKey(input.tribute) ? stored.recitation : null;
+      dropped = stored?.recitation && !current ? stored.recitation : null;
+      return {
+        id,
+        person: input.person,
+        photoIds: input.photoIds,
+        tribute: input.tribute,
+        songId: input.songId ?? null,
+        recitation: current,
+        videoId: stored?.videoId ?? null,
+        credit: input.credit,
+        createdAt: stored?.createdAt ?? at,
+        updatedAt: at,
+      };
+    });
+    if (!saved) throw new HttpError(500, 'save_failed', 'The dedication could not be saved.');
     // Only after the row is saved: a failed save leaves the old recitation playable.
-    if (stored?.recitation && !current) await dropKeys(keysOf(stored.recitation));
+    await dropKeys(keysOf(dropped));
     return c.json(saved);
   });
 
@@ -119,7 +123,7 @@ export function dedicationRoutes(deps: DedicationRoutesDeps) {
     // Both are spoken before anything is stored, so a failure leaves nothing half-saved.
     const spoken = async (lines: string[]) => {
       try {
-        return joinRecitation(await reciteAll(reciter, lines, { voice, language: d.person.language }), lines);
+        return joinRecitation(await reciteAll(reciter, lines, { voice, language: spokenLanguage([...tribute.opening, ...tribute.closing], d.person.language) }), lines);
       } catch (err) {
         if (err instanceof HttpError) throw err;
         throw new HttpError(502, 'recite_failed', 'The voice could not speak the shayari. Please try again.');
@@ -146,15 +150,17 @@ export function dedicationRoutes(deps: DedicationRoutesDeps) {
         closing: closing ? await store('closing', closing, d.recitation?.closing?.url ? oldClosing : undefined) : null,
         tributeKey: spokenKey,
       };
-      // The speaking took seconds: merge into the row as it is now, so a songId or edit saved meanwhile is kept.
-      const fresh = await repo.getDedication(uid(c), d.id);
-      if (!fresh) throw notFound('Dedication', d.id);
-      if (!fresh.tribute || tributeKey(fresh.tribute) !== spokenKey) {
-        throw new HttpError(409, 'tribute_changed', 'The shayari was changed while it was being spoken. Recite it again.');
-      }
-      replaced = fresh.recitation;
-      saved = { ...fresh, recitation, updatedAt: deps.now().toISOString() };
-      await repo.saveDedication(uid(c), saved);
+      // The speaking took seconds: merge into the row as it is now (under a lock), so a songId or edit saved meanwhile is kept.
+      const result = await repo.updateDedication(uid(c), d.id, (fresh) => {
+        if (!fresh) throw notFound('Dedication', d.id);
+        if (!fresh.tribute || tributeKey(fresh.tribute) !== spokenKey) {
+          throw new HttpError(409, 'tribute_changed', 'The shayari was changed while it was being spoken. Recite it again.');
+        }
+        replaced = fresh.recitation;
+        return { ...fresh, recitation, updatedAt: deps.now().toISOString() };
+      });
+      if (!result) throw notFound('Dedication', d.id);
+      saved = result;
     } catch (err) {
       await dropKeys(newKeys);
       throw err;
@@ -193,8 +199,7 @@ export function dedicationRoutes(deps: DedicationRoutesDeps) {
       returns: 1,
     });
     // Merge into the row as it is now (the person may have saved meanwhile).
-    const fresh = await repo.getDedication(uid(c), d.id);
-    if (fresh) await repo.saveDedication(uid(c), { ...fresh, videoId: video.id, updatedAt: deps.now().toISOString() });
+    await repo.updateDedication(uid(c), d.id, (fresh) => (fresh ? { ...fresh, videoId: video.id, updatedAt: deps.now().toISOString() } : undefined));
     return c.json(video, 202);
   });
 

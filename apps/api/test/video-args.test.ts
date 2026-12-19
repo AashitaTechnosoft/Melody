@@ -2,7 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { planVideo } from '../src/photos/plan.ts';
-import { pingPongArgs, videoArgs, type VideoParts } from '../src/photos/videos.ts';
+import { LYRIC_Y } from '../src/photos/text.ts';
+import { framedStillArgs, pingPongArgs, videoArgs, type VideoParts } from '../src/photos/videos.ts';
 
 const parts = (n: number, extra: Partial<VideoParts> = {}): VideoParts => ({
   photos: Array.from({ length: n }, (_, i) => ({ path: `/tmp/p${i}.jpg`, touchUp: '' })),
@@ -95,20 +96,34 @@ test('a crossfade after a cut or flash gets the photos\' timebase back (concat c
   assert.match(g, /\[x1\]\[p2\]xfade=transition=fade/);
 });
 
-test('framed: a blurred copy behind a fitted photo; unset leaves the graph as it was', () => {
-  const g = graph(parts(2, { frame: 'framed' }));
-  assert.equal(count(g, 'boxblur=30:2'), 2);
-  assert.equal(count(g, 'eq=brightness=-0.18'), 2);
-  assert.equal(count(g, 'force_original_aspect_ratio=decrease'), 2);
-  assert.equal(count(g, 'overlay=(W-w)/2:860-h/2'), 2);
-  assert.match(g, /pad=iw\+12:ih\+12:6:6:color=white@0\.85/);
+test('framed: a still is drawn once (framedStillArgs) and the video graph stays plain; only a clip is framed in the graph', () => {
+  const still = framedStillArgs('/tmp/p0.jpg', 'eq=contrast=1.1', '/tmp/framed-0.jpg');
+  const f = still[still.indexOf('-filter_complex') + 1];
+  assert.equal(still.at(-1), '/tmp/framed-0.jpg');
+  assert.ok(still.includes('-frames:v') && still.includes('/tmp/p0.jpg') && still.join(' ').includes('-q:v 2'));
+  assert.match(f, /^\[0:v\]eq=contrast=1\.1,split=2\[bg\]\[fg\]/);
+  assert.equal(count(f, 'boxblur=30:2'), 1);
+  assert.equal(count(f, 'eq=brightness=-0.18'), 1);
+  assert.equal(count(f, 'force_original_aspect_ratio=decrease'), 1);
+  assert.match(f, /overlay=\(W-w\)\/2:890-h\/2/);
+  assert.match(f, /pad=iw\+12:ih\+12:6:6:color=white@0\.85/);
+  assert.match(framedStillArgs('/tmp/p0.jpg', '', 'o.png')[6], /^\[0:v\]split=2/);
+
+  // The photo's frame is clear of the headline strip text (ends near y 350) and the lyric band (from LYRIC_Y).
+  const centre = 890;
+  assert.ok(centre - (960 + 12) / 2 > 350 && centre + (960 + 12) / 2 < LYRIC_Y);
+
+  // In the video graph a still is a plain fill, framed or not.
+  assert.equal(graph(parts(2, { frame: 'framed' })), graph(parts(2)));
   assert.equal(graph(parts(2, { frame: 'fill' })), graph(parts(2)));
-  assert.doesNotMatch(graph(parts(2)), /boxblur|decrease/);
-  // A clip is framed too, and keeps its own motion.
+  assert.doesNotMatch(graph(parts(2, { frame: 'framed' })), /boxblur|decrease/);
+  // A clip is framed in the graph, and keeps its own motion.
   const v = parts(1, { frame: 'framed', motion: 'animate' });
   v.photos[0].clip = '/tmp/loop-0.mp4';
   const c = graph(v);
   assert.match(c, /\[0:v\]fps=30,setpts=PTS-STARTPTS,split=2/);
+  assert.equal(count(c, 'boxblur=30:2'), 1);
+  assert.match(c, /overlay=\(W-w\)\/2:890-h\/2/);
   assert.doesNotMatch(c, /zoompan/);
 });
 

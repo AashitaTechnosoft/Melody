@@ -29,8 +29,8 @@ function song(extra: Partial<Song> = {}): Song {
 }
 
 test('mixTimes: the song fades in under the voice tail, the closing follows the song', () => {
-  assert.deepEqual(times, { songStartMs: 28500, closingStartMs: 178500, durationMs: 190500 });
-  assert.equal(mixTimes({ openingMs: 30000, songMs: 150000, closingMs: 0 }).durationMs, 178500);
+  assert.deepEqual(times, { songStartMs: 28500, closingStartMs: 178500, durationMs: 194500 });
+  assert.equal(mixTimes({ openingMs: 30000, songMs: 150000, closingMs: 0 }).durationMs, 178500); // no closing, no tail
 });
 
 test('mixArgs delays the song and the closing', () => {
@@ -41,6 +41,10 @@ test('mixArgs delays the song and the closing', () => {
   assert.ok(joined.includes('amix=inputs=5:normalize=0'));
   assert.ok(joined.includes('alimiter'));
   assert.ok(joined.endsWith('out.m4a'));
+  // 4 s of quiet after the closing (12 s long): the track is padded to 194.5 s and the bed fades out over the tail.
+  assert.ok(joined.includes('alimiter=limit=0.95,apad[out]'));
+  assert.ok(joined.includes('-t 194.5'));
+  assert.ok(joined.includes('afade=t=out:st=12:d=4'));
 });
 
 test('mixArgs without a bed has no volume=0.12 input and still mixes', () => {
@@ -55,7 +59,7 @@ test("combinedSong shifts the song's lines and words, and adds spoken intro and 
   const r: Recitation = { voice: 'male', opening: part('u1', 3), closing: part('u2', 2), tributeKey: 'k' };
   const out = combinedSong(song(), r, times);
   assert.equal(out.title, '');
-  assert.equal(out.durationMs, 190500);
+  assert.equal(out.durationMs, 194500);
   assert.equal(out.lines[0].id, 'ded-o-0');
   assert.equal(out.lines[0].spoken, true);
   assert.equal(out.lines[0].section, 'intro');

@@ -7,6 +7,7 @@ import {
   RECITE_GAPS,
   joinRecitation,
   reciteAll,
+  spokenLanguage,
   type Pcm,
   type Reciter,
 } from '../src/dedications/recite.ts';
@@ -82,6 +83,23 @@ test('FallbackReciter uses the next provider per line', async () => {
   await f.recite('three', opts);
   assert.deepEqual(a.calls, ['one', 'two', 'three']);
   assert.deepEqual(b.calls, ['two']);
+});
+
+test('FallbackReciter: a clip with no audio falls through to the next provider; all empty rejects', async () => {
+  const empty = new Fake('a', [], 0);
+  const good = new Fake('b');
+  mock.method(console, 'warn', () => {});
+  const pcm = await new FallbackReciter([empty, good]).recite('one', opts);
+  assert.ok(pcm.samples.length > 0);
+  assert.deepEqual(good.calls, ['one']);
+  await assert.rejects(reciteAll(new FallbackReciter([new Fake('a', [], 0), new Fake('b', [], 0)]), ['one'], opts));
+});
+
+test('spokenLanguage is the language the lines are written in', () => {
+  assert.equal(spokenLanguage(['mubarak ho aapko'], 'tamil'), 'hinglish');
+  assert.equal(spokenLanguage(['जन्मदिन मुबारक'], 'tamil'), 'hindi');
+  assert.equal(spokenLanguage(['سالگرہ مبارک'], 'hindi'), 'urdu');
+  assert.equal(spokenLanguage(['Happy birthday'], 'english'), 'english');
 });
 
 test('reciteAll rejects when a line fails on every provider', async () => {
