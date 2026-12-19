@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, Download, Loader2, Share2 } from "lucide-react";
 import { dedicationSongInput, tributeKey, type Dedication, type PhotoVideo, type ReciteVoice, type Tribute } from "@songmate/shared";
 import { api, isApiError } from "@/lib/api";
+import { fileStem, saveFile } from "@/lib/download";
 import { createDraft, keys } from "@/lib/data";
 import { invalidate } from "@/lib/query";
 import { useT } from "@/lib/i18n";
@@ -102,6 +103,9 @@ function Loaded({ first }: { first: Dedication }) {
     const words = tribute && d.tribute && tributeKey(tribute) === tributeKey(d.tribute);
     const next = await api.saveDedication(d.id, body());
     keep(next);
+    // What the server kept (lines are trimmed there), so the form is not left "dirty".
+    setTribute(next.tribute);
+    setCredit(next.credit);
     if (!words) setVideo(null);
     return next;
   };
@@ -141,15 +145,19 @@ function Loaded({ first }: { first: Dedication }) {
   /** Makes the song (or follows the one being made); the dedication keeps its id as soon as it exists. */
   const makeSong = async (from: Dedication) => {
     if (from.songId) {
-      const song = await api.getSong(from.songId).catch(() => null);
+      // Only a song that is gone (404) is made again; any other error is a blip, not a reason for a second song.
+      const song = await api.getSong(from.songId).catch((err) => {
+        if (isApiError(err) && err.status === 404) return null;
+        throw err;
+      });
       if (song?.status === "ready") return;
       if (song?.status === "generating") {
         await waitForSong((await api.generate(song.id)).jobId);
         return;
       }
     }
-    if (!tribute) return;
-    const song = await createDraft(dedicationSongInput(from.person, tribute, from.photoIds));
+    if (!from.tribute) return;
+    const song = await createDraft(dedicationSongInput(from.person, from.tribute, from.photoIds));
     const job = await api.generate(song.id);
     invalidate(keys.songs);
     // Saved on top of whatever the voice step has stored by now (the server keeps its recitation).
@@ -213,7 +221,7 @@ function Loaded({ first }: { first: Dedication }) {
       const started = await api.makeDedicationVideo(from.id, {});
       const done = await waitForVideo(started.id);
       if (!done || !alive.current) return;
-      if (done.status === "failed") throw new Error(done.error || t("videoFailed"));
+      if (done.status === "failed") throw new Error(t("videoFailed"));
       setVideo(done);
       setSteps({ song: "done", voice: "done", video: "done" });
       invalidate(keys.songs);
@@ -233,29 +241,66 @@ function Loaded({ first }: { first: Dedication }) {
     const videoId = first.videoId;
     (async () => {
       try {
-        const v = await api.getPhotoVideo(videoId);
+        let v = await api.getPhotoVideo(videoId);
         if (!alive.current) return;
+        if (v.status === "queued" || v.status === "running") {
+          setRunning(true);
+          setSteps({ song: "done", voice: "done", video: "doing" });
+          setProgress(v.progress / 100);
+          try {
+            const done = await waitForVideo(videoId);
+            if (!done) return;
+            v = done;
+          } finally {
+            if (alive.current) setRunning(false);
+          }
+          if (!alive.current) return;
+        }
         if (v.status === "done") {
           setVideo(v);
           setSteps({ song: "done", voice: "done", video: "done" });
+        } else {
+          setSteps(WAITING);
         }
       } catch {
         // An old video that is gone: the screen just starts fresh.
+        if (alive.current) setSteps(WAITING);
       }
     })();
   }, [first]);
 
-  const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
+  // The video as a file, made as soon as it is shown: the share menu must open inside the tap
+  // (a download started there uses the tap up and iOS refuses the share).
+  const [made, setMade] = useState<{ url: string; file: File } | null>(null);
+  const videoUrl = video?.url;
+  const file = made && made.url === videoUrl ? made.file : null;
+  useEffect(() => {
+    if (!videoUrl) return;
+    let live = true;
+    (async () => {
+      try {
+        const res = await fetch(videoUrl);
+        if (!res.ok) throw new Error(String(res.status));
+        const f = new File([await res.blob()], `${fileStem(first.person.name)} - video.mp4`, { type: "video/mp4" });
+        if (live) setMade({ url: videoUrl, file: f });
+      } catch {
+        // No file: no Share button; Download still works.
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [videoUrl, first.person.name]);
+
+  const canShareFile = !!file && typeof navigator !== "undefined" && typeof navigator.share === "function" && !!navigator.canShare?.({ files: [file] });
   const share = async () => {
-    if (!video?.url) return;
+    if (!file) return;
     try {
-      const blob = await (await fetch(video.url)).blob();
-      const file = new File([blob], "melody.mp4", { type: "video/mp4" });
-      if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] });
-      else await navigator.share({ url: video.url });
+      // The file alone, straight in the tap.
+      await navigator.share({ files: [file] });
     } catch (err) {
       // Closing the share menu is not a failure.
-      if (!(err instanceof DOMException && err.name === "AbortError")) setError(err);
+      if (!(err instanceof DOMException && err.name === "AbortError")) setError(new Error(t("shareFailed")));
     }
   };
 
@@ -264,7 +309,7 @@ function Loaded({ first }: { first: Dedication }) {
     { key: "voice", label: t("stepVoice") },
     { key: "video", label: t("stepVideo") },
   ];
-  const showSteps = running || steps.video === "done";
+  const showSteps = running || steps.video === "done" || steps.video === "doing";
   const finished = steps.video === "done" && !!video;
   const active = stepRows.find((s) => steps[s.key] === "doing");
 
@@ -281,10 +326,10 @@ function Loaded({ first }: { first: Dedication }) {
           <Notice>{t("ready")}</Notice>
           <video src={video.url} controls playsInline className="mx-auto max-h-[70vh] w-full max-w-sm rounded-[24px] bg-black" />
           <div className="flex flex-wrap gap-2">
-            <LinkButton href={video.url} download="melody.mp4" variant="secondary" className="flex-1">
+            <Button variant="secondary" className="flex-1" onClick={() => void saveFile(video.url!, `${fileStem(d.person.name)} - video.mp4`)}>
               <Download className="size-5" aria-hidden /> {t("download")}
-            </LinkButton>
-            {canShare && (
+            </Button>
+            {canShareFile && (
               <Button variant="secondary" className="flex-1" onClick={() => void share()}>
                 <Share2 className="size-5" aria-hidden /> {t("share")}
               </Button>
@@ -330,7 +375,11 @@ function Loaded({ first }: { first: Dedication }) {
 
       <Card className="space-y-5 p-5">
         <h2 className="text-lg font-semibold">{t("wordsTitle")}</h2>
-        {tribute ? <TributeEditor tribute={tribute} onChange={(next) => { setTribute(next); setSaved(false); }} /> : null}
+        {tribute ? (
+          <fieldset disabled={running} className="m-0 min-w-0 border-0 p-0">
+            <TributeEditor tribute={tribute} onChange={(next) => { setTribute(next); setSaved(false); }} />
+          </fieldset>
+        ) : null}
         <div className="flex items-center gap-3">
           <Button variant="secondary" disabled={!dirty || !usable || saving || running} onClick={() => void saveClick()}>
             {saving && <Loader2 className="size-4 animate-spin" aria-hidden />} {t("saveWords")}
@@ -360,7 +409,9 @@ function Loaded({ first }: { first: Dedication }) {
             ))}
           </div>
         </Field>
-        <Toggle checked={credit.show} onChange={(show) => setCredit((c) => ({ ...c, show }))} label={t("credit")} />
+        <fieldset disabled={running} className="m-0 min-w-0 border-0 p-0">
+          <Toggle checked={credit.show} onChange={(show) => setCredit((c) => ({ ...c, show }))} label={t("credit")} />
+        </fieldset>
         {credit.show && (
           <Field label={t("creator")}>
             <input dir="auto" value={credit.creator} maxLength={60} disabled={running} onChange={(e) => setCredit((c) => ({ ...c, creator: e.target.value }))} className={INPUT} />

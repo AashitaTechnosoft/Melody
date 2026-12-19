@@ -32,7 +32,7 @@ const ERROR_KEYS = {
 export function dedicationError(err: unknown, t: T<"dedication">): string {
   if (err instanceof ApiError) {
     const key = ERROR_KEYS[err.code as keyof typeof ERROR_KEYS];
-    if (key) return t(key, { count: PHOTO_LIMITS.videoMin });
+    if (key) return t(key);
   }
   return errorMessage(err);
 }
@@ -266,7 +266,7 @@ export function DedicationForm() {
               {photoNote}
             </p>
           )}
-          {photos.length < PHOTO_LIMITS.videoMin && <p className="mt-2 text-[13px] text-muted">{t("photosNeed", { count: PHOTO_LIMITS.videoMin, max: MAX_PHOTOS })}</p>}
+          {photos.length < PHOTO_LIMITS.videoMin && <p className="mt-2 text-[13px] text-muted">{t("photosNeed", { max: MAX_PHOTOS })}</p>}
         </Field>
       </div>
 
