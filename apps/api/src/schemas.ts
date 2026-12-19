@@ -505,8 +505,7 @@ export const PushEndpointBodySchema = z.object({ endpoint: z.string().max(2048) 
 
 // ---------- dedications ("For someone") ----------
 
-const DEDICATION_ID = /^[\w-]{1,100}$/;
-export const DedicationIdSchema = z.string().regex(DEDICATION_ID);
+export const DedicationIdSchema = z.uuid().transform((id) => id.toLowerCase());
 const L = DEDICATION_INPUT_LIMITS;
 // The person's own words are only trimmed, never changed.
 const DedicationPersonSchema = z.object({

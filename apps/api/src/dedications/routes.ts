@@ -10,8 +10,8 @@ import { HttpError, notFound } from '../errors.ts';
 import { GUEST_USER_ID } from '../repo.ts';
 import type { Repo } from '../repo.ts';
 import { DedicationIdSchema, DedicationTributeBodySchema, DedicationVideoBodySchema, ReciteDedicationBodySchema, SaveDedicationBodySchema } from '../schemas.ts';
-import { creditLines, tributeKey } from '../shared.ts';
-import type { Dedication, MakePhotoVideoInput, PhotoVideo, RecitedPart } from '../shared.ts';
+import { creditLines, PHOTO_LIMITS, tributeKey } from '../shared.ts';
+import type { Dedication, MakePhotoVideoInput, PhotoVideo, RecitedPart, Recitation } from '../shared.ts';
 import type { AudioStorage } from '../storage/storage.ts';
 import { joinRecitation, reciteAll } from './recite.ts';
 import type { Reciter } from './recite.ts';
@@ -27,8 +27,6 @@ export interface DedicationRoutesDeps {
   now: () => Date;
 }
 
-const openingKey = (id: string) => `dedications/${id}/opening.wav`;
-const closingKey = (id: string) => `dedications/${id}/closing.wav`;
 
 async function jsonOrEmpty(c: Context): Promise<unknown> {
   const text = await c.req.text();
@@ -62,8 +60,13 @@ export function dedicationRoutes(deps: DedicationRoutesDeps) {
     if (!d) throw notFound('Dedication', id);
     return d;
   };
-  const dropFiles = async (id: string) => {
-    for (const key of [openingKey(id), closingKey(id)]) {
+  const keysOf = (rec: Recitation | null | undefined) =>
+    [rec?.opening.url, rec?.closing?.url].flatMap((url) => {
+      const key = url ? storage.keyForUrl(url) : undefined;
+      return key ? [key] : [];
+    });
+  const dropKeys = async (keys: string[]) => {
+    for (const key of keys) {
       await storage.delete(key).catch((err) => console.warn(`[dedication] could not delete ${key}:`, err instanceof Error ? err.message : err));
     }
   };
@@ -87,7 +90,6 @@ export function dedicationRoutes(deps: DedicationRoutesDeps) {
     const stored = await repo.getDedication(uid(c), id);
     // A changed tribute makes the stored recitation old: it is dropped, so the video never speaks old words.
     const current = stored?.recitation && input.tribute && stored.recitation.tributeKey === tributeKey(input.tribute) ? stored.recitation : null;
-    if (stored?.recitation && !current) await dropFiles(id);
     const at = deps.now().toISOString();
     const saved: Dedication = {
       id,
@@ -102,6 +104,8 @@ export function dedicationRoutes(deps: DedicationRoutesDeps) {
       updatedAt: at,
     };
     await repo.saveDedication(uid(c), saved);
+    // Only after the row is saved: a failed save leaves the old recitation playable.
+    if (stored?.recitation && !current) await dropKeys(keysOf(stored.recitation));
     return c.json(saved);
   });
 
@@ -122,19 +126,40 @@ export function dedicationRoutes(deps: DedicationRoutesDeps) {
       }
     };
     const [opening, closing] = await Promise.all([spoken(tribute.opening), tribute.closing.length ? spoken(tribute.closing) : Promise.resolve(null)]);
-    const stored = async (key: string, j: NonNullable<typeof opening>): Promise<RecitedPart> => ({ url: await storage.put(key, j.wav, 'audio/wav'), durationMs: j.durationMs, lines: j.lines });
-    const saved: Dedication = {
-      ...d,
-      recitation: {
-        voice,
-        opening: await stored(openingKey(d.id), opening),
-        closing: closing ? await stored(closingKey(d.id), closing) : null,
-        tributeKey: tributeKey(tribute),
-      },
-      updatedAt: deps.now().toISOString(),
+    const spokenKey = tributeKey(tribute);
+    // A fresh key per recitation: the files are served with an immutable cache, so a re-recite must not reuse a key.
+    const stamp = Date.now().toString(36);
+    const prefix = `dedications/${uid(c)}/${d.id}`;
+    const newKeys: string[] = [];
+    const store = async (name: string, j: NonNullable<typeof opening>, replaces: string | undefined): Promise<RecitedPart> => {
+      const key = `${prefix}/${name}-${stamp}.wav`;
+      newKeys.push(key);
+      return { url: await storage.put(key, j.wav, 'audio/wav', { userId: uid(c), replaces }), durationMs: j.durationMs, lines: j.lines };
     };
-    if (!closing) await storage.delete(closingKey(d.id)).catch(() => {});
-    await repo.saveDedication(uid(c), saved);
+    const [oldOpening, oldClosing] = keysOf(d.recitation);
+    let replaced: Recitation | null = null;
+    let saved: Dedication;
+    try {
+      const recitation: Recitation = {
+        voice,
+        opening: await store('opening', opening, d.recitation?.opening.url ? oldOpening : undefined),
+        closing: closing ? await store('closing', closing, d.recitation?.closing?.url ? oldClosing : undefined) : null,
+        tributeKey: spokenKey,
+      };
+      // The speaking took seconds: merge into the row as it is now, so a songId or edit saved meanwhile is kept.
+      const fresh = await repo.getDedication(uid(c), d.id);
+      if (!fresh) throw notFound('Dedication', d.id);
+      if (!fresh.tribute || tributeKey(fresh.tribute) !== spokenKey) {
+        throw new HttpError(409, 'tribute_changed', 'The shayari was changed while it was being spoken. Recite it again.');
+      }
+      replaced = fresh.recitation;
+      saved = { ...fresh, recitation, updatedAt: deps.now().toISOString() };
+      await repo.saveDedication(uid(c), saved);
+    } catch (err) {
+      await dropKeys(newKeys);
+      throw err;
+    }
+    await dropKeys(keysOf(replaced).filter((k) => !newKeys.includes(k)));
     return c.json(saved);
   });
 
@@ -146,6 +171,9 @@ export function dedicationRoutes(deps: DedicationRoutesDeps) {
     // The queued run turns any error into the video's failure text, so these are answered here, before it starts.
     if (!d.recitation || d.recitation.tributeKey !== tributeKey(d.tribute)) {
       throw new HttpError(409, 'recitation_missing', 'Recite the shayari first (it was changed after it was spoken).');
+    }
+    if (d.photoIds.length < PHOTO_LIMITS.videoMin) {
+      throw new HttpError(409, 'photos_missing', PHOTO_LIMITS.videoMin === 1 ? 'Add a photo first.' : `Add at least ${PHOTO_LIMITS.videoMin} photos first.`);
     }
     const song = d.songId ? await repo.getSong(uid(c), d.songId) : undefined;
     if (!song || song.status !== 'ready' || !song.audio?.full) {
@@ -164,14 +192,17 @@ export function dedicationRoutes(deps: DedicationRoutesDeps) {
       lyrics: true,
       returns: 1,
     });
-    await repo.saveDedication(uid(c), { ...d, videoId: video.id, updatedAt: deps.now().toISOString() });
+    // Merge into the row as it is now (the person may have saved meanwhile).
+    const fresh = await repo.getDedication(uid(c), d.id);
+    if (fresh) await repo.saveDedication(uid(c), { ...fresh, videoId: video.id, updatedAt: deps.now().toISOString() });
     return c.json(video, 202);
   });
 
   // The song and the video stay: they are the person's own.
   r.delete('/:id', async (c) => {
     const id = idOf(c);
-    if (await repo.deleteDedication(uid(c), id)) await dropFiles(id);
+    const stored = await repo.getDedication(uid(c), id);
+    if (await repo.deleteDedication(uid(c), id)) await dropKeys(keysOf(stored?.recitation));
     return c.body(null, 204);
   });
 
