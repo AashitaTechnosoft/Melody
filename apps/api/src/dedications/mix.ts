@@ -27,6 +27,7 @@ export function mixTimes(o: { openingMs: number; songMs: number; closingMs: numb
   return { songStartMs, closingStartMs, durationMs: o.closingMs > 0 ? closingStartMs + o.closingMs : songEnd };
 }
 
+const FMT = 'aformat=sample_rates=44100:channel_layouts=stereo';
 const sec = (ms: number) => (ms / 1000).toFixed(3).replace(/\.?0+$/, '');
 
 /** The ffmpeg arguments for one track. Inputs: opening, song, [closing], [bed, bed again for the closing]. */
@@ -46,24 +47,24 @@ export function mixArgs(o: { opening: string; closing?: string; song: string; be
   const fadeOutStart = Math.max(0, openingMs - 1000);
   const f: string[] = [];
   const labels: string[] = [];
-  f.push('[0:a]anull[open]');
+  f.push(`[0:a]${FMT}[open]`);
   labels.push('[open]');
-  f.push(`[1:a]afade=t=in:st=0:d=${sec(MIX.songFadeInMs)},adelay=${t.songStartMs}|${t.songStartMs}[song]`);
+  f.push(`[1:a]afade=t=in:st=0:d=${sec(MIX.songFadeInMs)},${FMT},adelay=${t.songStartMs}|${t.songStartMs}[song]`);
   labels.push('[song]');
   if (o.bed) {
-    f.push(`[${bedIx}:a]volume=${MIX.bedVolume},atrim=0:${sec(openingMs)},afade=t=out:st=${sec(fadeOutStart)}:d=1,asetpts=PTS-STARTPTS[bed1]`);
+    f.push(`[${bedIx}:a]${FMT},volume=${MIX.bedVolume},atrim=0:${sec(openingMs)},afade=t=out:st=${sec(fadeOutStart)}:d=1,asetpts=PTS-STARTPTS[bed1]`);
     labels.push('[bed1]');
   }
   if (o.closing) {
-    f.push(`[${closingIx}:a]adelay=${t.closingStartMs}|${t.closingStartMs}[close]`);
+    f.push(`[${closingIx}:a]${FMT},adelay=${t.closingStartMs}|${t.closingStartMs}[close]`);
     labels.push('[close]');
     if (o.bed) {
-      f.push(`[${bed2Ix}:a]volume=${MIX.closingBedVolume},atrim=0:${sec(closingMs)},asetpts=PTS-STARTPTS,adelay=${t.closingStartMs}|${t.closingStartMs}[bed2]`);
+      f.push(`[${bed2Ix}:a]${FMT},volume=${MIX.closingBedVolume},atrim=0:${sec(closingMs)},asetpts=PTS-STARTPTS,adelay=${t.closingStartMs}|${t.closingStartMs}[bed2]`);
       labels.push('[bed2]');
     }
   }
   f.push(`${labels.join('')}amix=inputs=${labels.length}:normalize=0:duration=longest,alimiter=limit=0.95[out]`);
-  args.push('-filter_complex', f.join(';'), '-map', '[out]', '-c:a', 'aac', '-b:a', '160k', '-t', sec(t.durationMs), o.out);
+  args.push('-filter_complex', f.join(';'), '-map', '[out]', '-ar', '44100', '-ac', '2', '-c:a', 'aac', '-b:a', '160k', '-t', sec(t.durationMs), o.out);
   return args;
 }
 

@@ -127,3 +127,10 @@ test('combined refuses a recitation of old words', async () => {
   await assert.rejects(mixer.combined('u1', 'nope', s), (e: any) => e.code === 'recitation_missing');
   assert.equal(calls.length, 0);
 });
+
+test('mixArgs forces 44.1 kHz stereo on every branch and the output', () => {
+  const args = mixArgs({ opening: 'o', closing: 'c', song: 's', bed: 'b', times, out: 'out.m4a' });
+  const graph = args[args.indexOf('-filter_complex') + 1];
+  assert.equal(graph.split('aformat=sample_rates=44100:channel_layouts=stereo').length - 1, 5);
+  assert.ok(args.join(' ').includes('-ar 44100 -ac 2'));
+});
