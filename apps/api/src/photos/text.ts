@@ -115,6 +115,8 @@ function fontFor(text: string, px: number, serif = false): string {
 
 const GOLD_TOP = '#F6D58E';
 const GOLD_BOTTOM = '#E9B65A';
+/** The dedication headline and the credit's first line. */
+const HEADLINE_GOLD = '#F2C14E';
 
 async function savePng(canvas: Canvas, path: string): Promise<string> {
   await writeFile(path, await canvas.encode('png'));
@@ -508,33 +510,53 @@ export { dedicationLine };
 export async function dedicationCard(d: VideoDedication, dir: string, serif = false): Promise<string | undefined> {
   const line = dedicationLine(d).normalize('NFC').replace(/\s+/g, ' ');
   const message = (d.message ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
-  if (!line && !message) return undefined;
+  if (!line && !message && !(d.headline ?? '').trim()) return undefined;
   registerFonts();
   const canvas = createCanvas(W, DEDICATION_H);
   const g = canvas.getContext('2d');
   g.textAlign = 'center';
   g.textBaseline = 'alphabetic';
 
-  /** Rows of text, top down: each with its font, size and colour. */
-  const rows: { text: string; font: string; px: number; color: string; rtl: boolean }[] = [];
+  /** Rows of text, top down: each with its font, size and colour; `rule` is the thin line under the headline. */
+  const rows: { text: string; font: (px: number) => string; px: number; color: string; rtl: boolean; rule?: boolean }[] = [];
+  const headline = (d.headline ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
+  if (headline) {
+    const font = (px: number) => fontFor(headline, px, serif);
+    const { px, rows: r } = fit(g, headline.split(' '), W - 160, { max: 52, oneMin: 40, min: 40 }, font);
+    for (const words of r) rows.push({ text: words.join(' '), font, px, color: HEADLINE_GOLD, rtl: isRtl(headline) });
+    rows.push({ text: '', font, px: 0, color: HEADLINE_GOLD, rtl: false, rule: true });
+  }
   if (line) {
     const font = (px: number) => fontFor(line, px, serif);
-    const { px, rows: r } = fit(g, line.split(' '), W - 200, { max: 46, oneMin: 34, min: 30 }, font);
-    for (const words of r) rows.push({ text: words.join(' '), font: font(px), px, color: 'rgba(255, 255, 255, 0.95)', rtl: isRtl(line) });
+    const { px, rows: r } = fit(g, line.split(' '), W - 200, { max: headline ? 38 : 46, oneMin: 34, min: 30 }, font);
+    for (const words of r) rows.push({ text: words.join(' '), font, px, color: 'rgba(255, 255, 255, 0.95)', rtl: isRtl(line) });
   }
   if (message) {
     const font = (px: number) => fontFor(message, px, serif);
-    const { px, rows: r } = fit(g, message.split(' '), W - 220, { max: 40, oneMin: 34, min: 28 }, font);
-    for (const words of r) rows.push({ text: words.join(' '), font: font(px), px, color: 'rgba(255, 255, 255, 0.8)', rtl: isRtl(message) });
+    const { px, rows: r } = fit(g, message.split(' '), W - 220, { max: headline ? 34 : 40, oneMin: 34, min: 28 }, font);
+    for (const words of r) rows.push({ text: words.join(' '), font, px, color: 'rgba(255, 255, 255, 0.8)', rtl: isRtl(message) });
   }
 
   const gap = 12;
-  const heights = rows.map((r) => r.px * 1.35);
-  const total = heights.reduce((a, b) => a + b, 0) + gap * (rows.length - 1);
-  let y = Math.max(0, (DEDICATION_H - total) / 2);
-  for (const [i, r] of rows.entries()) {
-    const baseline = y + r.px * 1.05;
-    g.font = r.font;
+  const heightOf = (r: (typeof rows)[number], k: number) => (r.rule ? 2 : r.px * 1.35 * k);
+  const totalOf = (k: number) => rows.reduce((a, r) => a + heightOf(r, k), 0) + gap * (rows.length - 1);
+  // Everything must fit the strip: with a headline and long text, the sizes shrink together.
+  const k = totalOf(1) > DEDICATION_H - 12 ? (DEDICATION_H - 12 - gap * (rows.length - 1)) / (totalOf(1) - gap * (rows.length - 1)) : 1;
+  let y = Math.max(0, (DEDICATION_H - totalOf(k)) / 2);
+  for (const r of rows) {
+    if (r.rule) {
+      const grad = g.createLinearGradient(W / 2 - 160, 0, W / 2 + 160, 0);
+      grad.addColorStop(0, 'rgba(242, 193, 78, 0)');
+      grad.addColorStop(0.5, rgba(HEADLINE_GOLD, 0.95));
+      grad.addColorStop(1, 'rgba(242, 193, 78, 0)');
+      g.fillStyle = grad;
+      g.fillRect(W / 2 - 160, y, 320, 2);
+      y += 2 + gap;
+      continue;
+    }
+    const px = Math.max(16, Math.floor(r.px * k));
+    const baseline = y + px * 1.05;
+    g.font = r.font(px);
     g.direction = r.rtl ? 'rtl' : 'ltr';
     // Glow first, so the words read on a bright photo.
     g.save();
@@ -546,7 +568,41 @@ export async function dedicationCard(d: VideoDedication, dir: string, serif = fa
     g.restore();
     g.fillStyle = r.color;
     g.fillText(r.text, W / 2, baseline);
-    y += heights[i] + gap;
+    y += heightOf(r, k) + gap;
   }
   return savePng(canvas, join(dir, 'dedication.png'));
+}
+
+// ---- Credit card ----
+
+/**
+ * The closing credit: a transparent 1080x1920 PNG with a dark scrim over the whole frame and the lines
+ * centred, the first in gold and the rest white. Undefined when there are no lines.
+ */
+export async function creditCard(lines: string[], dir: string): Promise<string | undefined> {
+  const texts = lines.map((l) => l.normalize('NFC').replace(/\s+/g, ' ').trim()).filter(Boolean);
+  if (!texts.length) return undefined;
+  registerFonts();
+  const canvas = createCanvas(W, H);
+  const g = canvas.getContext('2d');
+  g.fillStyle = 'rgba(6, 4, 10, 0.62)';
+  g.fillRect(0, 0, W, H);
+  g.textAlign = 'center';
+  g.textBaseline = 'alphabetic';
+  const rows = texts.map((text, i) => {
+    const font = (px: number) => fontFor(text, px);
+    const { px, rows: r } = fit(g, text.split(' '), W - 160, { max: i === 0 ? 56 : 46, oneMin: 36, min: 30 }, font);
+    return { font, px, strings: r.map((w) => w.join(' ')), rtl: isRtl(text), color: i === 0 ? HEADLINE_GOLD : '#FFFFFF' };
+  });
+  const gap = 36;
+  const heights = rows.map((r) => r.px * 1.4 * r.strings.length);
+  let y = (H - (heights.reduce((a, b) => a + b, 0) + gap * (rows.length - 1))) / 2;
+  for (const [i, r] of rows.entries()) {
+    g.font = r.font(r.px);
+    g.direction = r.rtl ? 'rtl' : 'ltr';
+    g.fillStyle = r.color;
+    r.strings.forEach((s, j) => g.fillText(s, W / 2, y + j * r.px * 1.4 + r.px * 1.05));
+    y += heights[i] + gap;
+  }
+  return savePng(canvas, join(dir, 'credit.png'));
 }

@@ -172,6 +172,7 @@ export const MakePhotoVideoBodySchema = z.object({
     .object({ startMs: z.number().int().min(0).max(MAX_RANGE_MS), endMs: z.number().int().min(0).max(MAX_RANGE_MS) })
     .refine((r) => r.endMs > r.startMs, 'The part must end after it starts.')
     .optional(),
+  frame: z.enum(['fill', 'framed']).optional(),
   lyrics: z.boolean().optional(),
   touchUp: z.boolean().optional(),
   motion: z.enum(['zoom', 'pan', 'still', 'animate']).optional(),

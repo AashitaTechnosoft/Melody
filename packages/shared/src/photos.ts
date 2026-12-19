@@ -247,6 +247,8 @@ export interface VideoDedication {
   to?: string;
   from?: string;
   message?: string;
+  /** A gold headline above the rest, with a thin rule under it (at most DEDICATION_LIMITS.message). Set by the dedication route only. */
+  headline?: string;
 }
 export const DEDICATION_LIMITS = { name: 40, message: 120 } as const;
 
@@ -303,6 +305,12 @@ export interface MakePhotoVideoInput {
   wordColors?: Record<string, VideoTextColor>;
   /** Shown at the top for the whole video. Empty: none. */
   dedication?: VideoDedication;
+  /** 'fill' (default) crops each photo to the screen; 'framed' fits it whole, with a border, over a blurred, darkened copy. */
+  frame?: 'fill' | 'framed';
+  /** The dedication whose recitation and song are joined into this video's audio (length is then 'full'). Internal: not in the public body. */
+  dedicationId?: string;
+  /** A closing credit card for the last 5 s: first line gold, the rest white. Internal: not in the public body. */
+  credit?: string[];
 }
 
 /** One photo's turn in a video, in ms from the video's start. */

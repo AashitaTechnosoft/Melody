@@ -94,3 +94,39 @@ test('a crossfade after a cut or flash gets the photos\' timebase back (concat c
   assert.equal(count(g, 'concat=n=2:v=1:a=0,settb=1/30'), 2);
   assert.match(g, /\[x1\]\[p2\]xfade=transition=fade/);
 });
+
+test('framed: a blurred copy behind a fitted photo; unset leaves the graph as it was', () => {
+  const g = graph(parts(2, { frame: 'framed' }));
+  assert.equal(count(g, 'boxblur=30:2'), 2);
+  assert.equal(count(g, 'eq=brightness=-0.18'), 2);
+  assert.equal(count(g, 'force_original_aspect_ratio=decrease'), 2);
+  assert.equal(count(g, 'overlay=(W-w)/2:860-h/2'), 2);
+  assert.match(g, /pad=iw\+12:ih\+12:6:6:color=white@0\.85/);
+  assert.equal(graph(parts(2, { frame: 'fill' })), graph(parts(2)));
+  assert.doesNotMatch(graph(parts(2)), /boxblur|decrease/);
+  // A clip is framed too, and keeps its own motion.
+  const v = parts(1, { frame: 'framed', motion: 'animate' });
+  v.photos[0].clip = '/tmp/loop-0.mp4';
+  const c = graph(v);
+  assert.match(c, /\[0:v\]fps=30,setpts=PTS-STARTPTS,split=2/);
+  assert.doesNotMatch(c, /zoompan/);
+});
+
+test('the credit card is the topmost layer over the last 5 s, fading in', () => {
+  const plan = { ...planVideo(2), durationMs: 60000 };
+  const v = parts(2, { plan, credit: '/tmp/credit.png', title: { path: '/tmp/title.png', again: true }, dedication: '/tmp/dedication.png' });
+  const g = graph(v);
+  assert.match(g, /fade=t=in:d=0\.5:alpha=1,setpts=PTS\+55\.000\/TB\[credit\]/);
+  assert.match(g, /\[credit\]overlay=0:0:enable='gte\(t,55\)':eof_action=pass\[o(\d+)\];\[o\1\]fade=t=out/);
+  assert.ok(videoArgs(v).includes('/tmp/credit.png'));
+  assert.doesNotMatch(graph(parts(2)), /credit/);
+});
+
+test('the public body takes frame, and drops dedicationId, credit and a dedication headline', async () => {
+  const { MakePhotoVideoBodySchema } = await import('../src/schemas.ts');
+  const r = MakePhotoVideoBodySchema.parse({ photoIds: ['11111111-1111-4111-8111-111111111111'], frame: 'framed', dedicationId: 'x', credit: ['hi'], dedication: { to: 'Maa', headline: 'Happy' } });
+  assert.equal(r.frame, 'framed');
+  assert.equal('dedicationId' in r, false);
+  assert.equal('credit' in r, false);
+  assert.deepEqual(r.dedication, { to: 'Maa' });
+});
