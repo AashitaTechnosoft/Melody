@@ -40,6 +40,10 @@ export interface Config {
   geminiApiKey?: string;
   /** The Lyria model (LYRIA_MODEL, default lyria-3.5). */
   lyriaModel?: string;
+  /** The Gemini speech model that recites a dedication's shayari (RECITE_MODEL, default gemini-3.8-flash-tts). */
+  reciteModel?: string;
+  /** The OpenAI speech model used when Gemini fails for a line (RECITE_OPENAI_MODEL, default gpt-4o-mini-tts). */
+  reciteOpenAiModel?: string;
   /**
    * A stem-split service on this server's CPU (LOCAL_SPLIT_URL, e.g. http://127.0.0.1:8702, run with
    * SPLIT_OVERLAP=0.1): splits Lyria's songs and renders key/tempo variants while the GPU box is off.
@@ -190,6 +194,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     stemSplitApiKey: env.STEM_SPLIT_API_KEY || undefined,
     geminiApiKey: env.GEMINI_API_KEY?.trim() || undefined,
     lyriaModel: env.LYRIA_MODEL?.trim() || undefined,
+    reciteModel: env.RECITE_MODEL?.trim() || 'gemini-3.8-flash-tts',
+    reciteOpenAiModel: env.RECITE_OPENAI_MODEL?.trim() || 'gpt-4o-mini-tts',
     localSplitUrl: env.LOCAL_SPLIT_URL?.trim().replace(/\/+$/, '') || undefined,
     localSplitApiKey: env.LOCAL_SPLIT_API_KEY || undefined,
     alertEmails: (listEnv(env.ALERT_EMAILS) ?? []).map((e) => e.toLowerCase()),
