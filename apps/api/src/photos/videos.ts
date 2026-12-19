@@ -17,10 +17,11 @@ import type { Repo, StoredPhotoVideo } from '../repo.ts';
 import type { AudioStorage } from '../storage/storage.ts';
 import { HttpError, notFound } from '../errors.ts';
 import { ToolError, type Ffmpeg } from '../tools/audio.ts';
+import type { DedicationMixer } from '../dedications/mix.ts';
 import type { ClipMaker } from './clips.ts';
 import { renderMockTrack } from '../music/synth.ts';
 import { MAX_ZOOM, planVideo, type Span, type VideoPlan, type ZoomKey } from './plan.ts';
-import { DEDICATION_Y, dedicationCard, lyricTrack, sparkle, titleCard, type Overlay } from './text.ts';
+import { DEDICATION_Y, creditCard, dedicationCard, lyricTrack, sparkle, titleCard, type Overlay } from './text.ts';
 import { clipKey } from './keys.ts';
 import { limiter, measureTouchUp, touchUpFilter, touchUpPreview } from './touchup.ts';
 
@@ -48,6 +49,15 @@ const BLEND_S = 0.7;
 const PAN_ZOOM = 1.12;
 /** The title shows this long at the start (and, for a whole song, at the end). */
 const TITLE_S = 4;
+/** The credit card shows this long at the end, fading in over CREDIT_FADE_S. */
+const CREDIT_S = 5;
+const CREDIT_FADE_S = 0.5;
+/** The framed layout: the photo fits this box (plus a border), its centre at FRAME_CY. */
+// Clear of the headline strip above (its text ends near y 350) and of the lyric band below (LYRIC_Y 1380).
+const FRAME_W = 960;
+const FRAME_H = 960;
+const FRAME_CY = 890;
+const FRAME_BORDER = 6;
 /** Sparkles and music bars come and go over this long. */
 const EASE_S = 0.8;
 const BARS_H = 140;
@@ -107,13 +117,39 @@ export interface VideoParts {
   transitions?: VideoTransition[];
   /** The dedication strip (dedicationCard's PNG), at the top for the whole video. */
   dedication?: string;
+  /**
+   * 'framed' fits each photo whole inside a border over a blurred copy of it; default 'fill' crops it to the screen.
+   * A photo is drawn that way once, before the video (framedStillArgs), and goes through the fill path from there;
+   * only a photo with an AI clip is framed in this graph, since its picture moves.
+   */
+  frame?: 'fill' | 'framed';
+  /** The closing credit card (creditCard's PNG): over the last CREDIT_S, topmost. */
+  credit?: string;
+}
+
+/** The filters that draw one framed picture: the blurred, darkened copy filling the screen, the photo fitted in a bordered frame over it. */
+function framing(bg: string, fg: string, out: string, n: number): string[] {
+  return [
+    `${bg}scale=${VIDEO_W}:${VIDEO_H}:force_original_aspect_ratio=increase,crop=${VIDEO_W}:${VIDEO_H},boxblur=30:2,eq=brightness=-0.18[bgb${n}]`,
+    `${fg}scale=${FRAME_W}:${FRAME_H}:force_original_aspect_ratio=decrease,pad=iw+${2 * FRAME_BORDER}:ih+${2 * FRAME_BORDER}:${FRAME_BORDER}:${FRAME_BORDER}:color=white@0.85[fgb${n}]`,
+    `[bgb${n}][fgb${n}]overlay=(W-w)/2:${FRAME_CY}-h/2:eof_action=repeat${out}`,
+  ];
+}
+
+/**
+ * One framed picture, drawn once (a 1080x1920 high-quality JPEG: the video re-reads a looped still on every frame,
+ * and a PNG of this size cost 3x the render time to decode): the photo touched up, then framed over its own blurred copy.
+ */
+export function framedStillArgs(src: string, touchUp: string, out: string): string[] {
+  const graph = [`[0:v]${touchUp ? `${touchUp},` : ''}split=2[bg][fg]`, ...framing('[bg]', '[fg]', '[framed]', 0)].join(';');
+  return ['-y', '-protocol_whitelist', 'file', '-i', src, '-filter_complex', graph, '-map', '[framed]', '-frames:v', '1', '-q:v', '2', out];
 }
 
 /**
  * ffmpeg arguments for the video. Each photo is touched up, cropped to fill 9:16 and zoomed by its
  * segment's keys toward FOCUS (or panned, or still); between two photos, a short warm flash, a crossfade,
  * a slide or a cut, each gap its own. Over the photos, in order: music bars (music-only gaps), the
- * lyrics, the dedication, sparkles (choruses), the title. The song's
+ * lyrics, the dedication, sparkles (choruses), the title, the credit. The song's
  * part plays under it; the picture and sound fade out at the end.
  */
 export function videoArgs(v: VideoParts): string[] {
@@ -144,6 +180,7 @@ export function videoArgs(v: VideoParts): string[] {
       ? input(['-protocol_whitelist', 'file', '-stream_loop', '-1', '-t', sec(ms), '-i', photo.clip])
       : input(['-protocol_whitelist', 'file', '-loop', '1', '-framerate', String(FPS), '-t', sec(ms), '-i', photo.path]);
     const touch = photo.touchUp;
+    const framed = v.frame === 'framed' && !!photo.clip;
     const fades = [
       before === 'flash' ? `fade=t=in:st=0:d=${FLASH_IN_S}:c=${FLASH}` : '',
       after === 'flash' ? `fade=t=out:st=${(frames / FPS - FLASH_OUT_S).toFixed(3)}:d=${FLASH_OUT_S}:c=${FLASH}` : '',
@@ -159,7 +196,18 @@ export function videoArgs(v: VideoParts): string[] {
         : motion === 'pan'
           ? `zoompan=z='${PAN_ZOOM}':x='(iw-iw/zoom)*${i % 2 === 0 ? '' : '(1-'}min(1,on/${own})${i % 2 === 0 ? '' : ')'}':y='(ih-ih/zoom)*${FOCUS_Y}':d=1:s=${VIDEO_W}x${VIDEO_H}:fps=${FPS},`
           : `zoompan=z='${zoomExpr(s.zoom)}':x='(iw-iw/zoom)*${FOCUS_X}':y='(ih-ih/zoom)*${FOCUS_Y}':d=1:s=${VIDEO_W}x${VIDEO_H}:fps=${FPS},`;
-    filters.push(`[${k}:v]${clip || `${fill}${move}`}trim=end_frame=${frames},setsar=1${fades.map((f) => `,${f}`).join('')},scale=out_range=tv,format=yuv420p,settb=1/${FPS}[p${i}]`);
+    let src = `[${k}:v]`;
+    let body = clip || `${fill}${move}`;
+    if (framed) {
+      // The clip fitted whole in a bordered frame over a blurred, darkened copy that fills the screen; it keeps its own motion.
+      filters.push(
+        `${src}fps=${FPS},setpts=PTS-STARTPTS,split=2[bg${i}][fg${i}]`,
+        ...framing(`[bg${i}]`, `[fg${i}]`, `[fr${i}]`, i),
+      );
+      src = `[fr${i}]`;
+      body = '';
+    }
+    filters.push(`${src}${body}trim=end_frame=${frames},setsar=1${fades.map((f) => `,${f}`).join('')},scale=out_range=tv,format=yuv420p,settb=1/${FPS}[p${i}]`);
     return `[p${i}]`;
   });
   if (!gaps.some(blends)) {
@@ -246,6 +294,13 @@ export function videoArgs(v: VideoParts): string[] {
     });
   }
 
+  if (v.credit) {
+    const at = Math.max(0, plan.durationMs / 1000 - CREDIT_S);
+    const k = input(['-protocol_whitelist', 'file', '-loop', '1', '-framerate', String(FPS), '-t', sec(Math.min(CREDIT_S * 1000, plan.durationMs)), '-i', v.credit]);
+    filters.push(`[${k}:v]format=rgba,fade=t=in:d=${CREDIT_FADE_S}:alpha=1,setpts=PTS+${at.toFixed(3)}/TB[credit]`);
+    over('[credit]', `0:0:enable='gte(t,${+at.toFixed(3)})'`);
+  }
+
   filters.push(`${cur}fade=t=out:st=${sec(plan.durationMs - fade * 1000)}:d=${fade.toFixed(3)},format=yuv420p[v]`);
   args.push('-filter_complex', filters.join(';'), '-map', '[v]');
   if (v.audio) args.push('-map', '[a]', '-c:a', 'aac', '-b:a', '160k');
@@ -278,6 +333,8 @@ export interface PhotoVideoDeps {
   clips?: ClipMaker;
   /** How long each clip is asked to be (VIDEO_CLIP_SECONDS); default 10. */
   clipSeconds?: number;
+  /** Joins a dedication's recitation and song into one track (DedicationMixer.combined); without it, dedication videos are refused. */
+  dedications?: { combined: DedicationMixer['combined'] };
 }
 
 const toPublic = ({ userId: _, ...v }: StoredPhotoVideo): PhotoVideo => v;
@@ -335,7 +392,9 @@ export class PhotoVideoMaker {
 
   async start(userId: string, input: MakePhotoVideoInput): Promise<PhotoVideo> {
     const { repo } = this.deps;
+    if (input.dedicationId && !this.deps.dedications) throw new HttpError(503, 'dedications_unavailable', 'Dedication videos are not available right now.');
     const { ids, photos, song } = await this.sources(userId, input);
+    if (input.dedicationId && !song) throw new HttpError(400, 'validation_error', 'A dedication video needs its song.');
     const busy = () => new HttpError(409, 'video_busy', 'A video is already being made. Wait for it to finish first.');
     if (this.busy.has(userId)) throw busy();
     this.busy.add(userId);
@@ -394,7 +453,7 @@ export class PhotoVideoMaker {
     return failed;
   }
 
-  private async run(video: StoredPhotoVideo, photos: Photo[], song: Song | undefined, input: MakePhotoVideoInput): Promise<void> {
+  private async run(video: StoredPhotoVideo, photos: Photo[], stored: Song | undefined, input: MakePhotoVideoInput): Promise<void> {
     const { repo, storage, ffmpeg } = this.deps;
     let v = video;
     let gone = false;
@@ -418,15 +477,23 @@ export class PhotoVideoMaker {
       if (gone) return;
 
       let audio: { path: string } | undefined;
+      let song = stored;
+      // A dedication plays its whole combined track (the recitation, the song, the closing lines).
+      const length = input.dedicationId ? 'full' : (input.length ?? 'clip');
       if (song) {
         await save({ progress: 15, step: 'Getting the song' });
-        const file = await this.songAudio(song);
+        let file: { bytes: Uint8Array; contentType: string } | undefined;
+        if (input.dedicationId && this.deps.dedications) {
+          const mixed = await this.deps.dedications.combined(v.userId, input.dedicationId, song);
+          song = mixed.song;
+          file = mixed.audio;
+        } else file = await this.songAudio(song);
         if (file) {
           audio = { path: join(dir, `song.${AUDIO_EXT[file.contentType] ?? 'mp3'}`) };
           await writeFile(audio.path, file.bytes);
         }
       }
-      const plan = planVideo(paths.length, audio ? song : undefined, input.length ?? 'clip', input.range, photoOrder(photos.map((p) => p.id), input));
+      const plan = planVideo(paths.length, audio ? song : undefined, length, input.range, photoOrder(photos.map((p) => p.id), input));
       if (gone) return;
 
       // A photo that can't be measured is used as it is.
@@ -444,6 +511,19 @@ export class PhotoVideoMaker {
       if (gone) return;
       const still = input.motion === 'animate' && clips.some((c) => !c);
 
+      // A framed photo is drawn once here, so the video's own filters work on a plain 9:16 picture.
+      if (input.frame === 'framed') {
+        await save({ progress: 20, step: 'Framing your photos' });
+        for (const [i, path] of paths.entries()) {
+          if (clips[i]) continue;
+          const framed = join(dir, `framed-${i}.jpg`);
+          await ffmpeg(framedStillArgs(path, touchUps[i], framed));
+          paths[i] = framed;
+          touchUps[i] = '';
+        }
+        if (gone) return;
+      }
+
       // The words and title only go with the song they belong to.
       const parts: VideoParts = {
         photos: paths.map((path, i) => ({ path, touchUp: touchUps[i], clip: clips[i] })),
@@ -453,13 +533,14 @@ export class PhotoVideoMaker {
         motion: input.motion,
         transition: input.transition,
         transitions: input.transitions,
+        frame: input.frame,
       };
       const serif = input.font === 'serif';
       if (input.dedication) parts.dedication = await dedicationCard(input.dedication, dir, serif);
       if (audio && song) {
         await save({ progress: 22, step: input.lyrics === false ? 'Getting the title ready' : 'Writing the words on' });
         const title = song.title.trim();
-        if (title) parts.title = { path: await titleCard(title, dir), again: (input.length ?? 'clip') === 'full' };
+        if (title) parts.title = { path: await titleCard(title, dir), again: length === 'full' };
         if (input.lyrics !== false) {
           parts.lyrics = await lyricTrack(plan.lines, plan.durationMs, dir, {
             font: input.font ?? 'sans',
@@ -476,6 +557,7 @@ export class PhotoVideoMaker {
         }
         if (plan.chorus.length) parts.sparkle = await sparkle(dir);
       }
+      if (input.credit?.length) parts.credit = await creditCard(input.credit, dir);
       if (gone) return;
 
       await save({ progress: 25, step: audio ? 'Putting your photos to the song' : 'Putting your photos together' });
@@ -490,8 +572,9 @@ export class PhotoVideoMaker {
       // Deleted while it was saving: the file goes too.
       if (gone) await this.deleteFile(url);
     } catch (err) {
-      const message = err instanceof ToolError ? err.message : 'The video could not be made. Please try again.';
-      if (!(err instanceof ToolError)) console.error(`[video] ${v.id}:`, err instanceof Error ? err.message : err);
+      const message = err instanceof ToolError || err instanceof HttpError ? err.message : 'The video could not be made. Please try again.';
+      // The person sees only the safe text; the log keeps the cause of anything that is not their doing.
+      if (!(err instanceof ToolError || err instanceof HttpError) || (err instanceof HttpError && err.status >= 500)) console.error(`[video] ${v.id}:`, err instanceof Error ? err.message : err);
       await save({ status: 'failed', step: '', error: message }).catch(() => {});
     } finally {
       clearInterval(beat);

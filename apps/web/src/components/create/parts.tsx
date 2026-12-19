@@ -2,7 +2,7 @@
 
 import type { ReactNode, Ref } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, Feather, MicVocal, Music } from "lucide-react";
+import { ChevronLeft, Feather, Gift, MicVocal, Music } from "lucide-react";
 import { Card, Chip, LinkButton, Segmented, cx } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 
@@ -130,8 +130,8 @@ export function OwnVoiceTile({ value, available, loading, onChange }: { value: b
   );
 }
 
-/** "Music | Shayari" at the top of Create: each is its own page. */
-export function CreateKindSwitch({ value }: { value: "music" | "shayari" }) {
+/** "Music | Shayari | For someone" at the top of Create: each is its own page. */
+export function CreateKindSwitch({ value }: { value: "music" | "shayari" | "forSomeone" }) {
   const router = useRouter();
   const t = useT("createParts");
   return (
@@ -139,10 +139,11 @@ export function CreateKindSwitch({ value }: { value: "music" | "shayari" }) {
       <Segmented
         label={t("whatToCreate")}
         value={value}
-        onChange={(v) => v !== value && router.push(v === "music" ? "/app/create" : "/app/create/shayari")}
+        onChange={(v) => v !== value && router.push(v === "music" ? "/app/create" : v === "shayari" ? "/app/create/shayari" : "/app/create/for-someone")}
         options={[
           { value: "music", label: t("kindMusic"), caption: t("kindMusicCaption"), icon: <Music className="size-4" aria-hidden /> },
           { value: "shayari", label: t("kindShayari"), caption: t("kindShayariCaption"), icon: <Feather className="size-4" aria-hidden /> },
+          { value: "forSomeone", label: t("kindForSomeone"), caption: t("kindForSomeoneCaption"), icon: <Gift className="size-4" aria-hidden /> },
         ]}
       />
     </div>

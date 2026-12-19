@@ -11,6 +11,8 @@ import type {
   CatalogHit,
   CatalogImportResult,
   CreateSongInput,
+  Dedication,
+  DedicationPerson,
   Exercise,
   Generation,
   Genre,
@@ -23,6 +25,8 @@ import type {
   Photo,
   PhotoVideo,
   PhotoVideoPlan,
+  ReciteVoice,
+  Tribute,
   SongPicturesResult,
   WriteFromPhotosInput,
   WriteFromPhotosResult,
@@ -534,6 +538,15 @@ const withMediaUrl = (p: Photo): Photo => ({ ...p, url: mediaUrl(p.url) });
 const withVideoUrl = (v: PhotoVideo): PhotoVideo => (v.url ? { ...v, url: mediaUrl(v.url) } : v);
 const outputPath = (runId: string, output: string) => `/api/tools/runs/${enc(runId)}/outputs/${enc(output)}`;
 
+/** PUT /api/dedications/:id */
+export interface SaveDedicationInput {
+  person: DedicationPerson;
+  photoIds: string[];
+  tribute: Tribute | null;
+  songId?: string | null;
+  credit: { show: boolean; creator: string };
+}
+
 // ---------- endpoints ----------
 
 export const api = {
@@ -664,6 +677,19 @@ export const api = {
   photoTouchUp: (id: string, signal?: AbortSignal): Promise<Blob> =>
     send("GET", `/api/photos/${enc(id)}/touch-up`, undefined, { signal, headers: { Accept: "image/jpeg" } }).then((r) => r.blob()),
   getPhotoVideo: (id: string, signal?: AbortSignal) => request<PhotoVideo>("GET", `/api/photo-videos/${enc(id)}`, undefined, { signal }).then(withVideoUrl),
+  // dedications ("For someone")
+  /** Two takes of the shayari for this person (POST /api/dedications/tribute). */
+  suggestTribute: (body: { person: DedicationPerson; photoIds: string[]; count?: number }, signal?: AbortSignal) =>
+    request<{ takes: Tribute[] }>("POST", "/api/dedications/tribute", body, { signal }),
+  listDedications: () => request<Dedication[]>("GET", "/api/dedications"),
+  getDedication: (id: string) => request<Dedication>("GET", `/api/dedications/${enc(id)}`),
+  /** Creates or replaces it (the client makes the id). Changed spoken words drop the stored recitation on the server. */
+  saveDedication: (id: string, body: SaveDedicationInput) => request<Dedication>("PUT", `/api/dedications/${enc(id)}`, body),
+  /** Speaks the shayari (takes a while). 409 `tribute_changed` when it was edited meanwhile. */
+  reciteDedication: (id: string, voice: ReciteVoice) => request<Dedication>("POST", `/api/dedications/${enc(id)}/recite`, { voice }),
+  /** Starts the video (202). Poll `getPhotoVideo`. */
+  makeDedicationVideo: (id: string, body: { frame?: "fill" | "framed"; font?: "sans" | "serif" } = {}) =>
+    request<PhotoVideo>("POST", `/api/dedications/${enc(id)}/video`, body).then(withVideoUrl),
   /** Newest first; only the song's with `songId`. */
   listPhotoVideos: (songId?: string) =>
     request<PhotoVideo[]>("GET", songId ? `/api/photo-videos?songId=${enc(songId)}` : "/api/photo-videos").then((list) => list.map(withVideoUrl)),

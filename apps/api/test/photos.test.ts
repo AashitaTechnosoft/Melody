@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { draftInput, makeApp } from './helpers.ts';
 import { MockAi } from './mock-ai.ts';
 import { Accounts } from '../src/accounts.ts';
+import { PhotoVideoMaker } from '../src/photos/videos.ts';
 import { imageInfo } from '../src/photos/image.ts';
 import { PainterUnavailable, type Painter } from '../src/photos/pictures.ts';
 import { ffmpegTool, type Ffmpeg } from '../src/tools/audio.ts';
@@ -788,4 +789,48 @@ test('with the real ffmpeg: the whole song, with its title, its words turning go
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('a dedication video plays the combined track (not the song URL), whole, framed, with the credit; without the mixer it is a 503', async () => {
+  const seen: string[][] = [];
+  const framedStills: string[][] = [];
+  const ffmpeg: Ffmpeg = async (args) => {
+    if (args.at(-1)?.includes('framed-')) framedStills.push(args);
+    if (!isVideo(args)) return '';
+    seen.push(args);
+    writeFileSync(args.at(-1)!, 'mp4');
+    return '';
+  };
+  const ctx = await setup({ ffmpeg });
+  const a = await ctx.signUp('a@example.test');
+  const ids = [(await a.upload(png(100, 100))).json.id, (await a.upload(png(100, 100))).json.id];
+  const song: Song = { ...structuredClone(mockSongs[0]), id: 'ded-song', status: 'ready', durationMs: 90_000, audio: { full: 'http://localhost/api/media/gone.mp3' } };
+  await ctx.repo.saveSong(a.id, song);
+  const input = { photoIds: ids, songId: song.id, length: 'clip' as const, dedicationId: 'd1', frame: 'framed' as const, credit: ['Creativity - Pankaj', 'Aashita.ai (Authentic Intelligence)'] };
+
+  const bare = new PhotoVideoMaker({ repo: ctx.repo, storage: ctx.storage, ffmpeg });
+  await assert.rejects(bare.start(a.id, input), (e: any) => e.status === 503);
+
+  const asked: string[] = [];
+  const combined = { ...song, title: '', durationMs: 120_000, audio: { full: 'dedication://combined' } };
+  const maker = new PhotoVideoMaker({
+    repo: ctx.repo,
+    storage: ctx.storage,
+    ffmpeg,
+    dedications: { combined: async (userId, id, s) => (asked.push(`${userId}:${id}:${s.id}`), { song: combined, audio: { bytes: new Uint8Array([1, 2, 3]), contentType: 'audio/mp4' } }) },
+  });
+  const v = await maker.start(a.id, input);
+  await maker.idle();
+  assert.deepEqual(asked, [`${a.id}:d1:ded-song`]);
+  assert.equal((await maker.get(a.id, v.id)).status, 'done');
+  assert.equal((await maker.get(a.id, v.id)).durationMs, 120_000);
+  const args = seen[0];
+  assert.ok(args.some((x) => x.endsWith('song.m4a')));
+  const g = args[args.indexOf('-filter_complex') + 1];
+  // Each photo was framed once, before the video; the video itself works on those pictures.
+  assert.equal(framedStills.length, 2);
+  assert.ok(framedStills.every((a) => a.join(' ').includes('boxblur=30:2')));
+  assert.ok(args.some((x) => x.endsWith('framed-0.jpg')) && args.some((x) => x.endsWith('framed-1.jpg')));
+  assert.doesNotMatch(g, /boxblur/);
+  assert.match(g, /\[credit\]overlay=0:0:enable='gte\(t,115\)'/);
 });

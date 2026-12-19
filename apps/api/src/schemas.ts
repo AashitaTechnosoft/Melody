@@ -1,6 +1,6 @@
 /** Zod request schemas. Shapes mirror the @songmate/shared types so clients can send them as-is. */
 import { z } from 'zod';
-import { BLEND_MAX, cleanStyleText, DEDICATION_LIMITS, INSTRUCTIONS_MAX, LYRIC_BACKS, LYRIC_EFFECTS, LYRIC_MARK_LIMITS, LYRIC_PLACES, LYRIC_SIZES, VIDEO_TEXT_COLOR_KEYS, GENRES, INSTRUMENTS, LANGUAGES, MOODS, PASTE_LIMITS, PHOTO_LIMITS, PHOTO_RETURNS_MAX, RHYTHMS, SHAYARI_LANGUAGES, SHAYARI_LIMITS, SHAYARI_STYLES, SHAYARI_THEMES, STYLE_TEXT_MAX, VIDEO_TURNS_MAX } from './shared.ts';
+import { BLEND_MAX, cleanStyleText, DEDICATION_INPUT_LIMITS, DEDICATION_LIMITS, DEDICATION_OCCASIONS, INSTRUCTIONS_MAX, LYRIC_BACKS, LYRIC_EFFECTS, LYRIC_MARK_LIMITS, LYRIC_PLACES, LYRIC_SIZES, VIDEO_TEXT_COLOR_KEYS, GENRES, INSTRUMENTS, LANGUAGES, MOODS, PASTE_LIMITS, PHOTO_LIMITS, PHOTO_RETURNS_MAX, RHYTHMS, SHAYARI_LANGUAGES, SHAYARI_LIMITS, SHAYARI_STYLES, SHAYARI_THEMES, STYLE_TEXT_MAX, VIDEO_TURNS_MAX } from './shared.ts';
 import type { AddSongPhotosInput, ArchivedFilter, CreateSongInput, MakePhotoVideoInput, PitchSample, SaveShayariInput, SongLyrics, SuggestLyricsInput, SuggestShayariInput, VideoTextColor, VoiceProfile, WriteFromPhotosInput } from './shared.ts';
 
 type WriteFromPhotosLanguage = NonNullable<WriteFromPhotosInput['language']>;
@@ -172,6 +172,7 @@ export const MakePhotoVideoBodySchema = z.object({
     .object({ startMs: z.number().int().min(0).max(MAX_RANGE_MS), endMs: z.number().int().min(0).max(MAX_RANGE_MS) })
     .refine((r) => r.endMs > r.startMs, 'The part must end after it starts.')
     .optional(),
+  frame: z.enum(['fill', 'framed']).optional(),
   lyrics: z.boolean().optional(),
   touchUp: z.boolean().optional(),
   motion: z.enum(['zoom', 'pan', 'still', 'animate']).optional(),
@@ -500,3 +501,54 @@ export const PushSubscriptionBodySchema = z.object({
 
 /** DELETE /api/push/subscriptions. */
 export const PushEndpointBodySchema = z.object({ endpoint: z.string().max(2048) });
+
+
+// ---------- dedications ("For someone") ----------
+
+export const DedicationIdSchema = z.uuid().transform((id) => id.toLowerCase());
+const L = DEDICATION_INPUT_LIMITS;
+// The person's own words are only trimmed, never changed.
+const DedicationPersonSchema = z.object({
+  name: z.string().trim().min(1).max(L.name),
+  relation: z.string().trim().max(L.relation).default(''),
+  occasion: z.enum(DEDICATION_OCCASIONS),
+  details: z.string().trim().min(L.detailsMin).max(L.details),
+  from: z.string().trim().max(L.from).default(''),
+  language: z.enum(LANGUAGES),
+});
+const dedicationPhotoIds = z
+  .array(PhotoIdSchema)
+  .max(L.photos, `At most ${L.photos} photos.`)
+  .refine((ids) => new Set(ids).size === ids.length, 'Each photo once.');
+const tributeLine = z.string().trim().min(1).max(L.tributeLine);
+const TributeSchema = z.object({
+  headline: z.string().trim().min(1).max(DEDICATION_LIMITS.message),
+  opening: z.array(tributeLine).min(L.openingMin).max(L.openingMax),
+  closing: z.array(tributeLine).min(L.closingMin).max(L.closingMax),
+});
+
+/** POST /api/dedications/tribute */
+export const DedicationTributeBodySchema = z.object({
+  person: DedicationPersonSchema,
+  photoIds: dedicationPhotoIds.default([]),
+  count: z.number().int().min(1).max(3).default(2),
+});
+
+/** PUT /api/dedications/:id */
+export const SaveDedicationBodySchema = z.object({
+  person: DedicationPersonSchema,
+  photoIds: dedicationPhotoIds,
+  tribute: TributeSchema.nullable().default(null),
+  songId: z.string().regex(/^[\w-]{1,100}$/).nullish(),
+  credit: z.object({ show: z.boolean(), creator: z.string().trim().max(L.creator) }).default({ show: true, creator: '' }),
+});
+
+/** POST /api/dedications/:id/recite */
+export const ReciteDedicationBodySchema = z.object({ voice: z.enum(['male', 'female']).default('male') });
+
+/** POST /api/dedications/:id/video */
+export const DedicationVideoBodySchema = z.object({
+  frame: z.enum(['fill', 'framed']).default('framed'),
+  font: z.enum(['sans', 'serif']).default('sans'),
+  textColor: TextColorSchema.default('gold'),
+});

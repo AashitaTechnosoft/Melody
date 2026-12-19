@@ -44,6 +44,8 @@ import { Accounts } from './accounts.ts';
 import { GoogleVerifier } from './google.ts';
 import { loadMailer } from './email-code.ts';
 import { PhotoVideoMaker } from './photos/videos.ts';
+import { DedicationMixer } from './dedications/mix.ts';
+import { GeminiReciter, languageReciter, OpenAiReciter } from './dedications/recite.ts';
 import { clipMakerFromEnv } from './photos/clips.ts';
 
 try {
@@ -215,7 +217,17 @@ const tools = new ToolRunner({ repo, storage: audioStorage, ffmpeg: ffmpegTool()
 const clips = clipMakerFromEnv();
 console.log(clips ? `[clips] AI video: ${clips.name}` : '[clips] AI video is off (no GEMINI_API_KEY or VEO_PROJECT); animated pictures zoom instead.');
 const clipSeconds = Number(process.env.VIDEO_CLIP_SECONDS) > 0 ? Number(process.env.VIDEO_CLIP_SECONDS) : undefined;
-const photoVideos = new PhotoVideoMaker({ repo, storage: audioStorage, ffmpeg: ffmpegTool(undefined, 900_000), clips, clipSeconds });
+const videoFfmpeg = ffmpegTool(undefined, 900_000);
+const photoVideos = new PhotoVideoMaker({ repo, storage: audioStorage, ffmpeg: videoFfmpeg, clips, clipSeconds, dedications: new DedicationMixer({ repo, storage: audioStorage, ffmpeg: videoFfmpeg }) });
+// "For someone" speaks its shayari with Gemini speech and OpenAI speech (Urdu: OpenAI first); with neither key it is off.
+const reciter =
+  config.geminiApiKey || config.openAiApiKey
+    ? languageReciter({
+        gemini: config.geminiApiKey ? new GeminiReciter({ apiKey: config.geminiApiKey, model: config.reciteModel! }) : undefined,
+        openai: config.openAiApiKey ? new OpenAiReciter({ apiKey: config.openAiApiKey, model: config.reciteOpenAiModel! }) : undefined,
+      })
+    : undefined;
+console.log(`[recite] ${reciter ? reciter.name : 'off (no GEMINI_API_KEY or OPENAI_API_KEY)'}`);
 
 // Sign-in codes by email: SMTP_URL or RESEND_API_KEY; with neither, a local server prints them to this log.
 // A public server (PUBLIC_SERVER=1) or NODE_ENV=production never does: email codes are off there instead.
@@ -236,6 +248,7 @@ const app = createApp({
   stemVariants,
   tools,
   photoVideos,
+  reciter,
   painter,
   canSplitFour: stemSplit ? () => stemSplit.canSplitFour() : undefined,
   push,

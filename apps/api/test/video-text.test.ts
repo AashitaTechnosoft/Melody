@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
-import { DEDICATION_H, DEDICATION_Y, LYRIC_H, LYRIC_W, LYRIC_Y, LEAD_MS, HOLD_MS, dedicationCard, dedicationLine, lyricTrack, lyricY, scriptOf, sparkle, titleCard, type LyricStyle } from '../src/photos/text.ts';
+import { DEDICATION_H, DEDICATION_Y, LYRIC_H, LYRIC_W, LYRIC_Y, LEAD_MS, HOLD_MS, creditCard, dedicationCard, dedicationLine, lyricTrack, lyricY, scriptOf, sparkle, titleCard, type LyricStyle } from '../src/photos/text.ts';
 import { wordKey, type LyricLine } from '../src/shared.ts';
 
 const withDir = async (run: (dir: string) => Promise<void>) => {
@@ -379,5 +379,51 @@ test('the dedication card: words across the top strip, on a clear frame; none wh
     // Clear at the corners, so the photo shows around the words.
     assert.equal(alphaAt(p, 2, 2), 0);
     assert.equal(alphaAt(p, p.w - 3, p.h - 3), 0);
+  });
+});
+
+test('the dedication card draws a headline alone: gold, with a rule under it', async () => {
+  await withDir(async (dir) => {
+    const path = await dedicationCard({ headline: 'Happy Birthday Archana' }, dir);
+    const p = await pixels(path!);
+    assert.deepEqual([p.w, p.h], [LYRIC_W, DEDICATION_H]);
+    assert.ok(count(p, isGold) > 800, 'the headline is gold');
+    assert.equal(alphaAt(p, 2, 2), 0);
+    assert.equal(await dedicationCard({ headline: '  ' }, dir), undefined);
+    // With the For line and a message too, everything still fits the strip.
+    const all = await pixels((await dedicationCard({ headline: 'Happy Birthday Archana', to: 'Archana', from: 'Pankaj', message: 'x'.repeat(30) + ' ' + 'y'.repeat(30) + ' ' + 'z'.repeat(30) }, dir))!);
+    assert.deepEqual([all.w, all.h], [LYRIC_W, DEDICATION_H]);
+    assert.equal(count(all, (d, k) => d[k + 3] > 0, 0, 3), 0, 'nothing touches the top edge');
+    assert.equal(count(all, (d, k) => d[k + 3] > 0, all.h - 3), 0, 'nothing touches the bottom edge');
+  });
+});
+
+test('the dedication card fits a 40-character Urdu headline, drawn right to left', async () => {
+  await withDir(async (dir) => {
+    const name = 'محمد عبدالرحمن صدیقی ' + 'فاطمہ زہرا نقوی بخاری';
+    assert.equal(Array.from(name).length >= 40, true);
+    const headline = name.slice(0, 40);
+    assert.equal(scriptOf(headline), 'arabic');
+    const path = await dedicationCard({ headline }, dir);
+    const p = await pixels(path!);
+    assert.deepEqual([p.w, p.h], [LYRIC_W, DEDICATION_H]);
+    assert.ok(count(p, isGold) > 800, 'drawn in gold');
+    // Not cut: no ink at the left or right edge columns.
+    let edge = 0;
+    for (let y = 0; y < p.h; y++) for (const x of [0, 1, 2, p.w - 3, p.w - 2, p.w - 1]) edge += p.data[(y * p.w + x) * 4 + 3] > 0 ? 1 : 0;
+    assert.equal(edge, 0);
+  });
+});
+
+test('the credit card: a scrim over the frame, first line gold, second white; none for no lines', async () => {
+  await withDir(async (dir) => {
+    assert.equal(await creditCard([], dir), undefined);
+    assert.equal(await creditCard(['  '], dir), undefined);
+    const p = await pixels((await creditCard(['Creativity - Pankaj Gupta', 'Aashita.ai (Authentic Intelligence)'], dir))!);
+    assert.deepEqual([p.w, p.h], [1080, 1920]);
+    assert.ok(alphaAt(p, 2, 2) > 100, 'dark scrim everywhere');
+    const mid = Math.floor(p.h / 2);
+    assert.ok(count(p, isGold, mid - 200, mid) > 500, 'gold first line above the middle');
+    assert.ok(count(p, isWhite, mid, mid + 200) > 500, 'white second line below it');
   });
 });

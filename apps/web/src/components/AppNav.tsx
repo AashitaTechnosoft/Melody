@@ -27,7 +27,7 @@ function isActive(path: string | null, href: string) {
   if (href === "/app") return path === "/app";
   // Songs and takes are opened from Sing; shayari is made on Create, and its history lives there.
   if (href === "/app/search" && ["/app/catalog", "/app/songs", "/app/takes"].some((p) => path.startsWith(p))) return true;
-  if (href === "/app/create" && path.startsWith("/app/shayari")) return true;
+  if (href === "/app/create" && (path.startsWith("/app/shayari") || path.startsWith("/app/for/"))) return true;
   if (href === PROFILE && path.startsWith("/app/coach")) return true;
   return path === href || path.startsWith(`${href}/`);
 }

@@ -4,7 +4,7 @@ import type { AiService, CallImage, LyricsDraft, PhotoLook, PhotoNotes, DesignSc
 import type { TrickySpotInfo } from '../src/ai/prompts.ts';
 import { rulePlan } from '../src/coach.ts';
 import { buildLines, newSong, relayoutSong } from '../src/shared.ts';
-import type { CreateSongInput, Exercise, Part, SectionKind, ShayariText, Song, SongLyrics, SuggestLyricsInput, SuggestShayariInput, Take, VoiceProfile } from '../src/shared.ts';
+import type { CreateSongInput, DedicationPerson, Exercise, Part, SectionKind, ShayariText, Song, SongLyrics, SuggestLyricsInput, SuggestShayariInput, Take, Tribute, VoiceProfile } from '../src/shared.ts';
 import { SAMPLE_LYRICS } from './sample-lyrics.ts';
 
 const STOP = new Set(['with', 'that', 'this', 'from', 'about', 'when', 'have', 'been', 'after', 'since', 'still', 'they', 'them', 'were', 'what', 'mein', 'hain']);
@@ -166,6 +166,21 @@ export class MockAi implements AiService {
       const special = lines.some((l) => l.includes(bank.gloss.word)) ? bank.gloss.word : lines[0].split(' ').at(-1)!;
       return { title: `${bank.title} ${take + 1}`, lines, glossary: input.style === 'classic' ? [bank.gloss] : [], highlights: [special] };
     });
+  }
+
+  async writeTribute(input: { person: DedicationPerson; count: number } & PhotoNotes): Promise<Tribute[]> {
+    this.photoNotes.push(input.photoNotes);
+    const name = input.person.name;
+    return Array.from({ length: input.count }, (_, take) => ({
+      headline: `Happy Birthday ${name}`.slice(0, 40),
+      opening: [
+        `Some people are known by their style (${take + 1})`,
+        'Some faces only shine with time',
+        input.person.details.split('\n')[0].slice(0, 70),
+        `Today is yours... Happy Birthday, ${name}!`,
+      ],
+      closing: ['Keep dancing, keep smiling', `Happy Birthday, ${name}!`],
+    }));
   }
 
   async rewriteSection(song: Song, section: SectionKind): Promise<Omit<RawLine, 'section'>[]> {

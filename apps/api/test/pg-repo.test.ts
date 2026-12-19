@@ -518,3 +518,39 @@ test('MPIN and the setup window', opts, async () => {
   assert.equal((await repo.pinSetupUntil('t1'))?.getTime(), d.getTime());
   assert.equal(await repo.pinSetupUntil('nope'), undefined);
 });
+
+test('dedications: round-trip, upsert, newest first, scoped by user, cascade on delete', opts, async () => {
+  const a = await repo.createUser({ email: 'dedic@example.test', passwordHash: 'h', displayName: 'D' });
+  const b = await repo.createUser({ email: 'other-dedic@example.test', passwordHash: 'h', displayName: 'O' });
+  const d = {
+    id: '1b2c1c1e-3c55-4b0e-9d3a-0a2f3b4c5d6e',
+    person: { name: 'अर्चना', relation: 'our senior', occasion: 'birthday' as const, details: 'PEC 1987 🙂', from: 'Pankaj', language: 'hindi' as const },
+    photoIds: ['p1'],
+    tribute: { headline: 'Happy Birthday', opening: ['a', 'b', 'c', 'd'], closing: ['e', 'f'] },
+    songId: null,
+    recitation: null,
+    videoId: null,
+    credit: { show: true, creator: 'Pankaj' },
+    createdAt: '2026-12-19T10:00:00.000Z',
+    updatedAt: '2026-12-19T10:00:00.000Z',
+  };
+  await repo.saveDedication(a.id, d);
+  assert.deepEqual(await repo.getDedication(a.id, d.id), d);
+  const later = { ...d, id: '2b2c1c1e-3c55-4b0e-9d3a-0a2f3b4c5d6e', updatedAt: '2026-12-19T11:00:00.000Z', createdAt: '2026-12-19T11:00:00.000Z' };
+  await repo.saveDedication(a.id, later);
+  const changed = { ...d, songId: 'song-1', videoId: 'v1', updatedAt: '2026-12-19T12:00:00.000Z' };
+  await repo.saveDedication(a.id, changed);
+  assert.deepEqual(await repo.listDedications(a.id), [changed, later]);
+  assert.equal(await repo.getDedication(b.id, d.id), undefined);
+  assert.equal(await repo.deleteDedication(b.id, d.id), false);
+  assert.equal(await repo.deleteDedication(a.id, later.id), true);
+  // Read-modify-write under a row lock: two at once both land; undefined saves nothing; a throw rolls back.
+  await Promise.all([1, 2, 3].map((n) => repo.updateDedication(a.id, d.id, (s) => ({ ...s!, photoIds: [...s!.photoIds, `n${n}`] }))));
+  assert.equal((await repo.getDedication(a.id, d.id))!.photoIds.length, 4);
+  assert.equal(await repo.updateDedication(a.id, '3b2c1c1e-3c55-4b0e-9d3a-0a2f3b4c5d6e', () => undefined), undefined);
+  assert.equal(await repo.getDedication(a.id, '3b2c1c1e-3c55-4b0e-9d3a-0a2f3b4c5d6e'), undefined);
+  assert.equal((await repo.updateDedication(a.id, '4b2c1c1e-3c55-4b0e-9d3a-0a2f3b4c5d6e', (s) => (s ? undefined : { ...d, id: '4b2c1c1e-3c55-4b0e-9d3a-0a2f3b4c5d6e' })))!.id, '4b2c1c1e-3c55-4b0e-9d3a-0a2f3b4c5d6e');
+  await assert.rejects(repo.updateDedication(a.id, d.id, () => { throw new Error('refused'); }), /refused/);
+  await repo.deleteUser(a.id);
+  assert.equal((await pool.query('select count(*)::int as n from dedications')).rows[0].n, 0);
+});

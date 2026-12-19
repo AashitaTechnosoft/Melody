@@ -42,6 +42,8 @@ import type { ToolRunner } from './tools/runner.ts';
 import { listVoices } from './tools/voices.ts';
 import { fixLineTimes, LineTimesError } from './line-times.ts';
 import { MAX_PHOTOS_PER_USER, photoRoutes } from './photos/routes.ts';
+import { dedicationRoutes } from './dedications/routes.ts';
+import type { Reciter } from './dedications/recite.ts';
 import { storyI18nRoutes, storyTranslations } from './story-i18n.ts';
 import type { StoryTranslator } from './story-i18n.ts';
 import { appI18nRoutes } from './app-i18n.ts';
@@ -137,6 +139,8 @@ export interface AppDeps {
   passkeyOrigins?: string[];
   /** Slideshow videos from photos (ffmpeg). Unset: POST /api/photo-videos answers 503. */
   photoVideos?: PhotoVideoMaker;
+  /** Speaks a dedication's shayari (dedications/recite.ts). Unset: POST /api/dedications/:id/recite answers 503. */
+  reciter?: Reciter;
   /** Paints the pictures made from a song's lyrics (an image model). Unset: they are drawn from the AI's design. */
   painter?: Painter;
   /** Sends sign-in codes by email (email-code.ts loadMailer). Unset: no email codes, and their routes answer 404. */
@@ -1720,6 +1724,7 @@ export function createApp(deps: AppDeps) {
   const photoApi = photoRoutes({ repo, ai, storage, videos: deps.photoVideos, store: storeAudio });
   app.route('/api/photos', photoApi.photos);
   app.route('/api/photo-videos', photoApi.videos);
+  app.route('/api/dedications', dedicationRoutes({ repo, ai, storage, reciter: deps.reciter, videos: deps.photoVideos, now }));
 
   // ---------- the app's words in every language (landing page: /story; everything: /app) ----------
 

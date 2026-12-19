@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { sameHash, SESSION_DAYS } from './auth.ts';
-import type { ArchivedFilter, Exercise, Generation, GenerationKind, Idea, LyricLine, Photo, PhotoVideo, Shayari, Song, SongPhotos, Take, ToolRun, VoiceProfile } from './shared.ts';
+import type { ArchivedFilter, Dedication, Exercise, Generation, GenerationKind, Idea, LyricLine, Photo, PhotoVideo, Shayari, Song, SongPhotos, Take, ToolRun, VoiceProfile } from './shared.ts';
 import type { Job } from './jobs.ts';
 import { effectiveCredits, OutOfCreditsError, songCost } from './billing.ts';
 
@@ -282,6 +282,16 @@ export interface Repo {
   /** Changes only the archived flag (updatedAt stays). Undefined when it doesn't exist for this user. */
   setShayariArchived(userId: string, id: string, archived: boolean): Promise<Shayari | undefined>;
 
+  /** Newest change first. */
+  listDedications(userId: string): Promise<Dedication[]>;
+  getDedication(userId: string, id: string): Promise<Dedication | undefined>;
+  /** Creates or replaces it, as given (createdAt and updatedAt included). */
+  saveDedication(userId: string, d: Dedication): Promise<void>;
+  /** Atomic read-modify-write: `change` gets the stored row (or undefined) and returns the row to save (undefined: save nothing). It is synchronous and may throw. */
+  updateDedication(userId: string, id: string, change: (d: Dedication | undefined) => Dedication | undefined): Promise<Dedication | undefined>;
+  /** False when it doesn't exist for this user. */
+  deleteDedication(userId: string, id: string): Promise<boolean>;
+
   addGeneration(userId: string, generation: Generation): Promise<void>;
   /** Newest first. */
   listGenerations(userId: string, query: GenerationQuery): Promise<Generation[]>;
@@ -367,6 +377,7 @@ export class MemoryRepo implements Repo {
   private takes = new Map<string, { userId: string; take: StoredTake }>();
   private ideas = new Map<string, Map<string, Idea>>();
   private shayari = new Map<string, Map<string, Shayari>>();
+  private dedications = new Map<string, Map<string, Dedication>>();
   private generations = new Map<string, Map<string, Generation>>();
   private exercises = new Map<string, { userId: string; date: string; ex: Exercise }[]>();
   private jobs = new Map<string, Job>();
@@ -527,6 +538,7 @@ export class MemoryRepo implements Repo {
     this.voice.delete(userId);
     this.ideas.delete(userId);
     this.shayari.delete(userId);
+    this.dedications.delete(userId);
     this.generations.delete(userId);
     this.exercises.delete(userId);
     for (const [k, p] of this.push) if (p.userId === userId) this.push.delete(k);
@@ -765,6 +777,30 @@ export class MemoryRepo implements Repo {
     if (!s) return undefined;
     s.archived = archived;
     return clone(withShayariDefaults(s));
+  }
+
+  async listDedications(userId: string) {
+    return [...(this.dedications.get(userId)?.values() ?? [])].map(clone).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+  async getDedication(userId: string, id: string) {
+    const d = this.dedications.get(userId)?.get(id);
+    return d && clone(d);
+  }
+  async saveDedication(userId: string, d: Dedication) {
+    const mine = this.dedications.get(userId) ?? new Map<string, Dedication>();
+    this.dedications.set(userId, mine.set(d.id, clone(d)));
+  }
+  async updateDedication(userId: string, id: string, change: (d: Dedication | undefined) => Dedication | undefined) {
+    // No await between the read and the write: nothing can interleave.
+    const stored = this.dedications.get(userId)?.get(id);
+    const next = change(stored && clone(stored));
+    if (!next) return undefined;
+    const mine = this.dedications.get(userId) ?? new Map<string, Dedication>();
+    this.dedications.set(userId, mine.set(next.id, clone(next)));
+    return clone(next);
+  }
+  async deleteDedication(userId: string, id: string) {
+    return this.dedications.get(userId)?.delete(id) ?? false;
   }
 
   async addGeneration(userId: string, generation: Generation) {

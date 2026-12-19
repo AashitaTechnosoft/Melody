@@ -1,19 +1,11 @@
 /** Song lyrics handed from Create to the shayari screen, which starts a fresh shayari from them. */
-import { SHAYARI_LIMITS, type Language, type ShayariLanguage } from "@songmate/shared";
+import { SHAYARI_LIMITS, shayariLanguageFor, type ShayariLanguage } from "@songmate/shared";
 import { newId } from "@/lib/ideas";
 import { tr } from "@/lib/words";
 
 const KEY = "songmate:shayari:from";
 
-const DEVANAGARI = /[\u0900-\u097F]/;
-const ARABIC = /[\u0600-\u06FF]/;
-
-/** The shayari's language: the lyrics' own letters, else English for an English song, else Hindi/Urdu in English letters. */
-export function shayariLanguageFor(text: string, song: Language): ShayariLanguage {
-  if (DEVANAGARI.test(text)) return "hindi";
-  if (ARABIC.test(text)) return "urdu";
-  return song === "english" || song === "spanish" || song === "french" ? "english" : "roman";
-}
+export { shayariLanguageFor };
 
 /** The thought for the shayari: a lead-in and as many whole lines as fit. */
 export function shayariThought(lyricsText: string): string {
