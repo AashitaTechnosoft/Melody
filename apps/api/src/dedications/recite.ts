@@ -165,6 +165,18 @@ export class FallbackReciter implements Reciter {
 }
 
 /**
+ * The providers that are set up, in the order that suits the language: Gemini speech does not cover Urdu,
+ * so there OpenAI goes first; for every other language Gemini does. With neither set, every line fails.
+ */
+export function languageReciter(p: { gemini?: Reciter; openai?: Reciter }): Reciter {
+  const order = (language: Language) => (language === 'urdu' ? [p.openai, p.gemini] : [p.gemini, p.openai]).filter((r): r is Reciter => !!r);
+  return {
+    name: [p.gemini?.name, p.openai?.name].filter(Boolean).join('/') || 'none',
+    recite: (line, o) => new FallbackReciter(order(o.language)).recite(line, o),
+  };
+}
+
+/**
  * Every line, in order, at most 3 at once. One line failing on every provider, or coming back with no
  * audio, rejects the whole call: nothing partial is returned, so a recitation never has a silent gap.
  */
