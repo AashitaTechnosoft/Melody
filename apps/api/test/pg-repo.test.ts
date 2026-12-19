@@ -518,3 +518,32 @@ test('MPIN and the setup window', opts, async () => {
   assert.equal((await repo.pinSetupUntil('t1'))?.getTime(), d.getTime());
   assert.equal(await repo.pinSetupUntil('nope'), undefined);
 });
+
+test('dedications: round-trip, upsert, newest first, scoped by user, cascade on delete', opts, async () => {
+  const a = await repo.createUser({ email: 'dedic@example.test', passwordHash: 'h', displayName: 'D' });
+  const b = await repo.createUser({ email: 'other-dedic@example.test', passwordHash: 'h', displayName: 'O' });
+  const d = {
+    id: '1b2c1c1e-3c55-4b0e-9d3a-0a2f3b4c5d6e',
+    person: { name: 'अर्चना', relation: 'our senior', occasion: 'birthday' as const, details: 'PEC 1987 🙂', from: 'Pankaj', language: 'hindi' as const },
+    photoIds: ['p1'],
+    tribute: { headline: 'Happy Birthday', opening: ['a', 'b', 'c', 'd'], closing: ['e', 'f'] },
+    songId: null,
+    recitation: null,
+    videoId: null,
+    credit: { show: true, creator: 'Pankaj' },
+    createdAt: '2026-12-19T10:00:00.000Z',
+    updatedAt: '2026-12-19T10:00:00.000Z',
+  };
+  await repo.saveDedication(a.id, d);
+  assert.deepEqual(await repo.getDedication(a.id, d.id), d);
+  const later = { ...d, id: '2b2c1c1e-3c55-4b0e-9d3a-0a2f3b4c5d6e', updatedAt: '2026-12-19T11:00:00.000Z', createdAt: '2026-12-19T11:00:00.000Z' };
+  await repo.saveDedication(a.id, later);
+  const changed = { ...d, songId: 'song-1', videoId: 'v1', updatedAt: '2026-12-19T12:00:00.000Z' };
+  await repo.saveDedication(a.id, changed);
+  assert.deepEqual(await repo.listDedications(a.id), [changed, later]);
+  assert.equal(await repo.getDedication(b.id, d.id), undefined);
+  assert.equal(await repo.deleteDedication(b.id, d.id), false);
+  assert.equal(await repo.deleteDedication(a.id, later.id), true);
+  await repo.deleteUser(a.id);
+  assert.equal((await pool.query('select count(*)::int as n from dedications')).rows[0].n, 0);
+});

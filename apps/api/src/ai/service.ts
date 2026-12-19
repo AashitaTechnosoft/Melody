@@ -1,7 +1,8 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { PHOTO_LIMITS } from '../shared.ts';
-import type { CreateSongInput, Exercise, WriteFromPhotosInput, LyricLine, Part, SectionKind, ShayariText, Song, SongLyrics, SuggestLyricsInput, SuggestShayariInput, Take, TakeScore, VoiceKind, VoiceProfile } from '../shared.ts';
+import { DEDICATION_INPUT_LIMITS } from '../shared.ts';
+import type { CreateSongInput, DedicationPerson, Exercise, WriteFromPhotosInput, LyricLine, Part, SectionKind, ShayariText, Song, SongLyrics, SuggestLyricsInput, SuggestShayariInput, Take, TakeScore, Tribute, VoiceKind, VoiceProfile } from '../shared.ts';
 import { HttpError } from '../errors.ts';
 import { PartSchema, SectionKindSchema } from '../schemas.ts';
 import { notesFor, rulePlan } from '../coach.ts';
@@ -63,6 +64,8 @@ export interface AiService {
   suggestLyrics(input: SuggestLyricsInput & PhotoNotes & { count: number }): Promise<SongLyrics[]>;
   /** `input.count` (1–4) different shayari on the user's thought, each exactly `input.lines` lines, for POST /api/shayari/suggest. */
   suggestShayari(input: SuggestShayariInput & PhotoNotes & { count: number }): Promise<ShayariText[]>;
+  /** `input.count` different tributes (spoken shayari) for one person, for POST /api/dedications/:id/tribute. */
+  writeTribute(input: { person: DedicationPerson; count: number } & PhotoNotes): Promise<Tribute[]>;
   /**
    * One short line on what a photo shows, for the lyric writer, and the year it was most likely taken, to put
    * someone's photos in the order of their life (POST /api/photos). Null without an AI, or when it can't say. Never throws.
@@ -146,6 +149,10 @@ export class OffAi implements AiService {
     throw new HttpError(503, 'ai_not_configured', 'Writing shayari is not set up on this server yet: it needs an AI key. You can still write your own.');
   }
 
+  async writeTribute(): Promise<Tribute[]> {
+    throw new HttpError(503, 'ai_not_configured', 'Writing a shayari is not set up on this server yet: it needs an AI key. You can still write your own.');
+  }
+
   async rewriteSection(): Promise<Omit<RawLine, 'section'>[]> {
     throw aiNotConfigured();
   }
@@ -218,6 +225,17 @@ const ShayariSchema = z.object({
       highlights: z
         .array(z.string())
         .describe('1–3 words or short phrases that carry the feeling of this take, each copied exactly (same letters and spelling) from one of its lines.'),
+    }),
+  ),
+});
+
+const TributeSchema = z.object({
+  tributes: z.array(
+    z.object({
+      angle: z.string().describe('A few words naming the angle this take uses.'),
+      headline: z.string().describe('The title for the whole video: the greeting and the name, at most 40 characters.'),
+      opening: z.array(z.string()).describe('4–8 lines spoken before the song, one line per entry, the last being the greeting with the name.'),
+      closing: z.array(z.string()).describe('2–4 lines spoken after the song, one line per entry, ending with the greeting.'),
     }),
   ),
 });
@@ -386,6 +404,18 @@ export class LiveAi implements AiService {
       maxTokens: 12000,
     });
     return pickShayari(out.shayaris, input);
+  }
+
+  async writeTribute(input: { person: DedicationPerson; count: number } & PhotoNotes): Promise<Tribute[]> {
+    const out = await this.call({
+      label: 'tribute',
+      system: P.TRIBUTE_SYSTEM,
+      user: P.tributeUserPrompt(input),
+      schema: TributeSchema,
+      effort: 'low',
+      maxTokens: 8000,
+    });
+    return pickTribute(out.tributes, input);
   }
 
   async rewriteSection(song: Song, section: SectionKind, instruction?: string): Promise<Omit<RawLine, 'section'>[]> {
@@ -601,6 +631,38 @@ export function pickShayari(
       .filter((g) => g.word && g.meaning && text.includes(norm(g.word)))
       .slice(0, 5);
     takes.push({ title, lines: kept, glossary, highlights: pickHighlights(s.highlights ?? [], kept) });
+    if (takes.length === input.count) break;
+  }
+  if (takes.length < input.count) {
+    throw new HttpError(502, 'ai_bad_output', `The AI returned only ${takes.length} of ${input.count} shayari. Please try again.`);
+  }
+  return takes;
+}
+
+/** A line cut to `max` characters at a word boundary (a single long word is cut hard). */
+function cutLine(line: string, max: number): string {
+  if (line.length <= max) return line;
+  const cut = line.slice(0, max);
+  const space = cut.lastIndexOf(' ');
+  return (space > 0 ? cut.slice(0, space) : cut).trimEnd();
+}
+
+/**
+ * The tributes worth showing: lines trimmed, empties dropped, each cut to 70 characters at a word boundary,
+ * the opening and closing kept to their limits. A take whose opening has fewer than 4 lines is refused.
+ */
+export function pickTribute(raw: { headline: string; opening: string[]; closing: string[] }[], input: { count: number }): Tribute[] {
+  const L = DEDICATION_INPUT_LIMITS;
+  const clean = (lines: string[]) =>
+    lines
+      .flatMap((l) => l.split('\n'))
+      .map((l) => cutLine(cleanText(l), L.tributeLine))
+      .filter(Boolean);
+  const takes: Tribute[] = [];
+  for (const t of raw) {
+    const opening = clean(t.opening).slice(0, L.openingMax);
+    if (opening.length < L.openingMin) continue;
+    takes.push({ headline: cutLine(cleanText(t.headline), 40), opening, closing: clean(t.closing).slice(0, L.closingMax) });
     if (takes.length === input.count) break;
   }
   if (takes.length < input.count) {

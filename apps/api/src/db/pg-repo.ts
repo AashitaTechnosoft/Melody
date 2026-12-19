@@ -1,5 +1,5 @@
 import pg from 'pg';
-import type { ArchivedFilter, Exercise, Generation, Idea, LyricLine, Photo, Shayari, Song, SongPhotos, TakeScore, VoiceProfile } from '../shared.ts';
+import type { ArchivedFilter, Dedication, Exercise, Generation, Idea, LyricLine, Photo, Shayari, Song, SongPhotos, TakeScore, VoiceProfile } from '../shared.ts';
 import type { Job } from '../jobs.ts';
 import { ActiveJobError, checkIdeaSave, EmailTakenError, GUEST_USER_ID, JobFinishedError, MAX_PUSH_SUBSCRIPTIONS, practiceDay, sessionExpiry, streakOf, withShayariDefaults } from '../repo.ts';
 import { countUse } from './usage.ts';
@@ -119,6 +119,17 @@ function toIdea(r: Row): Idea {
 
 function toShayari(r: Row): Shayari {
   return withShayariDefaults({ ...(r.data as Omit<Shayari, 'id' | 'songId' | 'createdAt' | 'updatedAt'>), id: r.id, songId: r.song_id, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at) });
+}
+
+function toDedication(r: Row): Dedication {
+  return {
+    ...(r.data as Omit<Dedication, 'id' | 'songId' | 'videoId' | 'createdAt' | 'updatedAt'>),
+    id: r.id,
+    songId: r.song_id,
+    videoId: r.video_id,
+    createdAt: iso(r.created_at),
+    updatedAt: iso(r.updated_at),
+  };
 }
 
 function toGeneration(r: Row): Generation {
@@ -793,6 +804,32 @@ export class PgRepo implements Repo {
       ]);
       return toShayari(saved[0]);
     });
+  }
+
+  // ---------- dedications ----------
+
+  async listDedications(userId: string) {
+    const { rows } = await this.pool.query('select * from dedications where user_id = $1 order by updated_at desc', [userId]);
+    return rows.map(toDedication);
+  }
+
+  async getDedication(userId: string, id: string) {
+    const { rows } = await this.pool.query('select * from dedications where user_id = $1 and id = $2', [userId, id]);
+    return rows[0] ? toDedication(rows[0]) : undefined;
+  }
+
+  async saveDedication(userId: string, d: Dedication) {
+    const { id, songId, videoId, createdAt, updatedAt, ...data } = d;
+    await this.pool.query(
+      `insert into dedications (user_id, id, data, song_id, video_id, created_at, updated_at) values ($1, $2, $3, $4, $5, $6, $7)
+       on conflict (user_id, id) do update set data = excluded.data, song_id = excluded.song_id, video_id = excluded.video_id, updated_at = excluded.updated_at`,
+      [userId, id, JSON.stringify(data), songId, videoId, createdAt, updatedAt],
+    );
+  }
+
+  async deleteDedication(userId: string, id: string) {
+    const r = await this.pool.query('delete from dedications where user_id = $1 and id = $2', [userId, id]);
+    return (r.rowCount ?? 0) > 0;
   }
 
   // ---------- generations (history) ----------

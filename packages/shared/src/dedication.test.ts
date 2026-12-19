@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { creditLines, dedicationSongInput, occasionGreeting, tributeKey, type DedicationPerson, type Tribute } from './dedication.ts';
+import { creditLines, dedicationSongInput, occasionGreeting, tributeKey, tributeLanguage, type DedicationPerson, type Tribute } from './dedication.ts';
 
 const person: DedicationPerson = { name: 'Archana', relation: 'our senior', occasion: 'birthday', details: 'PEC 1987, loves dancing', from: 'Pankaj', language: 'hindi' };
 const line = 'a'.repeat(70);
@@ -46,4 +46,12 @@ test('tributeKey changes when a line changes and ignores outer spaces', () => {
   const a = tributeKey(tribute);
   assert.equal(tributeKey({ ...tribute, opening: tribute.opening.map((s) => ` ${s} `) }), a);
   assert.notEqual(tributeKey({ ...tribute, closing: ['bye', 'bye!'] }), a);
+});
+
+test('tributeLanguage follows the chosen language, else the script of the name and details', () => {
+  assert.equal(tributeLanguage({ ...person, language: 'hindi' }), 'hindi');
+  assert.equal(tributeLanguage({ ...person, language: 'urdu' }), 'urdu');
+  assert.equal(tributeLanguage({ ...person, language: 'english' }), 'english');
+  assert.equal(tributeLanguage({ ...person, language: 'hinglish', name: 'Archana', details: 'PEC 1987' }), 'roman');
+  assert.equal(tributeLanguage({ ...person, language: 'english', name: 'अर्चना' }), 'hindi');
 });

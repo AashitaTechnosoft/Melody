@@ -9,6 +9,7 @@
  *   rhyme word (qafiya) followed by the same refrain (radif), and the first couplet rhymes in both lines.
  * - a pen name (takhallus), when given, is woven into the last couplet (the maqta).
  */
+import type { Language } from './types.ts';
 
 export const SHAYARI_LENGTHS = [2, 4, 6, 8] as const;
 export type ShayariLength = (typeof SHAYARI_LENGTHS)[number];
@@ -37,6 +38,16 @@ export type ShayariStyle = (typeof SHAYARI_STYLES)[number];
 /** The language and the letters it is written in. "roman" is Hindi/Urdu in English letters. */
 export const SHAYARI_LANGUAGES = ['hindi', 'urdu', 'roman', 'english'] as const;
 export type ShayariLanguage = (typeof SHAYARI_LANGUAGES)[number];
+
+const DEVANAGARI = /[\u0900-\u097F]/;
+const ARABIC = /[\u0600-\u06FF]/;
+
+/** The shayari's language: the lyrics' own letters, else English for an English song, else Hindi/Urdu in English letters. */
+export function shayariLanguageFor(text: string, song: Language): ShayariLanguage {
+  if (DEVANAGARI.test(text)) return 'hindi';
+  if (ARABIC.test(text)) return 'urdu';
+  return song === 'english' || song === 'spanish' || song === 'french' ? 'english' : 'roman';
+}
 
 export const SHAYARI_LIMITS = {
   thoughtsMin: 3,

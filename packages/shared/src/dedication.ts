@@ -1,3 +1,4 @@
+import { shayariLanguageFor, type ShayariLanguage } from './shayari.ts';
 import type { CreateSongInput, Language, Mood } from './types.ts';
 
 /** "For someone": a spoken shayari for one person, then a song for them, in one video. */
@@ -63,6 +64,13 @@ export interface Dedication {
   credit: { show: boolean; creator: string };
   createdAt: string;
   updatedAt: string;
+}
+
+/** The language the tribute is written in: the chosen one for Hindi and Urdu, else from the letters the name and details are in. */
+export function tributeLanguage(p: DedicationPerson): ShayariLanguage {
+  if (p.language === 'hindi') return 'hindi';
+  if (p.language === 'urdu') return 'urdu';
+  return shayariLanguageFor(`${p.name}\n${p.details}`, p.language);
 }
 
 /** Stable text for the spoken lines (opening and closing, each trimmed). */
