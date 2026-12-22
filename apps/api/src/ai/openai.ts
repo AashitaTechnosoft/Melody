@@ -8,6 +8,8 @@ export const DEFAULT_OPENAI_MODEL = 'gpt-6-luna';
 export interface OpenAiOptions {
   apiKey: string;
   model?: string;
+  /** For calls marked `fast` (StructuredCall.fast); defaults to DEFAULT_OPENAI_MODEL, which answers in about 3 s. */
+  fastModel?: string;
   /** Override for tests or a proxy; defaults to https://api.openai.com/v1. */
   baseUrl?: string;
   fetch?: typeof globalThis.fetch;
@@ -28,11 +30,24 @@ interface ResponsesReply {
  * throws an HttpError with the same codes, so routes and the UI don't care which provider ran.
  */
 export function openAiCaller(opts: OpenAiOptions) {
-  const model = opts.model || DEFAULT_OPENAI_MODEL;
+  const mainModel = opts.model || DEFAULT_OPENAI_MODEL;
   const baseUrl = (opts.baseUrl ?? 'https://api.openai.com/v1').replace(/\/$/, '');
   const doFetch = opts.fetch ?? globalThis.fetch;
 
   return async function callStructured<S extends z.ZodType>(call: StructuredCall<S>): Promise<z.infer<S>> {
+    const fastModel = opts.fastModel || DEFAULT_OPENAI_MODEL;
+    if (!call.fast || fastModel === mainModel) return run(call, mainModel);
+    try {
+      return await run(call, fastModel);
+    } catch (err) {
+      // The key may not be allowed the fast model, or it is down: the main model still answers, only slower.
+      if (!(err instanceof HttpError) || err.code === 'ai_refused') throw err;
+      console.warn(`[ai] ${call.label}: ${fastModel} failed (${err.code}), trying ${mainModel}`);
+      return run(call, mainModel);
+    }
+  };
+
+  async function run<S extends z.ZodType>(call: StructuredCall<S>, model: string): Promise<z.infer<S>> {
     let res: Response;
     try {
       res = await doFetch(`${baseUrl}/responses`, {
@@ -85,7 +100,7 @@ export function openAiCaller(opts: OpenAiOptions) {
       throw new HttpError(502, 'ai_bad_output', 'The AI returned an answer we could not read. Please try again.');
     }
     return parsed.data as z.infer<S>;
-  };
+  }
 }
 
 export async function statusError(res: Response, label: string, model: string): Promise<HttpError> {

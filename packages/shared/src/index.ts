@@ -21,3 +21,4 @@ export * from './line-times.ts';
 export * from './story-strings.ts';
 export * from './i18n/index.ts';
 export * from './dedication.ts';
+export * from './thought.ts';

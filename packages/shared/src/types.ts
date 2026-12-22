@@ -1,4 +1,5 @@
 import type { SongPhotos } from './photos.ts';
+import type { ThoughtReading } from './thought.ts';
 
 /** Which singer a lyric line belongs to in a duet. */
 export type Part = 'male' | 'female' | 'both';
@@ -151,6 +152,8 @@ export interface SuggestLyricsInput {
   count?: number;
   /** The person's photos (POST /api/photos): what the AI saw in them is added to the thoughts. */
   photoIds?: string[];
+  /** What the thought was understood as (POST /api/thought/read), so the songs say what the person means. */
+  reading?: ThoughtReading;
 }
 
 export interface SuggestLyricsResult {
@@ -253,6 +256,8 @@ export interface Song {
 
 export interface CreateSongInput {
   thoughts: string;
+  /** What the thought was understood as (POST /api/thought/read). Absent: none. */
+  reading?: ThoughtReading;
   mood: Mood;
   genre: Genre;
   language: Language;

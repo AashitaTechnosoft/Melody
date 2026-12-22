@@ -9,6 +9,7 @@
  *   rhyme word (qafiya) followed by the same refrain (radif), and the first couplet rhymes in both lines.
  * - a pen name (takhallus), when given, is woven into the last couplet (the maqta).
  */
+import type { ThoughtReading } from './thought.ts';
 import type { Language } from './types.ts';
 
 export const SHAYARI_LENGTHS = [2, 4, 6, 8] as const;
@@ -133,6 +134,8 @@ export interface SuggestShayariInput {
   count?: number;
   /** The person's photos (POST /api/photos): what the AI saw in them is added to the thoughts. */
   photoIds?: string[];
+  /** What the thought was understood as (POST /api/thought/read), so the shayari says what the person means. */
+  reading?: ThoughtReading;
 }
 
 export interface SuggestShayariResult {

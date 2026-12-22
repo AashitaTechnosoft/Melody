@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Feather, Plus } from "lucide-react";
+import { Feather, Loader2, Plus } from "lucide-react";
 import {
   isRtl,
   SHAYARI_LANGUAGES,
@@ -17,12 +17,14 @@ import {
   type ShayariText,
   type ShayariTheme,
   type Photo,
+  type ThoughtReading,
 } from "@songmate/shared";
 import { api, isApiError } from "@/lib/api";
 import { newId } from "@/lib/ideas";
 import { shayariHandoff } from "@/lib/shayariHandoff";
 import { fontFor, SHAYARI_FONTS } from "@/lib/shayariFonts";
 import { useHydrated } from "@/lib/store";
+import { parseChosen, parseReading, readingField, readingOf, withChosen } from "@/lib/thought";
 import { useT } from "@/lib/i18n";
 import { useShayariOptions } from "@/components/screens/ShayariListScreen";
 import { ErrorState, InlineError } from "@/components/ApiState";
@@ -30,6 +32,7 @@ import { EqBars } from "@/components/brand";
 import { IdeaInput } from "@/components/create/IdeaInput";
 import { useIdeaPhotos } from "@/components/create/IdeaPhotos";
 import { parsePhotos } from "@/components/create/useCreateForm";
+import { ReadingNote, useThoughtReading } from "@/components/create/ThoughtReading";
 import { ActionBar, ChipRow, CreateKindSwitch, StepHeader } from "@/components/create/parts";
 import { Couplets, PromptLayout, PromptPanel } from "@/components/history/PromptView";
 import { ShayariStudio } from "@/components/shayari/ShayariStudio";
@@ -42,6 +45,11 @@ const STORE = "songmate:shayari:draft";
 const EXAMPLES = ["example1", "example2", "example3", "example4"] as const;
 
 type Step = "idea" | "pick" | "edit" | "studio";
+
+/** What a reading of the thought sets, unless the person picked it. */
+const AUTO_FIELDS = ["theme", "style"] as const;
+type AutoField = (typeof AUTO_FIELDS)[number];
+const AUTO_KEYS: Record<AutoField, readonly string[]> = { theme: ["theme"], style: ["style"] };
 
 interface Draft {
   v: 1;
@@ -66,6 +74,12 @@ interface Draft {
   photos: Photo[];
   /** The one of `photos` the card starts on; null: none. */
   backgroundPhotoId: string | null;
+  /** What the thought was understood as (POST /api/thought/read); null until it is read. */
+  reading: ThoughtReading | null;
+  /** The trimmed thought `reading` was made from. */
+  readingFor: string | null;
+  /** What the person picked themselves, so a reading leaves it alone. */
+  chosen: AutoField[];
   /** The hand-off from Create this draft started from, or the last one seen (shayariHandoff). */
   from?: string;
 }
@@ -88,13 +102,35 @@ const fresh = (keep?: Partial<Draft>): Draft => ({
   songId: null,
   photos: [],
   backgroundPhotoId: null,
+  reading: null,
+  readingFor: null,
+  chosen: [],
   ...keep,
 });
+
+/** The reading of `thoughts`, with the theme and style it suggests where the person picked none. Nothing when the thought is another now. */
+function withReading(d: Draft, thoughts: string, reading: ThoughtReading): Draft {
+  if (d.thoughts.trim() !== thoughts) return d;
+  return { ...d, reading, readingFor: thoughts, ...(d.chosen.includes("theme") ? {} : { theme: reading.theme }), ...(d.chosen.includes("style") ? {} : { style: reading.style }) };
+}
 
 function readDraft(): Draft {
   try {
     const raw = JSON.parse(sessionStorage.getItem(STORE) ?? "null") as Draft | null;
-    if (raw?.v === 1 && typeof raw.id === "string") return { ...fresh(), ...raw, photos: parsePhotos(raw.photos), step: raw.step === "pick" && !raw.suggestions?.length ? "idea" : raw.step };
+    if (raw?.v === 1 && typeof raw.id === "string") {
+      const reading = parseReading(raw.reading);
+      // A draft from before readings: what isn't the default was picked.
+      const before = AUTO_FIELDS.filter((c) => raw[c] !== undefined && raw[c] !== fresh()[c]);
+      return {
+        ...fresh(),
+        ...raw,
+        photos: parsePhotos(raw.photos),
+        reading,
+        readingFor: reading && typeof raw.readingFor === "string" ? raw.readingFor : null,
+        chosen: parseChosen(raw.chosen, AUTO_FIELDS, before),
+        step: raw.step === "pick" && !raw.suggestions?.length ? "idea" : raw.step,
+      };
+    }
   } catch {
     // A broken draft is no draft.
   }
@@ -170,10 +206,12 @@ function Writing() {
 /** Thought, filters, three takes to pick from, then the card studio. */
 export function ShayariCreateScreen() {
   const t = useT("shayariCreateScreen");
+  const tp = useT("createParts");
   const options = useShayariOptions();
   const hydrated = useHydrated();
   const [draft, setDraft] = useState<Draft>(() => (typeof window === "undefined" ? fresh({ id: "" }) : readDraft()));
-  const patch = (p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p }));
+  // Every change on screen is the person's: a theme or style in it is theirs from now on.
+  const patch = (p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p, chosen: withChosen(d.chosen, p, AUTO_KEYS) }));
   const photos = useIdeaPhotos({
     state: draft,
     update: (fn) => setDraft((d) => ({ ...d, ...fn(d) })),
@@ -192,6 +230,14 @@ export function ShayariCreateScreen() {
   }, [draft]);
 
   const [dictating, setDictating] = useState(false);
+  /** "Write for me" waits for the thought to be read. */
+  const [understanding, setUnderstanding] = useState(false);
+  const reader = useThoughtReading({
+    text: draft.thoughts,
+    enabled: hydrated && draft.step === "idea" && draft.thoughts.trim().length >= SHAYARI_LIMITS.thoughtsMin && draft.thoughts.length <= SHAYARI_LIMITS.thoughtsMax && !dictating,
+    has: readingOf(draft) !== null,
+    onReading: (thoughts, reading) => setDraft((d) => withReading(d, thoughts, reading)),
+  });
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState<unknown>(null);
   const ask = useRef<AbortController | null>(null);
@@ -205,7 +251,7 @@ export function ShayariCreateScreen() {
   // Lyrics handed over from Create start a new shayari, once each (also when this page was kept, hidden, since an earlier visit).
   const handed = shayariHandoff();
   if (handed && draft.from !== handed.id) {
-    setDraft(fresh({ thoughts: handed.thoughts, language: handed.language, style: draft.style, penName: draft.penName, from: handed.id }));
+    setDraft(fresh({ thoughts: handed.thoughts, language: handed.language, style: draft.style, penName: draft.penName, from: handed.id, chosen: draft.chosen.filter((c) => c === "style") }));
     setAsking(false);
     setAskError(null);
     setStudioStart(null);
@@ -223,26 +269,28 @@ export function ShayariCreateScreen() {
 
   const thin = draft.thoughts.trim().length < SHAYARI_LIMITS.thoughtsMin;
 
-  async function suggest() {
+  async function suggest(d: Draft = draft) {
     ask.current?.abort();
     const ctrl = new AbortController();
     ask.current = ctrl;
-    const key = askKey(draft);
+    const key = askKey(d);
     setAsking(true);
     setAskError(null);
     patch({ step: "pick" });
     try {
       const list = await api.suggestShayari(
         {
-          thoughts: draft.thoughts.trim(),
-          lines: draft.lines,
-          theme: draft.theme,
-          style: draft.style,
-          language: draft.language,
-          ghazal: draft.ghazal && draft.lines >= 4,
-          penName: draft.penName.trim(),
+          thoughts: d.thoughts.trim(),
+          lines: d.lines,
+          theme: d.theme,
+          style: d.style,
+          language: d.language,
+          ghazal: d.ghazal && d.lines >= 4,
+          penName: d.penName.trim(),
           count: TAKES,
-          ...(draft.photos.length ? { photoIds: draft.photos.map((p) => p.id) } : {}),
+          ...(d.photos.length ? { photoIds: d.photos.map((p) => p.id) } : {}),
+          // Not in askKey: it follows from the thought.
+          ...readingField(d),
         },
         ctrl.signal,
       );
@@ -257,7 +305,19 @@ export function ShayariCreateScreen() {
     }
   }
 
-  const writeForMe = () => (draft.suggestions?.length && draft.askedFor === askKey(draft) ? patch({ step: "pick" }) : void suggest());
+  /** The thought is read first (if the pause didn't), then the same question goes back to its answers, a new one asks again. */
+  async function writeForMe() {
+    if (understanding) return;
+    let d = draft;
+    if (!readingOf(d)) {
+      setUnderstanding(true);
+      const reading = await reader.readNow().finally(() => setUnderstanding(false));
+      // The state set by the reading isn't in this render's `draft` yet.
+      if (reading) d = withReading(d, d.thoughts.trim(), reading);
+    }
+    if (d.suggestions?.length && d.askedFor === askKey(d)) patch({ step: "pick" });
+    else void suggest(d);
+  }
 
   const editText = (text: ShayariText) => {
     ask.current?.abort();
@@ -285,7 +345,7 @@ export function ShayariCreateScreen() {
   const startNew = () => {
     setSaved(false);
     setStudioStart(null);
-    setDraft((d) => fresh({ language: d.language, style: d.style, penName: d.penName, from: d.from }));
+    setDraft((d) => fresh({ language: d.language, style: d.style, penName: d.penName, from: d.from, chosen: d.chosen.filter((c) => c === "style") }));
   };
 
   // ---- studio
@@ -381,7 +441,7 @@ export function ShayariCreateScreen() {
           <Writing />
         ) : list.length > 0 ? (
           <PromptLayout prompt={<PromptPanel kind="shayari" prompt={promptOf(draft.askedFor ?? askKey(draft))} onEdit={back} />}>
-            {askError != null && <InlineError className="mb-4" error={askError} onRetry={refused ? undefined : suggest} />}
+            {askError != null && <InlineError className="mb-4" error={askError} onRetry={refused ? undefined : () => suggest()} />}
             <div className="grid gap-4 md:grid-cols-2">
               {list.map((s, i) => (
                 <Card key={i} className="flex flex-col p-5">
@@ -425,7 +485,7 @@ export function ShayariCreateScreen() {
           <ErrorState
             error={askError}
             title={refused ? t("refusedTitle") : t("failedTitle")}
-            onRetry={refused ? undefined : suggest}
+            onRetry={refused ? undefined : () => suggest()}
             action={
               <>
                 {refused && <Button onClick={back}>{t("changeThought")}</Button>}
@@ -488,6 +548,7 @@ export function ShayariCreateScreen() {
               {draft.thoughts.length}/{SHAYARI_LIMITS.thoughtsMax}
             </p>
           )}
+          <ReadingNote reading={readingOf(draft)} busy={reader.reading} setFor={draft.chosen.length ? null : "shayari"} />
           {!draft.thoughts.trim() && (
             <div role="group" aria-label={t("examples")} className="scrollbar-none -mx-4 mt-2 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:flex-wrap sm:px-0">
               {EXAMPLES.map((key) => (
@@ -536,8 +597,14 @@ export function ShayariCreateScreen() {
       </div>
       <ActionBar>
         {draft.thoughts.trim() && thin && <p className="text-center text-[13px] text-muted">{t("tellMore")}</p>}
-        <Button size="lg" className="w-full" disabled={thin || dictating} onClick={writeForMe}>
-          {t("writeForMe")}
+        <Button size="lg" className="w-full" disabled={thin || dictating || understanding} onClick={() => void writeForMe()}>
+          {understanding ? (
+            <>
+              <Loader2 className="size-5 animate-spin" /> {tp("understanding")}
+            </>
+          ) : (
+            t("writeForMe")
+          )}
         </Button>
         <Button variant="ghost" className="w-full" disabled={dictating} onClick={writeOwn}>
           {t("illWriteOwn")}

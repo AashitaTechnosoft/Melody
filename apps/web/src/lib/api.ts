@@ -38,6 +38,8 @@ import type {
   ShayariText,
   SingChoice,
   Song,
+  ReadThoughtInput,
+  ReadThoughtResult,
   SuggestLyricsInput,
   SuggestLyricsResult,
   TidyLyricsResult,
@@ -593,6 +595,9 @@ export const api = {
   reimportCatalogSong: (songId: string) => request<CatalogImportResult>("POST", `/api/catalog/songs/${enc(songId)}/reimport`),
 
   // songs
+  /** What a thought means and the mood and style that suit it, before anything is written. Free; nothing is stored. */
+  readThought: (input: ReadThoughtInput, signal?: AbortSignal): Promise<ReadThoughtResult["reading"]> =>
+    request<ReadThoughtResult>("POST", "/api/thought/read", input, { signal }).then((r) => r.reading),
   /** 2–5 lyric suggestions for a thought (free: only creating the song costs a credit). */
   suggestLyrics: (input: SuggestLyricsInput, signal?: AbortSignal): Promise<SuggestLyricsResult> =>
     request<SuggestLyricsResult>("POST", "/api/songs/suggest", input, { signal }),

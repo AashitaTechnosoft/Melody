@@ -119,6 +119,7 @@ export function IdeaStep({
   onDictating,
   actions,
   saveNote,
+  understood,
 }: {
   form: CreateForm;
   onChange: (p: Partial<CreateForm>) => void;
@@ -128,6 +129,8 @@ export function IdeaStep({
   actions?: ReactNode;
   /** Whether the idea is saved, under the box. */
   saveNote?: ReactNode;
+  /** What the idea was understood as (ReadingNote), under the box. Not for lyrics. */
+  understood?: ReactNode;
 }) {
   const t = useT("createParts");
   const kind = readsAs(form);
@@ -159,6 +162,7 @@ export function IdeaStep({
           {photos.strip}
         </IdeaInput>
         <BoxMeter form={form} kind={kind} />
+        {!lyrics && understood}
         {saveNote}
         {!form.thoughts.trim() && !lyrics && (
           <div role="group" aria-label={t("examples")} className="scrollbar-none -mx-4 mt-2 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:flex-wrap sm:px-0">

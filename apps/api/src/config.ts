@@ -23,6 +23,8 @@ export interface Config {
   aiProvider: AiProviderName;
   openAiApiKey?: string;
   openAiModel?: string;
+  /** The model for quick calls such as reading a thought (OPENAI_FAST_MODEL; default in openai.ts). */
+  openAiFastModel?: string;
   /** Speech-to-text model for POST /api/transcribe (OPENAI_TRANSCRIBE_MODEL). */
   openAiTranscribeModel?: string;
   musicProvider: MusicProviderName;
@@ -184,6 +186,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     aiProvider,
     openAiApiKey: env.OPENAI_API_KEY || undefined,
     openAiModel: env.OPENAI_MODEL || undefined,
+    openAiFastModel: env.OPENAI_FAST_MODEL?.trim() || undefined,
     openAiTranscribeModel: env.OPENAI_TRANSCRIBE_MODEL || undefined,
     musicProvider: loadMusicProvider(env),
     elevenLabsApiKey: env.ELEVENLABS_API_KEY || undefined,

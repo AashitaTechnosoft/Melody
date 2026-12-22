@@ -149,7 +149,7 @@ if (!musicReady) console.warn('[config] PUBLIC_SERVER is on without a real MUSIC
 // The Anthropic client is only constructed in live mode, so off mode can never make a paid call.
 function makeAi() {
   if (config.aiMode !== 'live') return new OffAi();
-  if (config.aiProvider === 'openai') return new LiveAi(openAiCaller({ apiKey: config.openAiApiKey!, model: config.openAiModel }), 'openai');
+  if (config.aiProvider === 'openai') return new LiveAi(openAiCaller({ apiKey: config.openAiApiKey!, model: config.openAiModel, fastModel: config.openAiFastModel }), 'openai');
   return new LiveAi(new Anthropic());
 }
 const ai = makeAi();

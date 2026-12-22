@@ -28,13 +28,20 @@ import {
   type Photo,
   type Rhythm,
   type SongLyrics,
+  type ThoughtReading,
 } from "@songmate/shared";
 import { newIdempotencyKey } from "@/lib/api";
 import { currentId, deleteIdea, getIdea, GUEST_OWNER, localVersion, newId, onlyInMemory, openIdeaId, ownerId, saveIdea, setOpen, subscribe, syncNow } from "@/lib/ideas";
 import { cleanLyrics, LIMITS, thoughtsFor } from "@/lib/lyrics";
 import { SECTION_LABEL } from "@/lib/songs";
+import { parseChosen, parseReading, readingField, withChosen } from "@/lib/thought";
 
 export type CreateStep = "idea" | "pick" | "edit" | "style";
+
+/** What a reading of the thought sets, unless the person picked it: the mood, the style (genre and blend) and the tempo. */
+export const AUTO_FIELDS = ["mood", "style", "tempo"] as const;
+export type AutoField = (typeof AUTO_FIELDS)[number];
+const AUTO_KEYS: Record<AutoField, readonly (keyof CreateForm)[]> = { mood: ["mood"], style: ["genre", "blendGenres"], tempo: ["tempo"] };
 
 /** Which lyrics: the user's own, or the suggestion with this id. */
 export type LyricsSource = "own" | (string & {});
@@ -74,6 +81,12 @@ export interface CreateForm {
   photos: Photo[];
   /** The one of `photos` behind the lyrics; null: none. */
   backgroundPhotoId: string | null;
+  /** What the thought was understood as (POST /api/thought/read); null until it is read. */
+  reading: ThoughtReading | null;
+  /** The trimmed thought `reading` was made from: a changed thought is read again. */
+  readingFor: string | null;
+  /** What the person picked themselves, so a reading leaves it alone. */
+  chosen: AutoField[];
   /** Null until the first answer. Editing a suggestion changes it here, so it survives going back. */
   suggestions: Suggestion[] | null;
   /** Suggestions that "New ideas" replaced, newest first. */
@@ -109,6 +122,9 @@ export const EMPTY_FORM: CreateForm = {
   ownVoice: false,
   photos: [],
   backgroundPhotoId: null,
+  reading: null,
+  readingFor: null,
+  chosen: [],
   suggestions: null,
   older: [],
   askedFor: null,
@@ -145,6 +161,23 @@ export const withThoughts = (f: CreateForm, thoughts: string): Partial<CreateFor
   ...(f.languagePicked ? {} : { language: isHindi(thoughts) ? "hindi" : EMPTY_FORM.language }),
 });
 
+/** A patch the person made: the mood, style or tempo in it are theirs from now on. */
+export const choose = (f: CreateForm, p: Partial<CreateForm>): CreateForm => ({ ...f, ...p, chosen: withChosen(f.chosen, p, AUTO_KEYS) });
+
+/** The reading of `thoughts`, with the mood, style and tempo it suggests where the person picked none. Nothing when the box says something else now. */
+export function withReading(f: CreateForm, thoughts: string, reading: ThoughtReading): CreateForm {
+  if (f.thoughts.trim() !== thoughts || readsAs(f) !== "thought") return f;
+  const mine = (c: AutoField) => f.chosen.includes(c);
+  return {
+    ...f,
+    reading,
+    readingFor: thoughts,
+    ...(mine("mood") ? {} : { mood: reading.mood }),
+    ...(mine("style") ? {} : { genre: reading.genre, blendGenres: cleanBlendGenres(reading.genre, reading.blend) }),
+    ...(mine("tempo") ? {} : { tempo: reading.tempo }),
+  };
+}
+
 /** The photos to send: left out when there are none, so a body without photos stays as it was. */
 const photoIdsOf = (f: Pick<CreateForm, "photos">) => (f.photos.length ? { photoIds: f.photos.map((p) => p.id) } : {});
 
@@ -154,6 +187,8 @@ const blendOf = (f: Pick<CreateForm, "genre" | "blendGenres">) => (cleanBlendGen
 /** The inputs the suggestions depend on. */
 export const suggestInput = (f: CreateForm) => ({ thoughts: f.thoughts.trim(), mood: f.mood, genre: f.genre, ...blendOf(f), language: f.language, isDuet: f.isDuet, ...photoIdsOf(f) });
 export const suggestKey = (f: CreateForm) => JSON.stringify(suggestInput(f));
+/** The suggest request: the inputs, and the reading of the thought (not part of suggestKey: it follows from the thought). */
+export const suggestBody = (f: CreateForm) => ({ ...suggestInput(f), ...readingField(f) });
 
 /** What tidied lyrics depend on: the box's text, and duet or solo (who sings each line). */
 export const pastedKey = (f: CreateForm) => JSON.stringify([f.thoughts.trim(), f.isDuet]);
@@ -287,6 +322,7 @@ export function parseForm(raw: Record<string, unknown>): CreateForm {
     ownVoice: raw.ownVoice === true,
     photos,
     backgroundPhotoId: typeof raw.backgroundPhotoId === "string" && photos.some((p) => p.id === raw.backgroundPhotoId) ? raw.backgroundPhotoId : null,
+    ...readingOfSaved(raw),
     suggestions: suggestions.length ? suggestions : null,
     older: parseSuggestions(raw.older),
     askedFor: typeof raw.askedFor === "string" ? raw.askedFor : null,
@@ -294,6 +330,20 @@ export function parseForm(raw: Record<string, unknown>): CreateForm {
     ownFrom: own && typeof raw.ownFrom === "string" ? raw.ownFrom : null,
     picked: picked === "own" ? (own ? picked : null) : suggestions.some((s) => s.id === picked) ? picked : null,
   };
+}
+
+/** A saved reading, and what the person picked. Ideas saved before readings existed keep what isn't the default as picked. */
+function readingOfSaved(raw: Record<string, unknown>): Pick<CreateForm, "reading" | "readingFor" | "chosen"> {
+  const reading = parseReading(raw.reading);
+  const changed = (k: keyof CreateForm) => raw[k] !== undefined && JSON.stringify(raw[k]) !== JSON.stringify(EMPTY_FORM[k]);
+  const before = AUTO_FIELDS.filter((c) => AUTO_KEYS[c].some(changed));
+  return { reading, readingFor: reading && typeof raw.readingFor === "string" ? raw.readingFor : null, chosen: parseChosen(raw.chosen, AUTO_FIELDS, before) };
+}
+
+/** The form as it is now, outside React (after an await, the render's copy may be old). */
+export function currentForm(): CreateForm {
+  load();
+  return form;
 }
 
 const typedLyrics = (l: SongLyrics | null) => !!l && (!!l.title.trim() || l.lines.some((x) => x.text.trim()));

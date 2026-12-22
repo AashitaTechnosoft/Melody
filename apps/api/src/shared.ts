@@ -23,6 +23,7 @@ export { syllableCount } from '@songmate/shared/src/words.ts';
 export * from '@songmate/shared/src/tempo.ts';
 export * from '@songmate/shared/src/photos.ts';
 export * from '@songmate/shared/src/dedication.ts';
+export * from '@songmate/shared/src/thought.ts';
 export * from '@songmate/shared/src/photo-age.ts';
 export * from '@songmate/shared/src/story-strings.ts';
 export * from '@songmate/shared/src/i18n/index.ts';

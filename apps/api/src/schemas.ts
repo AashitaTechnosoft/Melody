@@ -1,7 +1,7 @@
 /** Zod request schemas. Shapes mirror the @songmate/shared types so clients can send them as-is. */
 import { z } from 'zod';
-import { BLEND_MAX, cleanStyleText, DEDICATION_INPUT_LIMITS, DEDICATION_LIMITS, DEDICATION_OCCASIONS, INSTRUCTIONS_MAX, LYRIC_BACKS, LYRIC_EFFECTS, LYRIC_MARK_LIMITS, LYRIC_PLACES, LYRIC_SIZES, VIDEO_TEXT_COLOR_KEYS, GENRES, INSTRUMENTS, LANGUAGES, MOODS, PASTE_LIMITS, PHOTO_LIMITS, PHOTO_RETURNS_MAX, RHYTHMS, SHAYARI_LANGUAGES, SHAYARI_LIMITS, SHAYARI_STYLES, SHAYARI_THEMES, STYLE_TEXT_MAX, VIDEO_TURNS_MAX } from './shared.ts';
-import type { AddSongPhotosInput, ArchivedFilter, CreateSongInput, MakePhotoVideoInput, PitchSample, SaveShayariInput, SongLyrics, SuggestLyricsInput, SuggestShayariInput, VideoTextColor, VoiceProfile, WriteFromPhotosInput } from './shared.ts';
+import { BLEND_MAX, cleanStyleText, DEDICATION_INPUT_LIMITS, DEDICATION_LIMITS, DEDICATION_OCCASIONS, INSTRUCTIONS_MAX, LYRIC_BACKS, LYRIC_EFFECTS, LYRIC_MARK_LIMITS, LYRIC_PLACES, LYRIC_SIZES, VIDEO_TEXT_COLOR_KEYS, GENRES, INSTRUMENTS, LANGUAGES, MOODS, PASTE_LIMITS, PHOTO_LIMITS, PHOTO_RETURNS_MAX, RHYTHMS, SHAYARI_LANGUAGES, SHAYARI_LIMITS, SHAYARI_STYLES, SHAYARI_THEMES, SPEAKER_GENDERS, STYLE_TEXT_MAX, THOUGHT_ASKS, THOUGHT_READING_LIMITS, THOUGHT_TEMPOS, VIDEO_TURNS_MAX } from './shared.ts';
+import type { AddSongPhotosInput, ArchivedFilter, CreateSongInput, MakePhotoVideoInput, PitchSample, SaveShayariInput, SongLyrics, SuggestLyricsInput, SuggestShayariInput, ReadThoughtInput, ThoughtReading, VideoTextColor, VoiceProfile, WriteFromPhotosInput } from './shared.ts';
 
 type WriteFromPhotosLanguage = NonNullable<WriteFromPhotosInput['language']>;
 import { isPushEndpoint } from './notify.ts';
@@ -52,7 +52,37 @@ export const TidyLyricsBodySchema = z.object({
 /** Styles mixed in with the main one; cleaned against the main genre where the song is made (cleanBlendGenres). */
 const blendGenres = z.array(z.enum(GENRES)).max(BLEND_MAX, `Mix in at most ${BLEND_MAX} more styles.`).optional();
 
+// ---------- reading a thought ----------
+
+/** POST /api/thought/read */
+export const ReadThoughtBodySchema = z.object({
+  thoughts: z.string().trim().min(3, 'Tell us a little more (at least 3 characters).').max(2000),
+  uiLanguage: z.enum(['en', 'hi']).default('en'),
+}) satisfies z.ZodType<ReadThoughtInput>;
+
+const readingText = z.string().trim().max(THOUGHT_READING_LIMITS.text);
+
+/** A reading the client sends back with a suggest request (it came from POST /api/thought/read). */
+export const ThoughtReadingSchema = z.object({
+  asksFor: z.enum(THOUGHT_ASKS),
+  occasion: readingText,
+  speaker: readingText,
+  speakerGender: z.enum(SPEAKER_GENDERS),
+  addressee: readingText,
+  feeling: readingText,
+  heart: readingText,
+  meanings: z.array(z.object({ detail: readingText, meaning: readingText })).max(THOUGHT_READING_LIMITS.meanings),
+  mood: z.enum(MOODS),
+  genre: z.enum(GENRES),
+  blend: z.array(z.enum(GENRES)).max(1),
+  tempo: z.enum(THOUGHT_TEMPOS),
+  theme: z.enum(SHAYARI_THEMES).exclude(['auto']),
+  style: z.enum(SHAYARI_STYLES),
+  summary: readingText,
+}) satisfies z.ZodType<ThoughtReading>;
+
 export const CreateSongInputSchema = z.object({
+  reading: ThoughtReadingSchema.optional(),
   thoughts: z.string().trim().min(3, 'Tell us a little more (at least 3 characters).').max(2000),
   mood: z.enum(MOODS),
   genre: z.enum(GENRES),
@@ -84,6 +114,7 @@ export const CreateSongInputSchema = z.object({
 
 /** POST /api/songs/suggest. */
 export const SuggestLyricsBodySchema = z.object({
+  reading: ThoughtReadingSchema.optional(),
   thoughts: z.string().trim().min(3, 'Tell us a little more (at least 3 characters).').max(2000),
   mood: z.enum(MOODS),
   genre: z.enum(GENRES),
@@ -122,6 +153,7 @@ const penName = z.string().trim().max(SHAYARI_LIMITS.penNameMax).default('');
 
 /** POST /api/shayari/suggest */
 export const SuggestShayariBodySchema = z.object({
+  reading: ThoughtReadingSchema.optional(),
   thoughts: z.string().trim().min(SHAYARI_LIMITS.thoughtsMin, 'Tell us a little more (at least 3 characters).').max(SHAYARI_LIMITS.thoughtsMax),
   lines: shayariLength,
   theme: z.enum(SHAYARI_THEMES).default('auto'),

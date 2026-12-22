@@ -3,7 +3,7 @@ import { defineArea } from '../define.ts';
 /** Parts of the Create screen: step header, the idea box (mic, photos, save note), the lyrics editor and the lyric suggestions. */
 export const createParts = defineArea({
   about:
-    'Parts of the Create screens of Melody, a song-making app: the step header, the Music / Shayari switch, the idea box where the person types or speaks an idea or pastes lyrics, photos added to the idea (the AI can write the idea from them), the note saying where the idea is saved, the line-by-line lyrics editor and the lyric suggestion cards. "Idea" and "Lyrics" are the names of the two tabs of the box. "Shayari" is Urdu/Hindi poetry: keep the word, written in the script of that language (as Hindi writes शायरी), never in English letters. Short labels, buttons and hints.',
+    'Parts of the Create screens of Melody, a song-making app: the step header, the Music / Shayari switch, the idea box where the person types or speaks an idea or pastes lyrics, photos added to the idea (the AI can write the idea from them), the note saying where the idea is saved, the line under the box saying what the idea was understood as (the AI reads it and picks a mood and style to suit it), the line-by-line lyrics editor and the lyric suggestion cards. "Idea" and "Lyrics" are the names of the two tabs of the box. "Shayari" is Urdu/Hindi poetry: keep the word, written in the script of that language (as Hindi writes शायरी), never in English letters. Short labels, buttons and hints.',
   en: {
     stepOf: 'Step {step} of 3',
     back: 'Back',
@@ -54,6 +54,10 @@ export const createParts = defineArea({
     pasteAsIs: 'Paste them as they are',
     ideaTooLong: 'An idea can be up to {count} characters. If these are your lyrics, switch to Lyrics.',
     examples: 'Examples',
+    understanding: 'Understanding your idea…',
+    understoodAs: 'Understood as: {summary}.',
+    setForSong: 'Mood and style below are picked to suit it. Change them if you like.',
+    setForShayari: 'Theme and style below are picked to suit it. Change them if you like.',
     songType: 'Song type',
     solo: 'Solo',
     duet: 'Duet',
@@ -158,6 +162,10 @@ export const createParts = defineArea({
     pasteAsIs: 'जैसे हैं वैसे ही पेस्ट करें',
     ideaTooLong: 'आइडिया ज़्यादा से ज़्यादा {count} अक्षर का हो सकता है। अगर ये आपके लिरिक्स हैं, तो लिरिक्स पर जाएँ।',
     examples: 'उदाहरण',
+    understanding: 'आपकी बात समझी जा रही है…',
+    understoodAs: 'समझा गया: {summary}।',
+    setForSong: 'नीचे मूड और स्टाइल इसी के हिसाब से चुने गए हैं। चाहें तो बदल दें।',
+    setForShayari: 'नीचे थीम और स्टाइल इसी के हिसाब से चुने गए हैं। चाहें तो बदल दें।',
     songType: 'गाने का प्रकार',
     solo: 'सोलो',
     duet: 'ड्यूएट',

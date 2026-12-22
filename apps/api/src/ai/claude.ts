@@ -21,6 +21,8 @@ export interface StructuredCall<S extends z.ZodType> {
   schema: S;
   effort: Effort;
   maxTokens?: number;
+  /** A quick call that the person waits on while typing: OpenAI runs it on the fast model (OPENAI_FAST_MODEL). */
+  fast?: boolean;
   /** Pictures the model looks at, before the text of `user` (JPEG, PNG or WebP). */
   images?: CallImage[];
 }

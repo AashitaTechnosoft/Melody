@@ -4,7 +4,7 @@ import type { AiService, CallImage, LyricsDraft, PhotoLook, PhotoNotes, DesignSc
 import type { TrickySpotInfo } from '../src/ai/prompts.ts';
 import { rulePlan } from '../src/coach.ts';
 import { buildLines, newSong, relayoutSong } from '../src/shared.ts';
-import type { CreateSongInput, DedicationPerson, Exercise, Part, SectionKind, ShayariText, Song, SongLyrics, SuggestLyricsInput, SuggestShayariInput, Take, Tribute, VoiceProfile } from '../src/shared.ts';
+import type { CreateSongInput, DedicationPerson, Exercise, Part, SectionKind, ShayariText, Song, SongLyrics, SuggestLyricsInput, SuggestShayariInput, Take, ThoughtReading, Tribute, VoiceProfile } from '../src/shared.ts';
 import { SAMPLE_LYRICS } from './sample-lyrics.ts';
 
 const STOP = new Set(['with', 'that', 'this', 'from', 'about', 'when', 'have', 'been', 'after', 'since', 'still', 'they', 'them', 'were', 'what', 'mein', 'hain']);
@@ -140,8 +140,37 @@ export class MockAi implements AiService {
     return { title: base.title, key: null, lines: base.lines.map(({ section, text, part }) => ({ section, text, part })) };
   }
 
+  /** The readings the suggest calls got (SuggestLyricsInput.reading, SuggestShayariInput.reading), in order. */
+  readings: (ThoughtReading | undefined)[] = [];
+
+  /** A reading from a few words: a birthday is happy dance, missing someone sad and slow, anything else romantic pop. */
+  async readThought(thoughts: string, uiLanguage: 'en' | 'hi'): Promise<ThoughtReading> {
+    const t = thoughts.toLowerCase();
+    const birthday = /birthday|janamdin|जन्मदिन/.test(t);
+    const missing = /yaad|miss|याद/.test(t);
+    const base: ThoughtReading = {
+      asksFor: /shayari|शायरी/.test(t) ? (/gaana|song|गाना/.test(t) ? 'both' : 'shayari') : 'song',
+      occasion: birthday ? 'a birthday' : '',
+      speaker: 'the person',
+      speakerGender: 'unknown',
+      addressee: '',
+      feeling: birthday ? 'joy' : missing ? 'missing someone' : 'love',
+      heart: thoughts.slice(0, 120),
+      meanings: [],
+      mood: birthday ? 'happy' : missing ? 'sad' : 'romantic',
+      genre: birthday ? 'bollywoodDance' : missing ? 'acoustic' : 'pop',
+      blend: [],
+      tempo: birthday ? 'fast' : missing ? 'slow' : 'medium',
+      theme: birthday ? 'wishes' : missing ? 'missing' : 'love',
+      style: 'simple',
+      summary: uiLanguage === 'hi' ? (birthday ? 'जन्मदिन की ख़ुशी' : 'दिल की बात') : birthday ? 'Birthday joy' : 'From the heart',
+    };
+    return base;
+  }
+
   async suggestLyrics(input: SuggestLyricsInput & PhotoNotes & { count: number }): Promise<SongLyrics[]> {
     this.photoNotes.push(input.photoNotes);
+    this.readings.push(input.reading);
     const topic = (input.thoughts.trim().split(/[.,!?\n]/)[0].slice(0, 40) || 'this feeling').toLowerCase();
     const base = draftSong({ ...input, tempo: 'medium' }).title;
     const [m, f]: [Part, Part] = input.isDuet ? ['male', 'female'] : ['both', 'both'];
@@ -159,6 +188,7 @@ export class MockAi implements AiService {
 
   async suggestShayari(input: SuggestShayariInput & PhotoNotes & { count: number }): Promise<ShayariText[]> {
     this.photoNotes.push(input.photoNotes);
+    this.readings.push(input.reading);
     const bank = SHAYARI_BANK[input.language];
     return Array.from({ length: input.count }, (_, take) => {
       const lines = Array.from({ length: input.lines }, (_, i) => bank.lines[(i + take) % bank.lines.length] + (input.penName && i === input.lines - 1 ? ` — ${input.penName}` : ''));

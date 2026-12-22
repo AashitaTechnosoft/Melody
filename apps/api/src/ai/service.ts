@@ -1,8 +1,8 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
-import { PHOTO_LIMITS } from '../shared.ts';
+import { GENRES, MOODS, PHOTO_LIMITS, SHAYARI_STYLES, SHAYARI_THEMES, SPEAKER_GENDERS, THOUGHT_ASKS, THOUGHT_READING_LIMITS, THOUGHT_TEMPOS } from '../shared.ts';
 import { DEDICATION_INPUT_LIMITS, DEDICATION_LIMITS, occasionGreeting } from '../shared.ts';
-import type { CreateSongInput, DedicationPerson, Exercise, WriteFromPhotosInput, LyricLine, Part, SectionKind, ShayariText, Song, SongLyrics, SuggestLyricsInput, SuggestShayariInput, Take, TakeScore, Tribute, VoiceKind, VoiceProfile } from '../shared.ts';
+import type { CreateSongInput, DedicationPerson, Exercise, WriteFromPhotosInput, LyricLine, Part, SectionKind, ShayariText, Song, SongLyrics, SuggestLyricsInput, SuggestShayariInput, Take, TakeScore, ThoughtReading, Tribute, VoiceKind, VoiceProfile } from '../shared.ts';
 import { HttpError } from '../errors.ts';
 import { PartSchema, SectionKindSchema } from '../schemas.ts';
 import { notesFor, rulePlan } from '../coach.ts';
@@ -60,6 +60,8 @@ export interface AiService {
   readonly mode: 'off' | 'live' | 'mock';
   /** `photoNotes`: what the person's photos show (describePhoto), added by the server. */
   writeSong(input: CreateSongInput & PhotoNotes, profile?: VoiceProfile): Promise<LyricsDraft>;
+  /** What a thought is about, how it feels and the mood and style that suit it, for POST /api/thought/read. */
+  readThought(thoughts: string, uiLanguage: 'en' | 'hi'): Promise<ThoughtReading>;
   /** `input.count` (2–5) different lyric takes on the user's thought, for POST /api/songs/suggest. */
   suggestLyrics(input: SuggestLyricsInput & PhotoNotes & { count: number }): Promise<SongLyrics[]>;
   /** `input.count` (1–4) different shayari on the user's thought, each exactly `input.lines` lines, for POST /api/shayari/suggest. */
@@ -137,6 +139,10 @@ function aiNotConfigured(): HttpError {
 export class OffAi implements AiService {
   readonly mode = 'off' as const;
 
+  async readThought(): Promise<ThoughtReading> {
+    throw aiNotConfigured();
+  }
+
   async writeSong(): Promise<LyricsDraft> {
     throw aiNotConfigured();
   }
@@ -191,6 +197,40 @@ export class OffAi implements AiService {
 }
 
 // ---------------- live (Claude or OpenAI) ----------------
+
+const ReadingSchema = z.object({
+  asksFor: z.enum(THOUGHT_ASKS),
+  occasion: z.string().describe("A few words; '' when there is none."),
+  speaker: z.string(),
+  speakerGender: z.enum(SPEAKER_GENDERS),
+  addressee: z.string(),
+  feeling: z.string().describe('2–6 words.'),
+  heart: z.string().describe('One sentence: what they really want to say.'),
+  meanings: z.array(z.object({ detail: z.string().describe('Their words for the detail.'), meaning: z.string() })).describe('Up to 6.'),
+  mood: z.enum(MOODS),
+  genre: z.enum(GENRES),
+  blend: z.array(z.enum(GENRES)).describe('At most one; usually empty.'),
+  tempo: z.enum(THOUGHT_TEMPOS),
+  theme: z.enum(SHAYARI_THEMES.filter((t) => t !== 'auto') as [Exclude<(typeof SHAYARI_THEMES)[number], 'auto'>, ...Exclude<(typeof SHAYARI_THEMES)[number], 'auto'>[]]),
+  style: z.enum(SHAYARI_STYLES),
+  summary: z.string().describe('2–6 words, in the UI language.'),
+});
+
+/** A reading as the model gave it, trimmed to the bounds the suggest requests accept back (ThoughtReadingSchema). */
+export function cleanReading(r: z.infer<typeof ReadingSchema>): ThoughtReading {
+  const t = (x: string) => x.replace(/\s+/g, ' ').trim().slice(0, THOUGHT_READING_LIMITS.text);
+  return {
+    ...r,
+    occasion: t(r.occasion),
+    speaker: t(r.speaker),
+    addressee: t(r.addressee),
+    feeling: t(r.feeling),
+    heart: t(r.heart),
+    meanings: r.meanings.map((m) => ({ detail: t(m.detail), meaning: t(m.meaning) })).filter((m) => m.detail && m.meaning).slice(0, THOUGHT_READING_LIMITS.meanings),
+    blend: r.blend.filter((g) => g !== r.genre).slice(0, 1),
+    summary: t(r.summary),
+  };
+}
 
 const LyricsSchema = z.object({
   title: z.string().describe('Short song title, max 5 words.'),
@@ -343,6 +383,20 @@ export class LiveAi implements AiService {
       this.call = clientOrCaller;
       this.provider = provider ?? 'openai';
     }
+  }
+
+  async readThought(thoughts: string, uiLanguage: 'en' | 'hi'): Promise<ThoughtReading> {
+    const out = await this.call({
+      label: 'read',
+      system: P.READ_SYSTEM,
+      user: P.readUserPrompt(thoughts, uiLanguage),
+      schema: ReadingSchema,
+      // Fast and low: the person waits on it before picking a style (about 3 s on gpt-6-luna, 5–9 s on gpt-5.4).
+      effort: 'low',
+      fast: true,
+      maxTokens: 4000,
+    });
+    return cleanReading(out);
   }
 
   async writeSong(input: CreateSongInput & PhotoNotes, profile?: VoiceProfile): Promise<LyricsDraft> {

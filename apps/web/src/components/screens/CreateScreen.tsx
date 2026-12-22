@@ -21,8 +21,11 @@ import { StyleStep } from "@/components/create/StyleStep";
 import { SuggestionPicker } from "@/components/create/SuggestionPicker";
 import { TidyNote } from "@/components/create/TidyNote";
 import { WritingArt } from "@/components/create/WritingArt";
+import { ReadingNote, useThoughtReading } from "@/components/create/ThoughtReading";
 import {
   canSuggest,
+  choose,
+  currentForm,
   keyFor,
   lyricsOf,
   markSong,
@@ -30,11 +33,13 @@ import {
   pastedKey,
   readsAs,
   settled,
+  suggestBody,
   suggestInput,
   suggestKey,
   toInput,
   useCreateForm,
   withLyrics,
+  withReading,
   type CreateForm,
   type LyricsSource,
   type Suggestion,
@@ -44,6 +49,7 @@ import { rememberJob } from "@/components/songs/generation";
 import { Button, EmptyState, Notice, cx } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 import { lyricsTooLongText } from "@/lib/songs";
+import { readingOf } from "@/lib/thought";
 
 const SUGGESTIONS = 2;
 
@@ -73,6 +79,7 @@ function Writing({ idea }: { idea: string }) {
 /** Idea, pick, edit, style (port of apps/mobile/lib/screens/create_screen.dart). */
 export function CreateScreen() {
   const t = useT("createScreen");
+  const tp = useT("createParts");
   const router = useRouter();
   const account = useAccount();
   const { billing, billingEnabled } = account;
@@ -81,9 +88,18 @@ export function CreateScreen() {
   const accountLoading = !account.data && !account.error;
 
   const [form, setForm, ideaId] = useCreateForm();
-  const patch = (p: Partial<CreateForm>) => setForm((f) => ({ ...f, ...p }));
+  // Every change on screen is the person's: a mood, style or tempo in it is theirs from now on (choose).
+  const patch = (p: Partial<CreateForm>) => setForm((f) => choose(f, p));
 
   const [dictating, setDictating] = useState(false);
+  /** "Write for me" waits for the thought to be read. */
+  const [understanding, setUnderstanding] = useState(false);
+  const reader = useThoughtReading({
+    text: form.thoughts,
+    enabled: form.step === "idea" && readsAs(form) === "thought" && canSuggest(form) && !dictating,
+    has: readingOf(form) !== null,
+    onReading: (thoughts, reading) => setForm((f) => withReading(f, thoughts, reading)),
+  });
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -147,14 +163,16 @@ export function CreateScreen() {
 
   async function suggest() {
     stopAsking();
+    // Not the render's copy: "Write for me" may have just added the reading.
+    const f = currentForm();
     const ctrl = new AbortController();
     ask.current = ctrl;
-    const askedFor = suggestKey(form);
+    const askedFor = suggestKey(f);
     setAsking(true);
     setAskError(null);
     patch({ step: "pick" });
     try {
-      const { suggestions: list, generationId } = await api.suggestLyrics({ ...suggestInput(form), count: SUGGESTIONS }, ctrl.signal);
+      const { suggestions: list, generationId } = await api.suggestLyrics({ ...suggestBody(f), count: SUGGESTIONS }, ctrl.signal);
       if (ask.current !== ctrl) return;
       const fresh: Suggestion[] = list.map((lyrics) => ({ id: newId(), lyrics, edited: false, generationId }));
       setForm((f) => {
@@ -173,9 +191,21 @@ export function CreateScreen() {
     }
   }
 
-  /** From the idea: the same question goes back to its answers, a new one asks again. */
-  function writeForMe() {
-    if (form.suggestions?.length && form.askedFor === suggestKey(form)) patch({ step: "pick" });
+  /** From the idea: the thought is read first (if the pause didn't), then the same question goes back to its answers, a new one asks again. */
+  async function writeForMe() {
+    if (understanding) return;
+    if (!readingOf(form)) {
+      setUnderstanding(true);
+      try {
+        await reader.readNow();
+      } finally {
+        setUnderstanding(false);
+      }
+      if (!here.current) return;
+    }
+    const f = currentForm();
+    if (f.step !== "idea") return;
+    if (f.suggestions?.length && f.askedFor === suggestKey(f)) patch({ step: "pick" });
     else void suggest();
   }
 
@@ -473,6 +503,7 @@ export function CreateScreen() {
         onDictating={setDictating}
         actions={<IdeaActions id={ideaId} canStartNew={!dictating} onNew={startNew} />}
         saveNote={<SaveNote id={ideaId} className="mt-2 px-1" />}
+        understood={<ReadingNote reading={readingOf(form)} busy={reader.reading} setFor={form.chosen.includes("mood") || form.chosen.includes("style") ? null : "song"} />}
       />
       {kind === "lyrics" ? (
         <ActionBar>
@@ -496,8 +527,14 @@ export function CreateScreen() {
         <ActionBar>
           {thin && <p className="text-center text-[13px] text-muted">{t("thin")}</p>}
           {tooLong && <p className="text-center text-[13px] text-muted">{t("tooLong", { count: count(LIMITS.thoughtsMax) })}</p>}
-          <Button size="lg" className="w-full" disabled={!canSuggest(form) || dictating} onClick={writeForMe}>
-            {t("writeForMe")}
+          <Button size="lg" className="w-full" disabled={!canSuggest(form) || dictating || understanding} onClick={() => void writeForMe()}>
+            {understanding ? (
+              <>
+                <Loader2 className="size-5 animate-spin" /> {tp("understanding")}
+              </>
+            ) : (
+              t("writeForMe")
+            )}
           </Button>
           <Button variant="ghost" className="w-full" disabled={dictating} onClick={() => edit("own")}>
             {t("illWriteOwn")}

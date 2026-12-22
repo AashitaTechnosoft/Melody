@@ -5,7 +5,7 @@ import { cors } from 'hono/cors';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { bestTranspose, buildLines, cleanBlendGenres, fitLyrics, HISTORY_PAGE_SIZE, lyricsPlainText, newSong, relayoutSong, sameWords, scoreTake, SHAYARI_LIMITS, songBpm, splitInstructions, tidyLyrics, tooLongText, transposeKey } from './shared.ts';
-import type { CreateSongInput, Exercise, Generation, GenerationKind, Photo, ProgressPoint, Song, SongPhotos, VoiceKind, VoiceProfile } from './shared.ts';
+import type { CreateSongInput, Exercise, Generation, GenerationKind, Photo, ProgressPoint, ReadThoughtResult, Song, SongPhotos, VoiceKind, VoiceProfile } from './shared.ts';
 import { PHOTO_LIMITS, photoRef } from './shared.ts';
 import type { Config } from './config.ts';
 import { EmailTakenError, GUEST_USER_ID, sessionExpiry } from './repo.ts';
@@ -86,6 +86,7 @@ import {
   AddSongPhotosBodySchema,
   SongPicturesBodySchema,
   SongPictureBodySchema,
+  ReadThoughtBodySchema,
   SuggestLyricsBodySchema,
   TidyLyricsBodySchema,
   UpdateSongBodySchema,
@@ -1070,6 +1071,14 @@ export function createApp(deps: AppDeps) {
       return null;
     }
   };
+
+  // What a thought is about and the mood, style and tempo that suit it, before anything is written: the
+  // Create and Shayari screens pick their style from it, and send it back with the suggest request. Free, and
+  // not kept in the history: nothing was written yet.
+  app.post('/api/thought/read', async (c) => {
+    const { thoughts, uiLanguage } = await body(c, ReadThoughtBodySchema);
+    return c.json({ reading: await ai.readThought(thoughts, uiLanguage) } satisfies ReadThoughtResult);
+  });
 
   // 2–5 lyric suggestions for a thought. Free: only creating the song costs a credit.
   app.post('/api/songs/suggest', async (c) => {
