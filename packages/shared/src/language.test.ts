@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isHindi } from './language.ts';
+import { isHindi, isRomanHindi } from './language.ts';
 
 test('isHindi: Hindi in Devanagari', () => {
   for (const t of ['मुझे अपने पुराने दोस्तों की याद आती है', 'दिल', 'पहली बारिश और चाय, Mumbai में']) assert.ok(isHindi(t), t);
@@ -17,6 +17,9 @@ test('isHindi: Hindi in English letters, as people type it', () => {
     'pehli baarish mein hum mile the',
     'bachpan ke dost ki yaad, school ke din',
     'Main apne ghar se bahut door hoon',
+    'papa ko gaye ek saal ho gaya. aaj almari mein unki purani chappal dikhi to rona aa gaya. kuch likh do unke liye',
+    'boss ne sabke saamne meeting mein insult kiya. ab main dikha dungi ki main kya hoon. shayari chahiye',
+    'husband ko anniversary pe surprise dena hai. hum pehli baar Shatabdi train mein mile the, unhone apni window seat de di thi',
   ])
     assert.ok(isHindi(t), t);
 });
@@ -34,4 +37,9 @@ test('isHindi: English stays English, also with a Hindi word or name in it', () 
     'The main thing is to hum in the rain, par for the course, are you with me',
   ])
     assert.ok(!isHindi(t), t);
+});
+
+test('isRomanHindi: Hindi in English letters only', () => {
+  for (const t of ['mujhe tumhari yaad aati hai', 'pehli baarish mein hum mile the']) assert.ok(isRomanHindi(t), t);
+  for (const t of ['मुझे तुम्हारी याद आती है', 'मुझे uski yaad aati hai', 'مجھے تمہاری یاد آتی ہے', 'Missing my best friend', '']) assert.ok(!isRomanHindi(t), t);
 });

@@ -129,6 +129,22 @@ test('LiveAi.suggestLyrics through the endpoint', async () => {
   );
 });
 
+test('lyric prompts: Hindi typed in English letters is written back in English letters', () => {
+  const roman = 'mujhe uski bahut yaad aati hai, wo shehar chhod ke chali gayi';
+  for (const prompt of [
+    suggestUserPrompt({ ...suggestBody, thoughts: roman, language: 'hindi', count: 3 }),
+    lyricsUserPrompt(CreateSongInputSchema.parse({ ...draftInput, thoughts: roman, language: 'hindi' })),
+  ]) {
+    assert.match(prompt, /Write in Hindi in English \(Latin\) letters/);
+    assert.doesNotMatch(prompt, /in Devanagari \(e\.g\./);
+  }
+  // Devanagari, or any Devanagari in it, keeps Devanagari; Hinglish stays Hinglish.
+  for (const thoughts of ['मुझे उसकी बहुत याद आती है', 'मुझे uski yaad aati hai']) {
+    assert.match(suggestUserPrompt({ ...suggestBody, thoughts, language: 'hindi', count: 3 }), /Write in Hindi, in Devanagari/);
+  }
+  assert.match(suggestUserPrompt({ ...suggestBody, thoughts: roman, language: 'hinglish', count: 3 }), /Write in Hinglish/);
+});
+
 test('suggest prompt: language, duet format and the ghazal form', () => {
   const pop = suggestUserPrompt({ ...suggestBody, language: 'hinglish', count: 4 });
   assert.match(pop, /Write exactly 4 different songs/);

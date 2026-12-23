@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Feather, Loader2, Plus } from "lucide-react";
 import {
+  isRomanHindi,
   isRtl,
   SHAYARI_LANGUAGES,
   SHAYARI_LENGTHS,
@@ -61,6 +62,8 @@ interface Draft {
   theme: ShayariTheme;
   style: ShayariStyle;
   language: ShayariLanguage;
+  /** The person chose the language: until then it follows the letters the thought is typed in. */
+  languagePicked: boolean;
   ghazal: boolean;
   penName: string;
   suggestions: ShayariText[] | null;
@@ -93,6 +96,7 @@ const fresh = (keep?: Partial<Draft>): Draft => ({
   theme: "auto",
   style: "simple",
   language: "hindi",
+  languagePicked: false,
   ghazal: false,
   penName: "",
   suggestions: null,
@@ -107,6 +111,9 @@ const fresh = (keep?: Partial<Draft>): Draft => ({
   chosen: [],
   ...keep,
 });
+
+/** A new thought. Hindi typed in English letters gets its shayari in English letters, unless the person chose the language. */
+const withThoughts = (d: Draft, thoughts: string): Draft => ({ ...d, thoughts, ...(d.languagePicked ? {} : { language: isRomanHindi(thoughts) ? "roman" : "hindi" }) });
 
 /** The reading of `thoughts`, with the theme and style it suggests where the person picked none. Nothing when the thought is another now. */
 function withReading(d: Draft, thoughts: string, reading: ThoughtReading): Draft {
@@ -128,6 +135,8 @@ function readDraft(): Draft {
         reading,
         readingFor: reading && typeof raw.readingFor === "string" ? raw.readingFor : null,
         chosen: parseChosen(raw.chosen, AUTO_FIELDS, before),
+        // A draft from before: a language other than the default was picked.
+        languagePicked: typeof raw.languagePicked === "boolean" ? raw.languagePicked : raw.language !== undefined && raw.language !== fresh().language,
         step: raw.step === "pick" && !raw.suggestions?.length ? "idea" : raw.step,
       };
     }
@@ -211,7 +220,7 @@ export function ShayariCreateScreen() {
   const hydrated = useHydrated();
   const [draft, setDraft] = useState<Draft>(() => (typeof window === "undefined" ? fresh({ id: "" }) : readDraft()));
   // Every change on screen is the person's: a theme or style in it is theirs from now on.
-  const patch = (p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p, chosen: withChosen(d.chosen, p, AUTO_KEYS) }));
+  const patch = (p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p, chosen: withChosen(d.chosen, p, AUTO_KEYS), ...("language" in p ? { languagePicked: true } : {}) }));
   const photos = useIdeaPhotos({
     state: draft,
     update: (fn) => setDraft((d) => ({ ...d, ...fn(d) })),
@@ -251,7 +260,7 @@ export function ShayariCreateScreen() {
   // Lyrics handed over from Create start a new shayari, once each (also when this page was kept, hidden, since an earlier visit).
   const handed = shayariHandoff();
   if (handed && draft.from !== handed.id) {
-    setDraft(fresh({ thoughts: handed.thoughts, language: handed.language, style: draft.style, penName: draft.penName, from: handed.id, chosen: draft.chosen.filter((c) => c === "style") }));
+    setDraft(fresh({ thoughts: handed.thoughts, language: handed.language, languagePicked: true, style: draft.style, penName: draft.penName, from: handed.id, chosen: draft.chosen.filter((c) => c === "style") }));
     setAsking(false);
     setAskError(null);
     setStudioStart(null);
@@ -345,7 +354,7 @@ export function ShayariCreateScreen() {
   const startNew = () => {
     setSaved(false);
     setStudioStart(null);
-    setDraft((d) => fresh({ language: d.language, style: d.style, penName: d.penName, from: d.from, chosen: d.chosen.filter((c) => c === "style") }));
+    setDraft((d) => fresh({ language: d.language, languagePicked: d.languagePicked, style: d.style, penName: d.penName, from: d.from, chosen: d.chosen.filter((c) => c === "style") }));
   };
 
   // ---- studio
@@ -536,7 +545,7 @@ export function ShayariCreateScreen() {
             value={draft.thoughts}
             max={SHAYARI_LIMITS.thoughtsMax}
             placeholder={t("ideaPlaceholder")}
-            onChange={(thoughts) => patch({ thoughts })}
+            onChange={(thoughts) => setDraft((d) => withThoughts(d, thoughts))}
             onDictating={setDictating}
             script={draft.language === "urdu" ? "urdu" : undefined}
             tools={photos.button}
@@ -552,7 +561,7 @@ export function ShayariCreateScreen() {
           {!draft.thoughts.trim() && (
             <div role="group" aria-label={t("examples")} className="scrollbar-none -mx-4 mt-2 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:flex-wrap sm:px-0">
               {EXAMPLES.map((key) => (
-                <Chip key={key} aria-pressed={undefined} onClick={() => patch({ thoughts: t(key) })} className="min-h-11 shrink-0 font-normal">
+                <Chip key={key} aria-pressed={undefined} onClick={() => setDraft((d) => withThoughts(d, t(key)))} className="min-h-11 shrink-0 font-normal">
                   {t(key)}
                 </Chip>
               ))}

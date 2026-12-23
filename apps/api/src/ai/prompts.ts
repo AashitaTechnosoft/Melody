@@ -2,7 +2,7 @@
  * Prompts for every Claude call. The user's own words always go inside tags in the
  * user turn. The lyric prompts follow what they ask of the song and nothing else.
  */
-import { cleanBlendGenres, cleanStyleText, genreBpm, genreTempo, GHAZAL_GENRES, isHighEnergy, midiToName, tributeLanguage } from '../shared.ts';
+import { cleanBlendGenres, cleanStyleText, genreBpm, genreTempo, GHAZAL_GENRES, isHighEnergy, isRomanHindi, midiToName, tributeLanguage } from '../shared.ts';
 import type {
   CreateSongInput,
   DedicationPerson,
@@ -36,6 +36,14 @@ const LANGUAGE_RULES: Record<CreateSongInput['language'], string> = {
   spanish: 'Write in Spanish.',
   french: 'Write in French.',
 };
+
+/** Hindi for a person who typed their thought in English letters: they get it back in the letters they wrote in, as a chat would answer. */
+const ROMAN_HINDI_RULE =
+  'Write in Hindi in English (Latin) letters, the way the person wrote their thoughts and people type on WhatsApp (e.g. "dil se", "yaad", "zindagi"), title included. Not a single Devanagari letter or sign. Use English words only where the person did or where people would in everyday Hindi.';
+
+/** The language line of a lyric prompt: Hindi follows the letters of the thought. */
+export const languageRule = (language: CreateSongInput['language'], thoughts: string): string =>
+  language === 'hindi' && isRomanHindi(thoughts) ? ROMAN_HINDI_RULE : LANGUAGE_RULES[language];
 
 /** What the AI saw in the person's photos (POST /api/photos), added by the server to a lyric or shayari request. */
 export type PhotoNotes = { photoNotes?: string[] };
@@ -322,7 +330,7 @@ ${input.thoughts}
 
 Mood: ${input.mood}. Tempo: ${tempoText(input.genre, input.tempo)}
 ${styleText(input.genre, input.rhythm, input.light, input.instruments, input.blendGenres)}${soundText(input.styleText)}
-Language: ${LANGUAGE_RULES[input.language]}${GHAZAL_GENRES.includes(input.genre) ? `\n${GHAZAL_FORM}` : ''}
+Language: ${languageRule(input.language, input.thoughts)}${GHAZAL_GENRES.includes(input.genre) ? `\n${GHAZAL_FORM}` : ''}
 Format: ${input.isDuet ? 'duet (male + female)' : 'solo'}.
 Singer: ${profileText(profile)}
 
@@ -355,7 +363,7 @@ ${input.thoughts}
 
 Mood: ${input.mood}.
 ${styleText(input.genre, undefined, undefined, [], input.blendGenres)}
-Language: ${LANGUAGE_RULES[input.language]}${ghazal ? `\n${GHAZAL_FORM}\nGive every ghazal its own radif and qafia; the couplet form replaces the verse/chorus structure, unless the person asked for another one.` : ''}
+Language: ${languageRule(input.language, input.thoughts)}${ghazal ? `\n${GHAZAL_FORM}\nGive every ghazal its own radif and qafia; the couplet form replaces the verse/chorus structure, unless the person asked for another one.` : ''}
 Format: ${input.isDuet ? 'duet (male + female)' : 'solo'}.
 
 Write exactly ${input.count} different songs.
