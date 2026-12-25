@@ -57,6 +57,8 @@ export const SHAYARI_LIMITS = {
   lineMax: 160,
   linesMax: 12,
   penNameMax: 30,
+  /** A name to put into a take (SuggestShayariInput.change). */
+  nameMax: 40,
   glossMax: 8,
   /** Special words or short phrases that carry the feeling, each copied from a line. */
   highlightsMax: 3,
@@ -119,6 +121,13 @@ export interface ShayariText {
   highlights?: string[];
 }
 
+/** What can be asked of a take that is already written: more feeling, fewer lines, or a name in it. */
+export const SHAYARI_CHANGES = ['emotional', 'shorter', 'name'] as const;
+export type ShayariChange = (typeof SHAYARI_CHANGES)[number];
+
+/** The next shorter length, or null when it is already the shortest. */
+export const shorterLength = (lines: number): ShayariLength | null => [...SHAYARI_LENGTHS].reverse().find((n) => n < lines) ?? null;
+
 /** POST /api/shayari/suggest */
 export interface SuggestShayariInput {
   thoughts: string;
@@ -136,6 +145,8 @@ export interface SuggestShayariInput {
   photoIds?: string[];
   /** What the thought was understood as (POST /api/thought/read), so the shayari says what the person means. */
   reading?: ThoughtReading;
+  /** A take to write again with one change (`lines` is the length to write now); left out for new takes. */
+  change?: { how: ShayariChange; title: string; lines: string[]; /** For 'name'. */ name?: string };
 }
 
 export interface SuggestShayariResult {

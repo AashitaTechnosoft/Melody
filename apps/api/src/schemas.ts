@@ -1,6 +1,6 @@
 /** Zod request schemas. Shapes mirror the @songmate/shared types so clients can send them as-is. */
 import { z } from 'zod';
-import { BLEND_MAX, cleanStyleText, DEDICATION_INPUT_LIMITS, DEDICATION_LIMITS, DEDICATION_OCCASIONS, INSTRUCTIONS_MAX, LYRIC_BACKS, LYRIC_EFFECTS, LYRIC_MARK_LIMITS, LYRIC_PLACES, LYRIC_SIZES, VIDEO_TEXT_COLOR_KEYS, GENRES, INSTRUMENTS, LANGUAGES, MOODS, PASTE_LIMITS, PHOTO_LIMITS, PHOTO_RETURNS_MAX, RHYTHMS, SHAYARI_LANGUAGES, SHAYARI_LIMITS, SHAYARI_STYLES, SHAYARI_THEMES, SPEAKER_GENDERS, STYLE_TEXT_MAX, THOUGHT_ASKS, THOUGHT_READING_LIMITS, THOUGHT_TEMPOS, VIDEO_TURNS_MAX } from './shared.ts';
+import { BLEND_MAX, cleanStyleText, DEDICATION_INPUT_LIMITS, DEDICATION_LIMITS, DEDICATION_OCCASIONS, INSTRUCTIONS_MAX, LYRIC_BACKS, LYRIC_EFFECTS, LYRIC_MARK_LIMITS, LYRIC_PLACES, LYRIC_SIZES, VIDEO_TEXT_COLOR_KEYS, GENRES, INSTRUMENTS, LANGUAGES, MOODS, PASTE_LIMITS, PHOTO_LIMITS, PHOTO_RETURNS_MAX, RHYTHMS, SHAYARI_CHANGES, SHAYARI_LANGUAGES, SHAYARI_LIMITS, SHAYARI_STYLES, SHAYARI_THEMES, SPEAKER_GENDERS, STYLE_TEXT_MAX, THOUGHT_ASKS, THOUGHT_READING_LIMITS, THOUGHT_TEMPOS, VIDEO_TURNS_MAX } from './shared.ts';
 import type { AddSongPhotosInput, ArchivedFilter, CreateSongInput, MakePhotoVideoInput, PitchSample, SaveShayariInput, SongLyrics, SuggestLyricsInput, SuggestShayariInput, ReadThoughtInput, ThoughtReading, VideoTextColor, VoiceProfile, WriteFromPhotosInput } from './shared.ts';
 
 type WriteFromPhotosLanguage = NonNullable<WriteFromPhotosInput['language']>;
@@ -163,6 +163,15 @@ export const SuggestShayariBodySchema = z.object({
   penName,
   count: z.number().int().min(1).max(4).default(3),
   photoIds: ideaPhotoIds,
+  change: z
+    .object({
+      how: z.enum(SHAYARI_CHANGES),
+      title: z.string().trim().max(SHAYARI_LIMITS.titleMax),
+      lines: z.array(z.string().trim().min(1).max(SHAYARI_LIMITS.lineMax)).min(1).max(SHAYARI_LIMITS.linesMax),
+      name: z.string().trim().min(1).max(SHAYARI_LIMITS.nameMax).optional(),
+    })
+    .refine((c) => c.how !== 'name' || !!c.name, 'Write the name first.')
+    .optional(),
 }) satisfies z.ZodType<SuggestShayariInput>;
 
 // ---------- photos ----------

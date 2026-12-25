@@ -4,14 +4,17 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Feather, Loader2, Plus } from "lucide-react";
 import {
-  isRomanHindi,
   isRtl,
+  SHAYARI_CHANGES,
   SHAYARI_LANGUAGES,
   SHAYARI_LENGTHS,
   SHAYARI_LIMITS,
   SHAYARI_STYLES,
   SHAYARI_THEMES,
+  shorterLength,
+  thoughtShayariLanguage,
   type SaveShayariInput,
+  type ShayariChange,
   type ShayariLanguage,
   type ShayariLength,
   type ShayariStyle,
@@ -52,6 +55,9 @@ const AUTO_FIELDS = ["theme", "style"] as const;
 type AutoField = (typeof AUTO_FIELDS)[number];
 const AUTO_KEYS: Record<AutoField, readonly string[]> = { theme: ["theme"], style: ["style"] };
 
+/** A take, and the change it was written again with, if any. */
+type TakeText = ShayariText & { how?: ShayariChange };
+
 interface Draft {
   v: 1;
   step: Step;
@@ -62,11 +68,11 @@ interface Draft {
   theme: ShayariTheme;
   style: ShayariStyle;
   language: ShayariLanguage;
-  /** The person chose the language: until then it follows the letters the thought is typed in. */
+  /** The person chose the language: until then it follows the language and letters the thought is typed in. */
   languagePicked: boolean;
   ghazal: boolean;
   penName: string;
-  suggestions: ShayariText[] | null;
+  suggestions: TakeText[] | null;
   /** What the suggestions were written for. */
   askedFor: string | null;
   /** The words being edited, and then made into a card. */
@@ -92,7 +98,7 @@ const fresh = (keep?: Partial<Draft>): Draft => ({
   step: "idea",
   id: keep?.id ?? newId(),
   thoughts: "",
-  lines: 2,
+  lines: 4,
   theme: "auto",
   style: "simple",
   language: "hindi",
@@ -112,8 +118,8 @@ const fresh = (keep?: Partial<Draft>): Draft => ({
   ...keep,
 });
 
-/** A new thought. Hindi typed in English letters gets its shayari in English letters, unless the person chose the language. */
-const withThoughts = (d: Draft, thoughts: string): Draft => ({ ...d, thoughts, ...(d.languagePicked ? {} : { language: isRomanHindi(thoughts) ? "roman" : "hindi" }) });
+/** A new thought. Its shayari is in the language and letters it is typed in, unless the person chose the language. */
+const withThoughts = (d: Draft, thoughts: string): Draft => ({ ...d, thoughts, ...(d.languagePicked ? {} : { language: thoughtShayariLanguage(thoughts) }) });
 
 /** The reading of `thoughts`, with the theme and style it suggests where the person picked none. Nothing when the thought is another now. */
 function withReading(d: Draft, thoughts: string, reading: ThoughtReading): Draft {
@@ -249,6 +255,12 @@ export function ShayariCreateScreen() {
   });
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState<unknown>(null);
+  /** The take being written again, and how. */
+  const [changing, setChanging] = useState<{ take: TakeText; how: ShayariChange } | null>(null);
+  const [changeError, setChangeError] = useState<{ take: TakeText; error: unknown } | null>(null);
+  /** The take a name is being typed for. */
+  const [naming, setNaming] = useState<TakeText | null>(null);
+  const [name, setName] = useState("");
   const ask = useRef<AbortController | null>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const [saved, setSaved] = useState(false);
@@ -256,6 +268,16 @@ export function ShayariCreateScreen() {
   const [studioStart, setStudioStart] = useState<SaveShayariInput | null>(() => (draft.step === "studio" && draft.text ? studioInput(draft, draft.text) : null));
 
   useEffect(() => () => ask.current?.abort(), []);
+
+  /** Stops whatever the AI is writing. */
+  function stopWriting() {
+    ask.current?.abort();
+    ask.current = null;
+    setAsking(false);
+    setChanging(null);
+    setChangeError(null);
+    setNaming(null);
+  }
 
   // Lyrics handed over from Create start a new shayari, once each (also when this page was kept, hidden, since an earlier visit).
   const handed = shayariHandoff();
@@ -279,7 +301,7 @@ export function ShayariCreateScreen() {
   const thin = draft.thoughts.trim().length < SHAYARI_LIMITS.thoughtsMin;
 
   async function suggest(d: Draft = draft) {
-    ask.current?.abort();
+    stopWriting();
     const ctrl = new AbortController();
     ask.current = ctrl;
     const key = askKey(d);
@@ -314,6 +336,44 @@ export function ShayariCreateScreen() {
     }
   }
 
+  /** A take written again with one change; the new one goes right after it, and it stays. */
+  async function change(take: TakeText, how: ShayariChange, withName?: string) {
+    stopWriting();
+    const d = draft;
+    const same = d.lines === take.lines.length ? d.lines : (SHAYARI_LENGTHS.find((n) => n === take.lines.length) ?? d.lines);
+    const lines = how === "shorter" ? (shorterLength(take.lines.length) ?? same) : same;
+    const ctrl = new AbortController();
+    ask.current = ctrl;
+    setChanging({ take, how });
+    try {
+      const [written] = await api.suggestShayari(
+        {
+          thoughts: d.thoughts.trim(),
+          lines,
+          theme: d.theme,
+          style: d.style,
+          language: d.language,
+          ghazal: d.ghazal && lines >= 4,
+          penName: d.penName.trim(),
+          count: 1,
+          change: { how, title: take.title, lines: take.lines, ...(withName ? { name: withName } : {}) },
+          ...(d.photos.length ? { photoIds: d.photos.map((p) => p.id) } : {}),
+          ...readingField(d),
+        },
+        ctrl.signal,
+      );
+      if (ask.current !== ctrl || !written) return;
+      setDraft((now) => ({ ...now, suggestions: (now.suggestions ?? []).flatMap((s) => (s === take ? [s, { ...written, how }] : [s])) }));
+    } catch (error) {
+      if (ask.current === ctrl) setChangeError({ take, error });
+    } finally {
+      if (ask.current === ctrl) {
+        ask.current = null;
+        setChanging(null);
+      }
+    }
+  }
+
   /** The thought is read first (if the pause didn't), then the same question goes back to its answers, a new one asks again. */
   async function writeForMe() {
     if (understanding) return;
@@ -329,8 +389,7 @@ export function ShayariCreateScreen() {
   }
 
   const editText = (text: ShayariText) => {
-    ask.current?.abort();
-    setAsking(false);
+    stopWriting();
     patch({ step: "edit", text: { ...text, lines: [...text.lines] } });
   };
   const writeOwn = () => editText({ title: "", lines: Array.from({ length: draft.lines }, () => ""), glossary: [] });
@@ -345,8 +404,7 @@ export function ShayariCreateScreen() {
   };
 
   function back() {
-    ask.current?.abort();
-    setAsking(false);
+    stopWriting();
     setAskError(null);
     setDraft((d) => ({ ...d, step: d.step === "studio" ? "edit" : d.step === "edit" && d.suggestions?.length ? "pick" : "idea" }));
   }
@@ -454,7 +512,10 @@ export function ShayariCreateScreen() {
             <div className="grid gap-4 md:grid-cols-2">
               {list.map((s, i) => (
                 <Card key={i} className="flex flex-col p-5">
-                  <p className="mb-1 text-[13px] text-muted">{t("takeN", { n: i + 1 })}</p>
+                  <p className="mb-1 text-[13px] text-muted">
+                    {t("takeN", { n: i + 1 })}
+                    {s.how && ` · ${t(`change_${s.how}`)}`}
+                  </p>
                   {s.title && (
                     <h2 className="mb-3 text-lg font-semibold" dir={isRtl(draft.language) ? "rtl" : undefined} style={{ fontFamily: SHAYARI_FONTS[fontFor(draft.language, undefined)].family ?? undefined }}>
                       {s.title}
@@ -471,7 +532,56 @@ export function ShayariCreateScreen() {
                       ))}
                     </dl>
                   )}
-                  <div className="mt-auto flex gap-2 pt-5">
+                  <div className="mt-auto pt-5">
+                    <div role="group" aria-label={t("changeTake")} className="flex flex-wrap gap-2">
+                      {SHAYARI_CHANGES.filter((how) => how !== "shorter" || shorterLength(s.lines.length) !== null).map((how) => {
+                        const busy = changing?.take === s && changing.how === how;
+                        return (
+                          <Chip
+                            key={how}
+                            aria-pressed={undefined}
+                            aria-expanded={how === "name" ? naming === s : undefined}
+                            disabled={changing !== null}
+                            className="min-h-11 disabled:opacity-60"
+                            onClick={() => {
+                              if (how !== "name") return void change(s, how);
+                              setName("");
+                              setNaming(naming === s ? null : s);
+                            }}
+                          >
+                            {busy && <Loader2 className="size-4 animate-spin" aria-hidden />} {t(`change_${how}`)}
+                          </Chip>
+                        );
+                      })}
+                    </div>
+                    {naming === s && (
+                      <form
+                        className="mt-2 flex gap-2"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (name.trim()) void change(s, "name", name.trim());
+                        }}
+                      >
+                        <input
+                          autoFocus
+                          className="min-w-0 flex-1 rounded-[14px] bg-fg/[0.06] px-4 py-2 text-[15px] text-fg placeholder:text-faint"
+                          value={name}
+                          maxLength={SHAYARI_LIMITS.nameMax}
+                          placeholder={t("namePlaceholder")}
+                          aria-label={t("nameLabel")}
+                          onChange={(e) => setName(e.target.value)}
+                        />
+                        <Button type="submit" variant="secondary" disabled={!name.trim()}>
+                          {t("addName")}
+                        </Button>
+                      </form>
+                    )}
+                    <p role="status" className={changing?.take === s ? "mt-2 text-[13px] text-muted" : "sr-only"}>
+                      {changing?.take === s ? t("changing") : ""}
+                    </p>
+                    {changeError?.take === s && <InlineError className="mt-2" error={changeError.error} />}
+                  </div>
+                  <div className="flex gap-2 pt-3">
                     <Button className="flex-1" onClick={() => editText(s)}>
                       {t("useThis")}
                     </Button>

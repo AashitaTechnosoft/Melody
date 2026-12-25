@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deviceGuest, makeApp } from './helpers.ts';
-import { pickHighlights, pickShayari } from '../src/ai/service.ts';
+import { applyFixes, LiveAi, pickHighlights, pickShayari, undoubleEnd } from '../src/ai/service.ts';
 import { shayariUserPrompt } from '../src/ai/prompts.ts';
 import { shayariAsText } from '../src/shared.ts';
 
@@ -158,4 +158,57 @@ test('suggested shayari carry highlights; saved ones keep them', async () => {
 
 test('the prompt asks for highlights copied from the lines', () => {
   assert.match(shayariUserPrompt({ ...ask, theme: 'love', style: 'simple', language: 'hindi', lines: 2, count: 2 }), /highlights/);
+});
+
+test('undoubleEnd: an end said twice to fill the beat is said once; real Hindi doubling stays', () => {
+  const cases = [
+    ['तेरी दुआ मेरे संग है, संग है', 'तेरी दुआ मेरे संग है'],
+    ['याद तेरी हमेशा रहेगी, रहेगी।', 'याद तेरी हमेशा रहेगी।'],
+    ['raat dhalti rahi dheere dheere', 'raat dhalti rahi dheere dheere'],
+    ['tu mere saath hai', 'tu mere saath hai'],
+    ['hai, hai', 'hai, hai'],
+  ];
+  for (const [line, want] of cases) assert.equal(undoubleEnd(line), want);
+});
+
+test('applyFixes takes corrections, not rewrites', () => {
+  const lines = ['tu ek message bhi na kar saki', 'main teri awaaz sunti hoon'];
+  assert.deepEqual(applyFixes(lines, [{ n: 1, text: '1. tu ek message bhi na kar saka' }]), ['tu ek message bhi na kar saka', lines[1]]);
+  assert.deepEqual(applyFixes(lines, [{ n: 2, text: 'मैं तेरी आवाज़ सुनती हूँ' }, { n: 1, text: 'tu' }, { n: 9, text: 'x' }, { n: 1, text: '' }]), lines);
+});
+
+/** A LiveAi whose model writes one take and then proofreads it as `proof` says. */
+function proofed(proof: () => Promise<unknown>) {
+  const labels: string[] = [];
+  const ai = new LiveAi((async (c: { label: string }) => {
+    labels.push(c.label);
+    return c.label === 'proofread' ? proof() : { shayaris: [{ angle: '', title: 'Khamoshi', lines: ['tu ek lafz bhi na keh saki', 'main ab bhi yahin rehti hoon'], glossary: [], highlights: ['keh saki'] }] };
+  }) as never);
+  return { ai, labels };
+}
+const live = { thoughts: 'x', lines: 2, theme: 'heartbreak', style: 'simple', language: 'roman', ghazal: false, penName: '', count: 1 } as const;
+
+test('a shayari is proofread before it is shown; without it the lines stay; English is not', async () => {
+  const good = proofed(async () => ({ corrections: [{ n: 1, text: 'tu ek lafz bhi na keh saka' }] }));
+  const [take] = await good.ai.suggestShayari(live);
+  assert.equal(take.lines[0], 'tu ek lafz bhi na keh saka');
+  // The highlight was in the wrong line only.
+  assert.deepEqual(take.highlights, []);
+
+  const down = proofed(async () => Promise.reject(new Error('down')));
+  assert.equal((await down.ai.suggestShayari(live))[0].lines[0], 'tu ek lafz bhi na keh saki');
+
+  const english = proofed(async () => ({ corrections: [] }));
+  await english.ai.suggestShayari({ ...live, language: 'english' });
+  assert.deepEqual(english.labels, ['shayari']);
+});
+
+test('a take is written again with a change', async () => {
+  const { call } = makeApp();
+  const change = { how: 'name', title: 'Khamoshi', lines: ['a', 'b', 'c', 'd'], name: 'Riya' };
+  assert.equal((await call('POST', '/api/shayari/suggest', { ...ask, count: 1, change })).status, 200);
+  assert.equal((await call('POST', '/api/shayari/suggest', { ...ask, count: 1, change: { ...change, name: undefined } })).status, 400);
+  const text = shayariUserPrompt({ ...live, lines: 4, change: { ...change, how: 'name' } });
+  assert.match(text, /<name>Riya<\/name>/);
+  assert.match(text, /exactly 1 take: this one with that change, in exactly 4 lines/);
 });

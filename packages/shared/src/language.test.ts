@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isHindi, isRomanHindi } from './language.ts';
+import { isHindi, isRomanHindi, thoughtLanguage, thoughtShayariLanguage } from './language.ts';
 
 test('isHindi: Hindi in Devanagari', () => {
   for (const t of ['मुझे अपने पुराने दोस्तों की याद आती है', 'दिल', 'पहली बारिश और चाय, Mumbai में']) assert.ok(isHindi(t), t);
@@ -42,4 +42,27 @@ test('isHindi: English stays English, also with a Hindi word or name in it', () 
 test('isRomanHindi: Hindi in English letters only', () => {
   for (const t of ['mujhe tumhari yaad aati hai', 'pehli baarish mein hum mile the']) assert.ok(isRomanHindi(t), t);
   for (const t of ['मुझे तुम्हारी याद आती है', 'मुझे uski yaad aati hai', 'مجھے تمہاری یاد آتی ہے', 'Missing my best friend', '']) assert.ok(!isRomanHindi(t), t);
+});
+
+test('thoughtLanguage: the language a thought is written in, or asks for', () => {
+  const cases: [string, string | null, string][] = [
+    ['write a shayari for my wife, 10 years of marriage, she still makes my chai every morning before I wake up', 'english', 'english'],
+    ['Missing my best friend', 'english', 'english'],
+    ['Waiting all night for one message from her', 'english', 'english'],
+    ['papa ko gaye ek saal ho gaya', 'hindi', 'roman'],
+    ['मेरी बेस्ट फ्रेंड की शादी है', 'hindi', 'hindi'],
+    ['write a song in Hindi for my mother', 'hindi', 'hindi'],
+    ['meri maa ke liye english mein likho', 'english', 'english'],
+    ['ek urdu shayari chahiye meri biwi ke liye', 'urdu', 'urdu'],
+    ['a Punjabi song for my brother', 'punjabi', 'hindi'],
+    ['माँ के लिए इंग्लिश में लिखो', 'english', 'english'],
+    ['english mein nahi, dil se likho mere yaar ke liye', 'hindi', 'roman'],
+    ['tere naal pyaar ho gaya sohniye', 'hindi', 'roman'],
+    ['Aarav', null, 'hindi'],
+    ['', null, 'hindi'],
+  ];
+  for (const [text, song, shayari] of cases) {
+    assert.equal(thoughtLanguage(text), song, text);
+    assert.equal(thoughtShayariLanguage(text), shayari, text);
+  }
 });

@@ -269,6 +269,13 @@ const ShayariSchema = z.object({
   ),
 });
 
+const ProofreadSchema = z.object({
+  corrections: z.array(z.object({ n: z.number().int().describe("The line's number."), text: z.string().describe('The whole line, corrected, without its number.') })).describe('Only the lines that were wrong; usually few or none.'),
+});
+
+/** The longest the person waits for proofreading; after it the lines are shown as written. */
+const PROOFREAD_MS = 15_000;
+
 const TributeSchema = z.object({
   tributes: z.array(
     z.object({
@@ -421,7 +428,8 @@ export class LiveAi implements AiService {
       system: P.SUGGEST_SYSTEM,
       user: P.suggestUserPrompt(input),
       schema: SuggestionsSchema,
-      effort: 'medium',
+      // Low, not medium: 2 songs in ~16 s instead of 30–55 s (gpt-5.4, Dec 2026). The proofreading below catches the slips.
+      effort: 'low',
       // Under the SDK's non-streaming limit (~21k); 5 short songs plus thinking fit easily.
       maxTokens: 20000,
     });
@@ -444,7 +452,17 @@ export class LiveAi implements AiService {
     if (takes.length < input.count) {
       throw new HttpError(502, 'ai_bad_output', `The AI returned only ${takes.length} of ${input.count} lyric ideas. Please try again.`);
     }
-    return takes;
+    if (input.language === 'english') return takes;
+    // Each line once: a chorus that comes back is corrected everywhere.
+    const label = (l: SongLyrics['lines'][number]) => (input.isDuet ? `(${l.part}) ${l.text}` : l.text);
+    return Promise.all(
+      takes.map(async (t) => {
+        const unique = t.lines.filter((l, i) => t.lines.findIndex((o) => label(o) === label(l)) === i);
+        const fixed = await this.proofread({ ...input, lines: unique.map((l) => l.text), shown: unique.map(label) });
+        const byLine = new Map(unique.map((l, i) => [label(l), fixed[i]]));
+        return { ...t, lines: t.lines.map((l) => ({ ...l, text: byLine.get(label(l)) ?? l.text })) };
+      }),
+    );
   }
 
   async suggestShayari(input: SuggestShayariInput & PhotoNotes & { count: number }): Promise<ShayariText[]> {
@@ -457,7 +475,33 @@ export class LiveAi implements AiService {
       effort: 'low',
       maxTokens: 12000,
     });
-    return pickShayari(out.shayaris, input);
+    const takes = pickShayari(out.shayaris, input);
+    if (input.language === 'english') return takes;
+    const fixed = await Promise.all(takes.map(async (t) => ({ ...t, lines: await this.proofread({ ...input, lines: t.lines }) })));
+    // Again, so the glossary and highlights are still words of the corrected lines.
+    return pickShayari(fixed, { lines: input.lines, count: takes.length });
+  }
+
+  /**
+   * The lines with wrong gender, grammar or made-up words corrected, in the same order. A help, never a gate:
+   * when it fails or takes too long, the lines stay as they were. `shown` is how the lines are shown to it.
+   */
+  private async proofread(input: { thoughts: string; reading?: ThoughtReading; isDuet?: boolean; lines: string[]; shown?: string[] }): Promise<string[]> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const out = await Promise.race([
+        this.call({ label: 'proofread', system: P.PROOFREAD_SYSTEM, user: P.proofreadUserPrompt({ ...input, lines: input.shown ?? input.lines }), schema: ProofreadSchema, effort: 'low', maxTokens: 4000 }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('took too long')), PROOFREAD_MS);
+        }),
+      ]);
+      return applyFixes(input.lines, out.corrections);
+    } catch (err) {
+      console.warn('[ai] proofread:', err instanceof Error ? err.message : err);
+      return input.lines;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async writeTribute(input: { person: DedicationPerson; count: number } & PhotoNotes): Promise<Tribute[]> {
@@ -658,6 +702,34 @@ export function pickHighlights(raw: string[], lines: string[]): string[] {
   return out;
 }
 
+const scriptOf = (t: string) => (/\p{Script=Devanagari}/u.test(t) ? 'devanagari' : /\p{Script=Arabic}/u.test(t) ? 'arabic' : 'latin');
+
+/** The lines with the proofreader's corrections put in; one that changes the script or the length a lot is a rewrite, not a correction, and is left out. */
+export function applyFixes(lines: string[], corrections: { n: number; text: string }[]): string[] {
+  const out = [...lines];
+  for (const { n, text } of corrections) {
+    const was = lines[n - 1];
+    const now = cleanText(text).replace(/^(?:\d+\. ?)?(?:\((?:male|female|both)\) ?)?/, '');
+    if (!was || !now || scriptOf(now) !== scriptOf(was)) continue;
+    if (now.length > was.length * 1.4 + 4 || now.length < was.length * 0.6 - 4) continue;
+    out[n - 1] = now;
+  }
+  return out;
+}
+
+/** A line whose end is said twice to fill the beat ("… संग है, संग है") says it once. A doubled single word without a comma ("dheere dheere") is Hindi and stays. */
+export function undoubleEnd(line: string): string {
+  const words = line.split(' ');
+  for (let n = Math.min(4, Math.floor((words.length - 1) / 2)); n >= 1; n--) {
+    const first = words.slice(-2 * n, -n);
+    const same = norm(first.join('')) !== '' && norm(first.join('')) === norm(words.slice(-n).join(''));
+    if (!same || (n === 1 && !/[,،]$/u.test(first[0]))) continue;
+    const end = /[।.!?…]+$/u.exec(line)?.[0] ?? '';
+    return words.slice(0, -n).join(' ').replace(/[,،।.!?…]+$/u, '') + end;
+  }
+  return line;
+}
+
 /**
  * The takes worth showing: exactly `input.lines` lines each (a model sometimes splits a line in two, or
  * adds an empty one), no near-duplicates, glossary words and highlights that are really in the take.
@@ -671,7 +743,7 @@ export function pickShayari(
   for (const s of raw) {
     const lines = s.lines
       .flatMap((l) => l.split('\n'))
-      .map((l) => cleanText(l).slice(0, 160))
+      .map((l) => undoubleEnd(cleanText(l)).slice(0, 160))
       .filter(Boolean);
     if (lines.length < input.lines) continue;
     const kept = lines.slice(0, input.lines);

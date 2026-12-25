@@ -1,4 +1,6 @@
-/** Hears Hindi in an idea, so its song is written and sung in Hindi unless the user picks a language. */
+/** Hears the language of an idea, so its song or shayari is written in it unless the user picks a language. */
+import type { ShayariLanguage } from './shayari.ts';
+import type { Language } from './types.ts';
 
 const WORD = /[\p{L}\p{M}]+/gu;
 /** Devanagari, and Urdu script: spoken Hindi is sometimes written down in it. */
@@ -40,4 +42,42 @@ export function isHindi(text: string): boolean {
 /** True when an idea is Hindi typed in English letters only ("mujhe uski yaad aati hai"): its words are written back the same way. */
 export function isRomanHindi(text: string): boolean {
   return isHindi(text) && !SCRIPT.test(text);
+}
+
+/** Everyday English words that Hindi in English letters doesn't use, to tell English from other languages in Latin letters. */
+const ENGLISH = new Set(
+  (
+    'the a an and or but if of in on at to for from with without about after before into over my your his her our their me you he she it we they ' +
+    'i am is are was were be been being have has had do does did will would can could should this that these those what who when where why how ' +
+    'not no all every each some still again always never one first last ago old new write make song poem love miss missing waiting friend friends'
+  ).split(' '),
+);
+
+/** English: only Latin letters, two words or more, and a good part of them everyday English words. */
+function isEnglish(text: string): boolean {
+  const words = text.toLowerCase().match(WORD) ?? [];
+  if (words.length < 2 || words.some((w) => !/^\p{Script=Latin}+$/u.test(w))) return false;
+  return words.filter((w) => ENGLISH.has(w)).length >= words.length * 0.3 && !isHindi(text);
+}
+
+const NAMED = 'hindi|english|urdu|hinglish|punjabi|bengali|tamil|telugu|nepali|spanish|french';
+const ASKED = new RegExp(`(?<!not )\\bin (${NAMED})\\b|\\b(${NAMED}) (?:mein|mai|me|song|gaana|gana|geet|shayari|poem|poetry|lyrics|ghazal)\\b(?! (?:nahi|nahin|mat)\\b)`, 'i');
+
+/**
+ * The language to write an idea's song in: the one it asks for ("a song in Punjabi", "english mein likho"),
+ * else the one it is written in. Null when it can't tell.
+ */
+export function thoughtLanguage(text: string): Language | null {
+  const asked = ASKED.exec(text);
+  if (asked) return (asked[1] ?? asked[2])!.toLowerCase() as Language;
+  if (/(?:अंग्रेज़ी|अंग्रेजी|इंग्लिश) (?:में|गाना|शायरी)/u.test(text)) return 'english';
+  if (isHindi(text)) return 'hindi';
+  return isEnglish(text) ? 'english' : null;
+}
+
+/** The language and letters to write a thought's shayari in: as thoughtLanguage, Hindi in the letters it was typed in. */
+export function thoughtShayariLanguage(text: string): ShayariLanguage {
+  const language = thoughtLanguage(text);
+  if (language === 'english' || language === 'urdu') return language;
+  return language === 'hinglish' || isRomanHindi(text) ? 'roman' : 'hindi';
 }

@@ -7,7 +7,7 @@ import {
   GENRES,
   GHAZAL_GENRES,
   INSTRUMENTS,
-  isHindi,
+  thoughtLanguage,
   LANGUAGES,
   looksLikeLyrics,
   MOODS,
@@ -154,11 +154,11 @@ function replaced(before: string, after: string): boolean {
   return Math.abs(b.length - a.length) > 30 && a.slice(0, 12) !== b.slice(0, 12);
 }
 
-/** A new idea text. The song is in Hindi, unless the user chose the language. Replaced text is read afresh (idea or lyrics). */
+/** A new idea text. The song is in the language of the text (Hindi when it can't tell), unless the user chose one. Replaced text is read afresh (idea or lyrics). */
 export const withThoughts = (f: CreateForm, thoughts: string): Partial<CreateForm> => ({
   thoughts,
   ...(replaced(f.thoughts, thoughts) ? { readAs: "auto" as const } : {}),
-  ...(f.languagePicked ? {} : { language: isHindi(thoughts) ? "hindi" : EMPTY_FORM.language }),
+  ...(f.languagePicked ? {} : { language: thoughtLanguage(thoughts) ?? EMPTY_FORM.language }),
 });
 
 /** A patch the person made: the mood, style or tempo in it are theirs from now on. */

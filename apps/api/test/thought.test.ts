@@ -117,5 +117,6 @@ test('thought: when the key may not use the fast model, the main model reads it'
 test('thought: writing stays on the main model', async () => {
   const { ai, models } = stub([reply({ shayaris: [{ angle: 'a', title: 'आहट', lines: ['एक', 'दो'], glossary: [], highlights: ['एक'] }] })]);
   await ai.suggestShayari({ thoughts: 'x', lines: 2, theme: 'missing', style: 'simple', language: 'hindi', ghazal: false, penName: '', count: 1 });
-  assert.deepEqual(models, ['main-model']);
+  // Written, then proofread.
+  assert.deepEqual(models, ['main-model', 'main-model']);
 });
