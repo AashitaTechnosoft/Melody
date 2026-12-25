@@ -335,7 +335,7 @@ test('provider: duet → ACE-Step WAV → gated split → stored MP3s; old audio
   assert.equal(await text(storage, audio.maleVocal), 'male');
   assert.equal(await text(storage, audio.femaleVocal), 'female');
   for (const u of Object.values(audio)) assert.match(storage.keyForUrl(u!)!, new RegExp(`^songs/${base.id}/[a-z0-9]+-\\w+\\.mp3$`));
-  assert.equal(storage.objects.has(`songs/${base.id}/old-full.mp3`), false, 'previous generation deleted');
+  assert.equal(storage.objects.has(`songs/${base.id}/old-full.mp3`), true, 'the music it had is kept as another tune');
   assert.equal(storage.objects.has('songs/old/keep.mp3'), true, "other songs' files untouched");
 
   const release = gpu.calls.find((c) => c.url.endsWith('/release_task'))!;

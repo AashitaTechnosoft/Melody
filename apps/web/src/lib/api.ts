@@ -38,6 +38,7 @@ import type {
   ShayariText,
   SingChoice,
   Song,
+  SongTune,
   ReadThoughtInput,
   ReadThoughtResult,
   SuggestLyricsInput,
@@ -648,7 +649,13 @@ export const api = {
   saveSongPicture: (id: string, picture: Record<string, unknown> | null) => request<Song>("PUT", `/api/songs/${enc(id)}/picture`, { picture }),
   regenerateSection: (id: string, section: SectionKind, instruction?: string) =>
     request<Song>("POST", `/api/songs/${enc(id)}/regenerate-section`, instruction ? { section, instruction } : { section }),
-  generate: (id: string) => request<GenerateResponse>("POST", `/api/songs/${enc(id)}/generate`),
+  /** `alternative`: after a song's first music, another tune is made in the background (see `songTunes`). */
+  generate: (id: string, opts: { alternative?: boolean } = {}) =>
+    request<GenerateResponse>("POST", `/api/songs/${enc(id)}/generate`, opts.alternative ? { alternative: true } : undefined),
+  /** The song's other tunes, newest first: alternatives and what it played before. */
+  songTunes: (id: string) => request<{ tunes: SongTune[] }>("GET", `/api/songs/${enc(id)}/tunes`).then((r) => r.tunes),
+  /** The song plays that tune from now on; the one it played joins the others. 409 `song_not_ready` for a draft. */
+  useTune: (id: string, tuneId: string) => request<Song>("POST", `/api/songs/${enc(id)}/tunes/${enc(tuneId)}/use`),
   /** The generated stems at another key / speed (rendered on first request, which can take ~20 s). */
   audioVariant: (id: string, transpose: number, tempo: number, signal?: AbortSignal) =>
     request<AudioVariant>("POST", `/api/songs/${enc(id)}/audio/variant`, { transpose, tempo }, { signal }),

@@ -30,6 +30,7 @@ export const keys = {
   styleSamples: "styleSamples",
   song: (id: string) => `song:${id}`,
   takes: "takes",
+  songTunes: (songId: string) => `tunes:song:${songId}`,
   songTakes: (songId: string) => `takes:song:${songId}`,
   take: (id: string) => `take:${id}`,
   plan: "plan",

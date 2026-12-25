@@ -135,6 +135,9 @@ export const SuggestLyricsBodySchema = z.object({
   songId: z.string().regex(/^[\w-]{1,100}$/).nullish(),
 }) satisfies z.ZodType<SuggestLyricsInput>;
 
+/** POST /api/songs/:id/generate: `alternative` makes another tune in the background after a song's first one. */
+export const GenerateSongBodySchema = z.object({ alternative: z.boolean().default(false) });
+
 /** An idea's id, made by the client. Lower case, as Postgres returns it. */
 export const IdeaIdSchema = z.uuid().transform((id) => id.toLowerCase());
 

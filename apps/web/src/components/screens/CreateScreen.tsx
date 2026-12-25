@@ -317,7 +317,7 @@ export function CreateScreen() {
       markSong(song.id);
       done.current = true;
       // The lyrics are already agreed on, so start the music. If that fails, the next page has a button for it.
-      const jobId = await api.generate(song.id).then(
+      const jobId = await api.generate(song.id, { alternative: true }).then(
         (r) => {
           rememberJob(song.id, r.jobId);
           return r.jobId;

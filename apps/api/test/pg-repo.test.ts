@@ -554,3 +554,28 @@ test('dedications: round-trip, upsert, newest first, scoped by user, cascade on 
   await repo.deleteUser(a.id);
   assert.equal((await pool.query('select count(*)::int as n from dedications')).rows[0].n, 0);
 });
+
+test('tunes: one being made per song, newest first, gone with the song', opts, async () => {
+  const u = await repo.createUser({ email: 'tunes@example.test', passwordHash: 'h', displayName: 'T' });
+  const { audio, ...own } = mockSongs[0]!;
+  const song: Song = { ...own, id: 'tunes-song' };
+  await repo.saveSong(u.id, song);
+  const at = (s: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, s)).toISOString();
+  const tune = (s: number, status: 'making' | 'ready') => ({ id: crypto.randomUUID(), songId: song.id, status, data: null, createdAt: at(s), updatedAt: at(s) });
+  const a = tune(1, 'making');
+  assert.ok(await repo.addTune(u.id, a));
+  assert.ok(!(await repo.addTune(u.id, tune(2, 'making'))), 'a second one at the same time');
+  const data = { audio: audio ?? {}, lines: song.lines, bpm: 90, key: song.key, durationMs: 1000, isDuet: false } as never;
+  assert.ok(await repo.updateTune(u.id, { ...a, status: 'ready', data, updatedAt: at(3) }));
+  const b = tune(4, 'ready');
+  assert.ok(await repo.addTune(u.id, b));
+  const list = await repo.listTunes(u.id, song.id);
+  assert.deepEqual(list.map((t) => t.id), [b.id, a.id]);
+  assert.deepEqual(list[1], { ...a, status: 'ready', data: JSON.parse(JSON.stringify(data)), updatedAt: at(3) });
+  assert.deepEqual(await repo.listTunes(GUEST_USER_ID, song.id), []);
+  await repo.deleteTune(u.id, b.id);
+  assert.equal((await repo.listTunes(u.id, song.id)).length, 1);
+  await repo.deleteSong(u.id, song.id);
+  assert.deepEqual(await repo.listTunes(u.id, song.id), []);
+  assert.ok(!(await repo.updateTune(u.id, a)), 'gone');
+});

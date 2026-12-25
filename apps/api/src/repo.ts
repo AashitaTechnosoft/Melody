@@ -159,6 +159,20 @@ export const sessionExpiry = () => new Date(Date.now() + SESSION_DAYS * 86_400_0
  * reads are `getSongById` (mock audio, job runner) and jobs, which carry their own userId.
  * Implementations: MemoryRepo (tests, no DATABASE_URL) and PgRepo (src/db/pg-repo.ts).
  */
+/** What belongs to a tune's music, so a song can go back to it. */
+export type TuneData = Pick<Song, 'lines' | 'bpm' | 'key' | 'durationMs' | 'isDuet' | 'genre' | 'blendGenres' | 'rhythm' | 'light' | 'instruments' | 'ownVoice' | 'styleText'> & { audio: NonNullable<Song['audio']> };
+
+export interface StoredTune {
+  id: string;
+  songId: string;
+  status: 'making' | 'ready' | 'failed';
+  /** Null unless ready. */
+  data: TuneData | null;
+  createdAt: string;
+  /** While it is made: when its server last said so. */
+  updatedAt: string;
+}
+
 export interface Repo {
   getUser(id: string): Promise<User | undefined>;
   getUserByEmail(email: string): Promise<UserWithSecret | undefined>;
@@ -283,6 +297,14 @@ export interface Repo {
   setShayariArchived(userId: string, id: string, archived: boolean): Promise<Shayari | undefined>;
 
   /** Newest change first. */
+  /** A song's other tunes (tunes.ts), newest first. */
+  listTunes(userId: string, songId: string): Promise<StoredTune[]>;
+  /** False when the song is gone, or has one being made and this is another. */
+  addTune(userId: string, tune: StoredTune): Promise<boolean>;
+  /** Its status, data and updatedAt; false when it is gone. */
+  updateTune(userId: string, tune: StoredTune): Promise<boolean>;
+  deleteTune(userId: string, id: string): Promise<void>;
+
   listDedications(userId: string): Promise<Dedication[]>;
   getDedication(userId: string, id: string): Promise<Dedication | undefined>;
   /** Creates or replaces it, as given (createdAt and updatedAt included). */
@@ -378,6 +400,8 @@ export class MemoryRepo implements Repo {
   private ideas = new Map<string, Map<string, Idea>>();
   private shayari = new Map<string, Map<string, Shayari>>();
   private dedications = new Map<string, Map<string, Dedication>>();
+  /** Newest last. */
+  private tunes: { userId: string; tune: StoredTune }[] = [];
   private generations = new Map<string, Map<string, Generation>>();
   private exercises = new Map<string, { userId: string; date: string; ex: Exercise }[]>();
   private jobs = new Map<string, Job>();
@@ -539,6 +563,7 @@ export class MemoryRepo implements Repo {
     this.ideas.delete(userId);
     this.shayari.delete(userId);
     this.dedications.delete(userId);
+    this.tunes = this.tunes.filter((t) => t.userId !== userId);
     this.generations.delete(userId);
     this.exercises.delete(userId);
     for (const [k, p] of this.push) if (p.userId === userId) this.push.delete(k);
@@ -691,6 +716,7 @@ export class MemoryRepo implements Repo {
     const r = this.songs.get(id);
     if (!r || r.userId !== userId) return false;
     this.songs.delete(id);
+    this.tunes = this.tunes.filter((t) => t.tune.songId !== id);
     for (const [k, t] of this.takes) if (t.take.songId === id) this.takes.delete(k);
     for (const [k, j] of this.jobs) if (j.songId === id) this.jobs.delete(k);
     for (const e of this.creditEvents) if (e.songId === id) e.songId = null;
@@ -777,6 +803,25 @@ export class MemoryRepo implements Repo {
     if (!s) return undefined;
     s.archived = archived;
     return clone(withShayariDefaults(s));
+  }
+
+  async listTunes(userId: string, songId: string) {
+    return this.tunes.filter((t) => t.userId === userId && t.tune.songId === songId).map((t) => clone(t.tune)).reverse();
+  }
+  async addTune(userId: string, tune: StoredTune) {
+    if (this.songs.get(tune.songId)?.userId !== userId) return false;
+    if (tune.status === 'making' && this.tunes.some((t) => t.tune.songId === tune.songId && t.tune.status === 'making')) return false;
+    this.tunes.push({ userId, tune: clone(tune) });
+    return true;
+  }
+  async updateTune(userId: string, tune: StoredTune) {
+    const t = this.tunes.find((x) => x.userId === userId && x.tune.id === tune.id);
+    if (!t) return false;
+    t.tune = clone(tune);
+    return true;
+  }
+  async deleteTune(userId: string, id: string) {
+    this.tunes = this.tunes.filter((t) => t.userId !== userId || t.tune.id !== id);
   }
 
   async listDedications(userId: string) {

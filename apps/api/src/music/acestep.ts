@@ -705,13 +705,7 @@ export class AceStepMusicProvider implements MusicProvider {
       throw err;
     }
 
-    // Best-effort: drop the previous generation's files.
-    for (const old of Object.values(song.audio ?? {})) {
-      const key = old ? this.storage.keyForUrl(old) : undefined;
-      if (!key?.startsWith(prefix) || newKeys.has(key)) continue;
-      await this.storage.delete(key).catch((err) => console.warn(`[acestep] could not delete ${key}:`, err instanceof Error ? err.message : err));
-    }
-    await this.variants?.deleteAll(song.id);
+    // The previous music stays: the song keeps it as another tune (tunes.ts), which also deletes it one day.
     console.log(`[acestep] ${song.id}: made in ${Math.round((Date.now() - started) / 1000)} s.`);
     const lines = timed ?? (song.audio ? planned : undefined);
     return lines ? { audio, lines } : { audio };

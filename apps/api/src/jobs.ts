@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type { LyricLine, Song } from './shared.ts';
+import type { Song } from './shared.ts';
 import { ActiveJobError, JobFinishedError } from './repo.ts';
 import type { Repo } from './repo.ts';
 import type { GenerationProgress, GenerationStep, MusicProvider } from './music/provider.ts';
 import { messages } from './notify.ts';
+import { SongTunes, withTimes } from './tunes.ts';
 import type { Notifier, PushMessage } from './notify.ts';
 
 export type JobStatus = 'queued' | 'running' | 'done' | 'failed';
@@ -48,16 +49,6 @@ export interface ImportOutcome {
  */
 export type ImportTask = (onProgress: (p: GenerationProgress) => Promise<void>) => Promise<ImportOutcome>;
 
-/** `lines` with the times, notes and word times of the same lines in `timed` (a line edited meanwhile keeps its own). */
-function withTimes(lines: LyricLine[], timed: LyricLine[] = []): LyricLine[] {
-  return lines.map((line) => {
-    const t = timed.find((x) => x.id === line.id && x.text === line.text);
-    if (!t) return line;
-    // Word times belong to the audio they were measured on: none from the new audio means none at all.
-    const { words: _old, ...l } = line;
-    return { ...l, startMs: t.startMs, endMs: t.endMs, notes: t.notes, ...(t.words ? { words: t.words } : {}) };
-  });
-}
 const STUCK_MESSAGE = 'Making the music took too long. Please try again.';
 
 /** A running job is saved this often, so a quiet one is known to have died with its server. */
@@ -70,6 +61,8 @@ const active = (job: Job) => job.status === 'queued' || job.status === 'running'
 export class JobRunner {
   /** Jobs this process is running, each with its chain of saves (a newer save never lands before an older one). */
   private saves = new Map<string, Promise<unknown>>();
+  /** The songs' other tunes: what is kept when music is made again, and alternatives. */
+  readonly tunes: SongTunes;
 
   constructor(
     private repo: Repo,
@@ -82,7 +75,9 @@ export class JobRunner {
     private notifier?: Notifier,
     /** Clock and heartbeat timings (tests shorten them). */
     private opts: { now?: () => number; staleMs?: number; beatMs?: number } = {},
-  ) {}
+  ) {
+    this.tunes = new SongTunes(repo, provider, background, opts);
+  }
 
   /** Best effort: a message that can't be sent never changes how the job ended. */
   private async tell(userId: string, message: PushMessage) {
@@ -188,8 +183,11 @@ export class JobRunner {
     }
   }
 
-  /** Starts generation for a song (or returns the job already running for it). */
-  async startGeneration(userId: string, song: Song): Promise<{ job: Job; existing: boolean }> {
+  /**
+   * Starts generation for a song (or returns the job already running for it). `alternative`: once the song has
+   * its first music, another tune is made in the background.
+   */
+  async startGeneration(userId: string, song: Song, { alternative = false } = {}): Promise<{ job: Job; existing: boolean }> {
     if (this.staleAfterMs !== undefined) {
       // Whatever the song's status: a job can also die after its song was saved as ready.
       await this.repo.recoverStuckSong(song.id, this.staleAfterMs, STUCK_MESSAGE);
@@ -219,7 +217,7 @@ export class JobRunner {
       throw err;
     }
     await this.repo.saveSong(userId, { ...song, status: 'generating' });
-    this.background(this.tracked(job, () => this.run(job, song)));
+    this.background(this.tracked(job, () => this.run(job, song, alternative)));
     return { job, existing: false };
   }
 
@@ -294,7 +292,7 @@ export class JobRunner {
     return failed;
   }
 
-  private async run(job: Job, song: Song) {
+  private async run(job: Job, song: Song, alternative: boolean) {
     let saved = false;
     try {
       await this.update(job, { status: 'running' });
@@ -308,9 +306,12 @@ export class JobRunner {
       // Re-read: the song may have been edited while generating; keep the latest fields.
       const latest = await this.repo.getSong(job.userId, song.id);
       if (!latest) return; // deleted while generating (its job row went with it)
-      await this.repo.saveSong(job.userId, { ...latest, status: 'ready', audio, lines: withTimes(latest.lines, lines) });
+      await this.tunes.keep(job.userId, latest);
+      const made = await this.repo.saveSong(job.userId, { ...latest, status: 'ready', audio, lines: withTimes(latest.lines, lines) });
       saved = true;
       await this.update(job, { status: 'done', step: 'done', progress: 100 });
+      if (alternative && !song.audio && !song.ownVoice) this.tunes.start(job.userId, made);
+      else await this.tunes.prune(job.userId, song.id).catch((err) => console.warn('[tunes]', err instanceof Error ? err.message : err));
       await this.tell(job.userId, messages.songReady(latest));
     } catch (err) {
       if (err instanceof JobFinishedError) return; // given up as stuck: the song may have a newer job by now

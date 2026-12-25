@@ -4,7 +4,7 @@ import type { Job } from '../jobs.ts';
 import { ActiveJobError, checkIdeaSave, EmailTakenError, GUEST_USER_ID, JobFinishedError, MAX_PUSH_SUBSCRIPTIONS, practiceDay, sessionExpiry, streakOf, withShayariDefaults } from '../repo.ts';
 import { countUse } from './usage.ts';
 import { sameHash } from '../auth.ts';
-import type { AuthChallenge, DraftSongResult, GenerationQuery, NewAccount, Passkey, PushSubscriptionRecord, Repo, SaveIdeaResult, StoredPhotoVideo, StoredTake, StoredToolRun, User, UserWithSecret } from '../repo.ts';
+import type { AuthChallenge, DraftSongResult, GenerationQuery, NewAccount, Passkey, PushSubscriptionRecord, Repo, SaveIdeaResult, StoredPhotoVideo, StoredTake, StoredToolRun, StoredTune, User, UserWithSecret } from '../repo.ts';
 import { effectiveCredits, OutOfCreditsError, songCost } from '../billing.ts';
 
 // Return `date` columns as 'YYYY-MM-DD' strings instead of local-midnight Date objects.
@@ -816,6 +816,36 @@ export class PgRepo implements Repo {
   }
 
   // ---------- dedications ----------
+
+  async listTunes(userId: string, songId: string): Promise<StoredTune[]> {
+    const { rows } = await this.pool.query('select * from song_tunes where user_id = $1 and song_id = $2 order by created_at desc, id', [userId, songId]);
+    return rows.map((r) => ({ id: r.id, songId: r.song_id, status: r.status, data: r.data, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at) }));
+  }
+
+  async addTune(userId: string, t: StoredTune) {
+    const { rowCount } = await this.pool.query(
+      `insert into song_tunes (id, user_id, song_id, status, data, created_at, updated_at)
+       select $1, s.user_id, s.id, $4, $5, $6, $7 from songs s where s.id = $3 and s.user_id = $2
+       on conflict (song_id) where status = 'making' do nothing`,
+      [t.id, userId, t.songId, t.status, t.data && JSON.stringify(t.data), t.createdAt, t.updatedAt],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
+  async updateTune(userId: string, t: StoredTune) {
+    const { rowCount } = await this.pool.query('update song_tunes set status = $3, data = $4, updated_at = $5 where user_id = $1 and id = $2', [
+      userId,
+      t.id,
+      t.status,
+      t.data && JSON.stringify(t.data),
+      t.updatedAt,
+    ]);
+    return (rowCount ?? 0) > 0;
+  }
+
+  async deleteTune(userId: string, id: string) {
+    await this.pool.query('delete from song_tunes where user_id = $1 and id = $2', [userId, id]);
+  }
 
   async listDedications(userId: string) {
     const { rows } = await this.pool.query('select * from dedications where user_id = $1 order by updated_at desc', [userId]);

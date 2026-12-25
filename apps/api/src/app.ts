@@ -87,6 +87,7 @@ import {
   SongPicturesBodySchema,
   SongPictureBodySchema,
   ReadThoughtBodySchema,
+  GenerateSongBodySchema,
   SuggestLyricsBodySchema,
   TidyLyricsBodySchema,
   UpdateSongBodySchema,
@@ -295,6 +296,7 @@ export function createApp(deps: AppDeps) {
   const audioMb = Math.round((maxAudioBytes / 1024 / 1024) * 10) / 10;
   const maxToolBytes = deps.maxToolBytes ?? DEFAULT_MAX_TOOL_BYTES;
   const now = deps.now ?? (() => new Date());
+  jobs.tunes.storage = storage;
   const accounts = new Accounts({ repo, storage, stemVariants: deps.stemVariants, tools: deps.tools });
   const app = new Hono<Env>();
 
@@ -1149,8 +1151,9 @@ export function createApp(deps: AppDeps) {
   app.delete('/api/songs/:id', async (c) => {
     const song = await repo.getSong(uid(c), c.req.param('id'));
     const takes = await repo.listTakes(uid(c), { songId: c.req.param('id') });
+    const tunes = await repo.listTunes(uid(c), c.req.param('id'));
     if (!song || !(await repo.deleteSong(uid(c), c.req.param('id')))) throw notFound('Song', c.req.param('id'));
-    await accounts.deleteSongFiles(song, takes);
+    await accounts.deleteSongFiles(song, takes, tunes);
     await deleteSongPhotoFiles(c, song);
     return c.body(null, 204);
   });
@@ -1203,6 +1206,7 @@ export function createApp(deps: AppDeps) {
     const outdated = lyricsChanged || bpmChanged || (patch.isDuet !== undefined && patch.isDuet !== song.isDuet);
     if (outdated) next = relayoutSong(next);
     if (song.status === 'ready' && outdated) {
+      await jobs.tunes.keep(uid(c), song);
       next = { ...next, status: 'draft' };
       delete next.audio;
     }
@@ -1353,6 +1357,7 @@ export function createApp(deps: AppDeps) {
     const raw = song.lines.map(({ section: s, text, part }) => ({ section: s, text, part }));
     raw.splice(start, block.length, ...fresh.map((l) => ({ ...l, section })));
     const next: Song = { ...song, lines: buildLines(song.id, raw, song.bpm), status: 'draft' };
+    await jobs.tunes.keep(uid(c), song);
     delete next.audio;
     return c.json(await repo.saveSong(uid(c), relayoutSong(next)));
   });
@@ -1369,8 +1374,23 @@ export function createApp(deps: AppDeps) {
     if (deps.musicReady === false) {
       throw new HttpError(503, 'music_not_configured', 'Music making is not set up on this server yet. Your lyrics are saved, so you can create the music later.');
     }
-    const { job, existing } = await jobs.startGeneration(uid(c), song);
+    // The body is optional: older clients send none.
+    const { alternative } = GenerateSongBodySchema.parse((await c.req.json().catch(() => null)) ?? {});
+    const { job, existing } = await jobs.startGeneration(uid(c), song, { alternative });
     return c.json({ jobId: job.id, status: job.status, existing }, 202);
+  });
+
+  // Other tunes of a song: an alternative made in the background, and the music it played before.
+  app.get('/api/songs/:id/tunes', async (c) => c.json({ tunes: await jobs.tunes.list(uid(c), await getSongOr404(c, c.req.param('id'))) }));
+
+  // The song plays that tune from now on; the one it played is kept among the others.
+  app.post('/api/songs/:id/tunes/:tuneId/use', async (c) => {
+    const song = await getSongOr404(c, c.req.param('id'));
+    // A draft has newer words than its tunes: they would be lost.
+    if (song.status !== 'ready' || song.source === 'catalog') throw new HttpError(409, 'song_not_ready', 'You can switch the tune once the song is ready.');
+    const saved = await jobs.tunes.use(uid(c), song, c.req.param('tuneId'));
+    if (!saved) throw notFound('Tune', c.req.param('tuneId'));
+    return c.json(saved);
   });
 
   // ---------- ideas (what people write on the Create screen) ----------

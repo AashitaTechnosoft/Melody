@@ -608,12 +608,7 @@ export class LyriaMusicProvider implements MusicProvider {
       throw err;
     }
 
-    for (const old of Object.values(song.audio ?? {})) {
-      const key = old ? this.storage.keyForUrl(old) : undefined;
-      if (!key?.startsWith(prefix) || newKeys.has(key)) continue;
-      await this.storage.delete(key).catch((err) => console.warn(`[lyria] could not delete ${key}:`, err instanceof Error ? err.message : err));
-    }
-    await this.variants?.deleteAll(song.id);
+    // The previous music stays: the song keeps it as another tune (tunes.ts), which also deletes it one day.
     const lines = timed ?? (song.audio ? planned : undefined);
     return lines ? { audio, lines } : { audio };
   }

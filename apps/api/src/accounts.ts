@@ -5,7 +5,7 @@
  * Device guests (POST /api/auth/guest) unseen for GUEST_KEEP_DAYS are deleted this way.
  */
 import type { Song } from './shared.ts';
-import type { Repo, StoredTake } from './repo.ts';
+import type { Repo, StoredTake, StoredTune } from './repo.ts';
 import type { AudioStorage } from './storage/storage.ts';
 import type { StemVariants } from './music/variants.ts';
 import type { ToolRunner } from './tools/runner.ts';
@@ -26,21 +26,22 @@ export class Accounts {
   constructor(private deps: AccountsDeps) {}
 
   /**
-   * The stored audio of a song and of its takes: generated audio under songs/<id>/, take
+   * The stored audio of a song and of its takes: generated audio under songs/<id>/ (its
+   * other tunes' too), take
    * recordings uploaded through /api/takes/:id/audio and key / tempo variants. Other URLs (demo
    * audio, someone else's recording a take points at) are left alone. `strict`: a storage error
    * throws instead of being logged.
    */
-  async deleteSongFiles(song: Song, takes: StoredTake[], strict = false) {
+  async deleteSongFiles(song: Song, takes: StoredTake[], tunes: StoredTune[], strict = false) {
     await this.deleteUrls(takes.flatMap((t) => (this.owns(t.audioUrl, `takes/${t.id}-`) ? [t.audioUrl] : [])), strict);
-    await this.deleteUrls(Object.values(song.audio ?? {}).filter((u): u is string => this.owns(u, songAudioPrefix(song.id))), strict);
+    await this.deleteUrls([song.audio, ...tunes.map((t) => t.data?.audio)].flatMap((a) => Object.values(a ?? {})).filter((u): u is string => this.owns(u, songAudioPrefix(song.id))), strict);
     await this.deps.stemVariants?.deleteAll(song.id);
   }
 
   /** The user, their rows and their stored audio. */
   async deleteUser(userId: string) {
     const { repo } = this.deps;
-    for (const song of await repo.listSongs(userId)) await this.deleteSongFiles(song, [], true);
+    for (const song of await repo.listSongs(userId)) await this.deleteSongFiles(song, [], await repo.listTunes(userId, song.id), true);
     const takes = await repo.listTakes(userId);
     await this.deleteUrls(takes.flatMap((t) => (this.owns(t.audioUrl, `takes/${t.id}-`) ? [t.audioUrl] : [])), true);
     if (this.deps.tools) for (const run of await repo.listToolRuns(userId, 100_000)) await this.deps.tools.remove(userId, run.id);

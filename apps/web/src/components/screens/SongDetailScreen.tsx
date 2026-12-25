@@ -17,6 +17,7 @@ import { ListGroup, OwnVoiceBadge, StatusBadge, TakeRow } from "@/components/son
 import { LyricPicture } from "@/components/songs/LyricPicture";
 import { SongLyrics } from "@/components/songs/SongLyrics";
 import { backgroundOf, BackgroundPicker, PhotoBackdrop } from "@/components/songs/SongPhotos";
+import { OtherTunes } from "@/components/songs/OtherTunes";
 import { MadeFromSong, NextSteps, SongPlayer, useWide } from "@/components/songs/SongNext";
 import { EmptyCard } from "@/components/songs/EmptyCard";
 import { CreateArt } from "@/components/site/art";
@@ -134,6 +135,8 @@ function Detail({ song }: { song: Song }) {
             </LinkButton>
           </div>
         )}
+
+        {ready && !catalog && <OtherTunes song={song} onPlay={() => audio?.pause()} />}
 
         {ready && !catalog && <MadeFromSong song={song} />}
 

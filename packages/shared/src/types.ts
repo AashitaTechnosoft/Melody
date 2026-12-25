@@ -262,6 +262,19 @@ export interface Song {
   };
 }
 
+/** Another tune of a song (GET /api/songs/:id/tunes): music made for it that it doesn't play now. */
+export interface SongTune {
+  id: string;
+  /** `making`: not there yet, ask again in a while. */
+  status: 'making' | 'ready';
+  createdAt: string;
+  /** Once ready. */
+  durationMs?: number;
+  audio?: Song['audio'];
+  /** It sings other words than the song has now (the lyrics were changed since). Using it brings its words back. */
+  otherLyrics?: boolean;
+}
+
 export interface CreateSongInput {
   thoughts: string;
   /** What the thought was understood as (POST /api/thought/read). Absent: none. */
