@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Feather, Loader2, Music } from "lucide-react";
-import { lyricsPlainText, tidyLyrics, type TidyLyricsResult } from "@songmate/shared";
+import { AVOID_MAX, lyricsPlainText, tidyLyrics, type TidyLyricsResult } from "@songmate/shared";
 import { api, errorMessage, isApiError, isOutOfCredits } from "@/lib/api";
 import { createDraft, creditsResetLabel, keys, useAccount, useHasVoiceRecording } from "@/lib/data";
 import { newId } from "@/lib/ideas";
@@ -44,14 +44,13 @@ import {
   type LyricsSource,
   type Suggestion,
 } from "@/components/create/useCreateForm";
+import { SPARES_UNTIL, useSpare } from "@/components/create/useSpare";
 import { PromptLayout, PromptPanel } from "@/components/history/PromptView";
 import { rememberJob } from "@/components/songs/generation";
 import { Button, EmptyState, Notice, cx } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 import { lyricsTooLongText } from "@/lib/songs";
 import { readingOf } from "@/lib/thought";
-
-const SUGGESTIONS = 2;
 
 /** Shown while the AI writes: lines appearing under the idea, how long it takes, and a running clock so it doesn't look stuck. */
 function Writing({ idea }: { idea: string }) {
@@ -66,7 +65,7 @@ function Writing({ idea }: { idea: string }) {
     <div className="flex flex-col items-center gap-8 py-12 text-center sm:py-16">
       <WritingArt idea={idea.trim().slice(0, 60)} />
       <div role="status">
-        <p className="text-2xl leading-tight font-bold tracking-[-0.03em]">{t("writingTitle", { count: SUGGESTIONS })}</p>
+        <p className="text-2xl leading-tight font-bold tracking-[-0.03em]">{t("writingTitle")}</p>
         <p className="mt-2 text-[15px] text-muted">{t("writingSub")}</p>
       </div>
       <p className="-mt-4 text-[13px] text-muted tabular-nums" aria-hidden>
@@ -155,6 +154,21 @@ export function CreateScreen() {
     title.current?.focus({ preventScroll: true });
   }, [form.step]);
 
+  // The next lyrics are written while the first are read. They follow the form as it is now, like "Write for me".
+  const askable = canSuggest(form) && readsAs(form) === "thought";
+  const spare = useSpare<Suggestion>({
+    from: askable ? suggestKey(form) : null,
+    ahead: form.step === "pick" && !asking && !!form.suggestions?.length && form.suggestions.length < SPARES_UNTIL,
+    count: form.suggestions?.length ?? 0,
+    make: async (signal) => {
+      const f = currentForm();
+      const avoid = [...f.older].reverse().concat(f.suggestions ?? []).map((s) => ({ title: s.lyrics.title, lines: s.lyrics.lines.map((l) => l.text) }));
+      const { suggestions, generationId } = await api.suggestLyrics({ ...suggestBody(f), count: 1, avoid: avoid.slice(-AVOID_MAX) }, signal);
+      return { id: newId(), lyrics: suggestions[0], edited: false, generationId };
+    },
+    show: (s) => setForm((f) => ({ ...f, suggestions: [...(f.suggestions ?? []), s], askedFor: suggestKey(f), shown: s.id })),
+  });
+
   function stopAsking() {
     ask.current?.abort();
     ask.current = null;
@@ -172,7 +186,7 @@ export function CreateScreen() {
     setAskError(null);
     patch({ step: "pick" });
     try {
-      const { suggestions: list, generationId } = await api.suggestLyrics({ ...suggestBody(f), count: SUGGESTIONS }, ctrl.signal);
+      const { suggestions: list, generationId } = await api.suggestLyrics({ ...suggestBody(f), count: 1 }, ctrl.signal);
       if (ask.current !== ctrl) return;
       const fresh: Suggestion[] = list.map((lyrics) => ({ id: newId(), lyrics, edited: false, generationId }));
       setForm((f) => {
@@ -365,6 +379,7 @@ export function CreateScreen() {
         ) : ready ? (
           <PromptLayout prompt={<PromptPanel kind="lyrics" prompt={prompt} onEdit={back} />}>
             {askError != null && <InlineError className="mb-4" error={askError} onRetry={refused ? undefined : suggest} />}
+            {spare.error != null && <InlineError className="mb-4" error={spare.error} onRetry={spare.another} />}
             <SuggestionPicker list={list} value={shown} isDuet={form.isDuet} onChange={(id) => patch({ shown: id })} />
             <EarlierLyrics list={form.older} isDuet={form.isDuet} onPick={bringBack} />
             <ActionBar>
@@ -375,8 +390,8 @@ export function CreateScreen() {
                 <Button variant="ghost" className="px-3.5!" onClick={() => edit(shown)}>
                   {t("edit")}
                 </Button>
-                <Button variant="ghost" className="px-3.5!" onClick={() => void suggest()}>
-                  {t("newIdeas")}
+                <Button variant="ghost" className="px-3.5!" disabled={!askable || spare.waiting} aria-busy={spare.waiting} onClick={spare.another}>
+                  {spare.waiting && <Loader2 className="size-4 animate-spin" aria-hidden />} {t("another")}
                 </Button>
                 <Button variant="ghost" className="px-3.5!" onClick={() => edit("own")}>
                   {t("writeOwn")}

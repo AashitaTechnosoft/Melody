@@ -10,6 +10,7 @@
  * - a pen name (takhallus), when given, is woven into the last couplet (the maqta).
  */
 import type { ThoughtReading } from './thought.ts';
+import type { AlreadyWritten } from './types.ts';
 import type { Language } from './types.ts';
 
 export const SHAYARI_LENGTHS = [2, 4, 6, 8] as const;
@@ -139,8 +140,10 @@ export interface SuggestShayariInput {
   ghazal: boolean;
   /** Woven into the last couplet, as poets do with their takhallus. Empty: none. */
   penName: string;
-  /** How many different takes, 1–4 (3 if left out). */
+  /** How many different takes, 1–4 (1 if left out). */
   count?: number;
+  /** What the person already has from this thought, newest last. Not used with `change`. */
+  avoid?: AlreadyWritten[];
   /** The person's photos (POST /api/photos): what the AI saw in them is added to the thoughts. */
   photoIds?: string[];
   /** What the thought was understood as (POST /api/thought/read), so the shayari says what the person means. */

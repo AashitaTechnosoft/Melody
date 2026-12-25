@@ -31,8 +31,11 @@ test('suggest writes the asked number of takes, each with the asked number of li
     assert.ok(s.title);
     assert.equal(s.glossary.length, 1);
   }
-  // Three takes when no count is given.
-  assert.equal((await call('POST', '/api/shayari/suggest', ask)).json.suggestions.length, 3);
+  // One take when no count is given; the next is another one.
+  const [one, ...more] = (await call('POST', '/api/shayari/suggest', ask)).json.suggestions;
+  assert.equal(more.length, 0);
+  const [next] = (await call('POST', '/api/shayari/suggest', { ...ask, avoid: [{ title: one.title, lines: one.lines }] })).json.suggestions;
+  assert.notEqual(next.title, one.title);
 });
 
 test('suggest checks what it is asked', async () => {
@@ -110,6 +113,7 @@ test('pickShayari keeps exact line counts, drops repeats and glossary words not 
   );
   assert.deepEqual(takes[0], { title: 'Ek', lines: ['a line one', 'a line two', 'a line three', 'a line four'], glossary: [{ word: 'four', meaning: 'char' }], highlights: [] });
   assert.deepEqual(takes[1].lines, ['x1', 'x2', 'x3', 'x4']);
+  assert.throws(() => pickShayari([{ title: 'A', lines: ['one', 'two'], glossary: [] }], { lines: 2, count: 1, avoid: [{ title: 'B', lines: ['One', 'old'] }] }), /only 0 of 1/);
   assert.throws(() => pickShayari([{ title: 'A', lines: ['one'], glossary: [] }], { lines: 2, count: 1 }), /only 0 of 1/);
 });
 
@@ -126,6 +130,11 @@ test('the prompt asks for ghazal form and the pen name only when they apply', ()
 test('shayariAsText breaks couplets apart and signs with the pen name', () => {
   assert.equal(shayariAsText({ title: 'T', lines: ['1', '2', '3', '4'], penName: 'K' }, true), 'T\n\n1\n2\n\n3\n4\n\n— K');
   assert.equal(shayariAsText({ title: 'T', lines: ['1', '2'] }), '1\n2');
+});
+
+test('scholarly marks are taken off Latin letters, other scripts stay', () => {
+  const [s] = pickShayari([{ title: 'Café', lines: ['Kamre mein muṛā sa kambal', 'क़लम की ज़ुबाँ'], glossary: [] }], { lines: 2, count: 1 });
+  assert.deepEqual([s.title, ...s.lines], ['Café', 'Kamre mein mura sa kambal', 'क़लम की ज़ुबाँ']);
 });
 
 test('pickShayari keeps only highlights found in the take', () => {

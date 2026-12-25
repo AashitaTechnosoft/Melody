@@ -139,6 +139,12 @@ export interface SongLyrics {
   lines: LyricDraftLine[];
 }
 
+/** Something already written for this thought (a song's lyrics or a shayari): the next one is to be truly different. */
+export interface AlreadyWritten {
+  title: string;
+  lines: string[];
+}
+
 /** POST /api/songs/suggest body. Returns `SuggestLyricsResult`. */
 export interface SuggestLyricsInput {
   thoughts: string;
@@ -148,8 +154,10 @@ export interface SuggestLyricsInput {
   blendGenres?: Genre[];
   language: Language;
   isDuet: boolean;
-  /** 4 or 5; defaults to 4. */
+  /** How many different songs, 1–5; defaults to 1. */
   count?: number;
+  /** What the person already has from this thought, newest last. */
+  avoid?: AlreadyWritten[];
   /** The person's photos (POST /api/photos): what the AI saw in them is added to the thoughts. */
   photoIds?: string[];
   /** What the thought was understood as (POST /api/thought/read), so the songs say what the person means. */
@@ -157,7 +165,7 @@ export interface SuggestLyricsInput {
 }
 
 export interface SuggestLyricsResult {
-  /** 2–5 different takes on the thought. */
+  /** `count` different takes on the thought. */
   suggestions: SongLyrics[];
   /** This suggestion in the history (GET /api/history); null for the old shared guest account. */
   generationId: string | null;

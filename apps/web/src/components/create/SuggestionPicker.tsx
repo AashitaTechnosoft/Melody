@@ -42,7 +42,10 @@ export function SuggestionPicker({ list, value, isDuet, onChange }: { list: Sugg
         role="radiogroup"
         aria-label={t("lyricSuggestions")}
         onScroll={onScroll}
-        className="scrollbar-none relative -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-smooth px-[7%] py-1 sm:mx-0 sm:grid sm:grid-cols-2 sm:gap-4 sm:overflow-visible sm:p-0"
+        className={cx(
+          "scrollbar-none relative -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-smooth px-[7%] py-1 sm:mx-0 sm:grid sm:gap-4 sm:overflow-visible sm:p-0",
+          list.length > 1 && "sm:grid-cols-2",
+        )}
       >
         {list.map((s) => (
           <label
@@ -59,7 +62,7 @@ export function SuggestionPicker({ list, value, isDuet, onChange }: { list: Sugg
         ))}
       </div>
       <div className="mt-3 flex justify-center gap-1.5 sm:hidden" aria-hidden>
-        {list.map((s) => (
+        {list.length > 1 && list.map((s) => (
           <span key={s.id} className={cx("h-[7px] rounded-full transition-all duration-200", s.id === value ? "w-[18px] bg-accent" : "w-[7px] bg-line-strong")} />
         ))}
       </div>

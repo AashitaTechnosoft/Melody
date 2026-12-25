@@ -57,3 +57,6 @@ export interface ReadThoughtResult {
 
 /** Bounds on a reading sent back with a suggest request (the client holds it between screens). */
 export const THOUGHT_READING_LIMITS = { text: 300, meanings: 6 } as const;
+
+/** The most of `AlreadyWritten` a suggest request takes: the newest ones. */
+export const AVOID_MAX = 8;

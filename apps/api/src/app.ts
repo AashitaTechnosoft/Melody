@@ -1080,7 +1080,7 @@ export function createApp(deps: AppDeps) {
     return c.json({ reading: await ai.readThought(thoughts, uiLanguage) } satisfies ReadThoughtResult);
   });
 
-  // 2–5 lyric suggestions for a thought. Free: only creating the song costs a credit.
+  // Lyrics for a thought: one at a time from the app, up to 5. Free: only creating the song costs a credit.
   app.post('/api/songs/suggest', async (c) => {
     const input = await body(c, SuggestLyricsBodySchema);
     const { songId, ...ask } = input;

@@ -2,7 +2,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { GENRES, MOODS, PHOTO_LIMITS, SHAYARI_STYLES, SHAYARI_THEMES, SPEAKER_GENDERS, THOUGHT_ASKS, THOUGHT_READING_LIMITS, THOUGHT_TEMPOS } from '../shared.ts';
 import { DEDICATION_INPUT_LIMITS, DEDICATION_LIMITS, occasionGreeting } from '../shared.ts';
-import type { CreateSongInput, DedicationPerson, Exercise, WriteFromPhotosInput, LyricLine, Part, SectionKind, ShayariText, Song, SongLyrics, SuggestLyricsInput, SuggestShayariInput, Take, TakeScore, ThoughtReading, Tribute, VoiceKind, VoiceProfile } from '../shared.ts';
+import type { AlreadyWritten, CreateSongInput, DedicationPerson, Exercise, WriteFromPhotosInput, LyricLine, Part, SectionKind, ShayariText, Song, SongLyrics, SuggestLyricsInput, SuggestShayariInput, Take, TakeScore, ThoughtReading, Tribute, VoiceKind, VoiceProfile } from '../shared.ts';
 import { HttpError } from '../errors.ts';
 import { PartSchema, SectionKindSchema } from '../schemas.ts';
 import { notesFor, rulePlan } from '../coach.ts';
@@ -371,8 +371,10 @@ export function cleanIdea(t: string, max: number = PHOTO_LIMITS.ideaMax): string
 
 const KEY_RE = /^([A-G](?:#|b)?) (major|minor)$/;
 
+/** One line, with scholarly marks taken off Latin letters ("muṛā" → "mura"): nobody types Hindi that way. "é" and "ñ" stay. */
 function cleanText(t: string): string {
-  return t.replace(/\s+/g, ' ').trim().slice(0, 200);
+  const plain = t.replace(/[\u0100-\u024f\u1e00-\u1eff]/g, (c) => c.normalize('NFD').replace(/[\u0304\u0307\u0323]/g, '').normalize('NFC'));
+  return plain.replace(/\s+/g, ' ').trim().slice(0, 200);
 }
 
 export class LiveAi implements AiService {
@@ -433,7 +435,7 @@ export class LiveAi implements AiService {
       // Under the SDK's non-streaming limit (~21k); 5 short songs plus thinking fit easily.
       maxTokens: 20000,
     });
-    const seen = new Set<string>();
+    const seen = writtenKeys(input.avoid);
     const takes: SongLyrics[] = [];
     for (const s of out.suggestions) {
       const lines = s.lines
@@ -475,7 +477,7 @@ export class LiveAi implements AiService {
       effort: 'low',
       maxTokens: 12000,
     });
-    const takes = pickShayari(out.shayaris, input);
+    const takes = pickShayari(out.shayaris, input.change ? { ...input, avoid: undefined } : input);
     if (input.language === 'english') return takes;
     const fixed = await Promise.all(takes.map(async (t) => ({ ...t, lines: await this.proofread({ ...input, lines: t.lines }) })));
     // Again, so the glossary and highlights are still words of the corrected lines.
@@ -730,15 +732,20 @@ export function undoubleEnd(line: string): string {
   return line;
 }
 
+/** The opening lines the person already has: a text that starts with one again is a repeat. The same title alone is not. */
+function writtenKeys(avoid: AlreadyWritten[] = []): Set<string> {
+  return new Set(avoid.map((a) => norm(a.lines[0] ?? '')).filter(Boolean));
+}
+
 /**
  * The takes worth showing: exactly `input.lines` lines each (a model sometimes splits a line in two, or
  * adds an empty one), no near-duplicates, glossary words and highlights that are really in the take.
  */
 export function pickShayari(
   raw: { title: string; lines: string[]; glossary: { word: string; meaning: string }[]; highlights?: string[] }[],
-  input: { lines: number; count: number },
+  input: { lines: number; count: number; avoid?: AlreadyWritten[] },
 ): ShayariText[] {
-  const seen = new Set<string>();
+  const seen = writtenKeys(input.avoid);
   const takes: ShayariText[] = [];
   for (const s of raw) {
     const lines = s.lines

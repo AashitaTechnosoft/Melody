@@ -1,6 +1,6 @@
 /** Zod request schemas. Shapes mirror the @songmate/shared types so clients can send them as-is. */
 import { z } from 'zod';
-import { BLEND_MAX, cleanStyleText, DEDICATION_INPUT_LIMITS, DEDICATION_LIMITS, DEDICATION_OCCASIONS, INSTRUCTIONS_MAX, LYRIC_BACKS, LYRIC_EFFECTS, LYRIC_MARK_LIMITS, LYRIC_PLACES, LYRIC_SIZES, VIDEO_TEXT_COLOR_KEYS, GENRES, INSTRUMENTS, LANGUAGES, MOODS, PASTE_LIMITS, PHOTO_LIMITS, PHOTO_RETURNS_MAX, RHYTHMS, SHAYARI_CHANGES, SHAYARI_LANGUAGES, SHAYARI_LIMITS, SHAYARI_STYLES, SHAYARI_THEMES, SPEAKER_GENDERS, STYLE_TEXT_MAX, THOUGHT_ASKS, THOUGHT_READING_LIMITS, THOUGHT_TEMPOS, VIDEO_TURNS_MAX } from './shared.ts';
+import { AVOID_MAX, BLEND_MAX, cleanStyleText, DEDICATION_INPUT_LIMITS, DEDICATION_LIMITS, DEDICATION_OCCASIONS, INSTRUCTIONS_MAX, LYRIC_BACKS, LYRIC_EFFECTS, LYRIC_MARK_LIMITS, LYRIC_PLACES, LYRIC_SIZES, VIDEO_TEXT_COLOR_KEYS, GENRES, INSTRUMENTS, LANGUAGES, MOODS, PASTE_LIMITS, PHOTO_LIMITS, PHOTO_RETURNS_MAX, RHYTHMS, SHAYARI_CHANGES, SHAYARI_LANGUAGES, SHAYARI_LIMITS, SHAYARI_STYLES, SHAYARI_THEMES, SPEAKER_GENDERS, STYLE_TEXT_MAX, THOUGHT_ASKS, THOUGHT_READING_LIMITS, THOUGHT_TEMPOS, VIDEO_TURNS_MAX } from './shared.ts';
 import type { AddSongPhotosInput, ArchivedFilter, CreateSongInput, MakePhotoVideoInput, PitchSample, SaveShayariInput, SongLyrics, SuggestLyricsInput, SuggestShayariInput, ReadThoughtInput, ThoughtReading, VideoTextColor, VoiceProfile, WriteFromPhotosInput } from './shared.ts';
 
 type WriteFromPhotosLanguage = NonNullable<WriteFromPhotosInput['language']>;
@@ -113,6 +113,13 @@ export const CreateSongInputSchema = z.object({
 }) satisfies z.ZodType<CreateSongInput>;
 
 /** POST /api/songs/suggest. */
+/** What the person already has from the thought. Longer lists and texts are cut, never refused: it only steers the AI. */
+const avoid = z
+  .array(z.object({ title: z.string().transform((t) => t.trim().slice(0, 80)), lines: z.array(z.string().transform((l) => l.trim().slice(0, 200))).max(200).transform((l) => l.filter(Boolean).slice(0, 40)) }))
+  .max(100)
+  .transform((a) => a.slice(-AVOID_MAX))
+  .optional();
+
 export const SuggestLyricsBodySchema = z.object({
   reading: ThoughtReadingSchema.optional(),
   thoughts: z.string().trim().min(3, 'Tell us a little more (at least 3 characters).').max(2000),
@@ -121,7 +128,8 @@ export const SuggestLyricsBodySchema = z.object({
   blendGenres,
   language: z.enum(LANGUAGES),
   isDuet: z.boolean(),
-  count: z.number().int().min(2).max(5).default(4),
+  count: z.number().int().min(1).max(5).default(1),
+  avoid,
   photoIds: ideaPhotoIds,
   /** The song the lyrics are for, if any: kept with the suggestion in the history. */
   songId: z.string().regex(/^[\w-]{1,100}$/).nullish(),
@@ -161,7 +169,8 @@ export const SuggestShayariBodySchema = z.object({
   language: z.enum(SHAYARI_LANGUAGES).default('hindi'),
   ghazal: z.boolean().default(false),
   penName,
-  count: z.number().int().min(1).max(4).default(3),
+  count: z.number().int().min(1).max(4).default(1),
+  avoid,
   photoIds: ideaPhotoIds,
   change: z
     .object({

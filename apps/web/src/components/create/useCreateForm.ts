@@ -49,7 +49,7 @@ export type LyricsSource = "own" | (string & {});
 export interface Suggestion {
   id: string;
   lyrics: SongLyrics;
-  /** The user changed it, so "New ideas" keeps it. */
+  /** The user changed it, so writing afresh keeps it. */
   edited: boolean;
   /** Its entry in History (POST /api/songs/suggest's generationId), so the song made from it is linked there. */
   generationId?: string | null;
@@ -89,7 +89,7 @@ export interface CreateForm {
   chosen: AutoField[];
   /** Null until the first answer. Editing a suggestion changes it here, so it survives going back. */
   suggestions: Suggestion[] | null;
-  /** Suggestions that "New ideas" replaced, newest first. */
+  /** Suggestions that writing afresh replaced, newest first. */
   older: Suggestion[];
   /** The inputs `suggestions` were asked for (suggestKey). */
   askedFor: string | null;

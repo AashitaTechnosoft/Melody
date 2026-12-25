@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Feather, Loader2, Plus } from "lucide-react";
 import {
+  AVOID_MAX,
   isRtl,
   SHAYARI_CHANGES,
   SHAYARI_LANGUAGES,
@@ -14,6 +15,7 @@ import {
   shorterLength,
   thoughtShayariLanguage,
   type SaveShayariInput,
+  type SuggestShayariInput,
   type ShayariChange,
   type ShayariLanguage,
   type ShayariLength,
@@ -36,13 +38,13 @@ import { EqBars } from "@/components/brand";
 import { IdeaInput } from "@/components/create/IdeaInput";
 import { useIdeaPhotos } from "@/components/create/IdeaPhotos";
 import { parsePhotos } from "@/components/create/useCreateForm";
+import { SPARES_UNTIL, useSpare } from "@/components/create/useSpare";
 import { ReadingNote, useThoughtReading } from "@/components/create/ThoughtReading";
 import { ActionBar, ChipRow, CreateKindSwitch, StepHeader } from "@/components/create/parts";
 import { Couplets, PromptLayout, PromptPanel } from "@/components/history/PromptView";
 import { ShayariStudio } from "@/components/shayari/ShayariStudio";
 import { Button, Card, Chip, EmptyState, Field, LinkButton, PageSkeleton, Segmented, Toggle, cx } from "@/components/ui";
 
-const TAKES = 2;
 const STORE = "songmate:shayari:draft";
 
 /** The example thoughts' keys in the shayariCreateScreen area. */
@@ -155,6 +157,20 @@ function readDraft(): Draft {
 const askKey = (d: Draft) =>
   JSON.stringify([d.thoughts.trim(), d.lines, d.theme, d.style, d.language, d.ghazal && d.lines >= 4, d.penName.trim(), ...(d.photos.length ? [d.photos.map((p) => p.id)] : [])]);
 
+/** The request for one take. The reading isn't in askKey: it follows from the thought. */
+const askFor = (d: Draft): SuggestShayariInput => ({
+  thoughts: d.thoughts.trim(),
+  lines: d.lines,
+  theme: d.theme,
+  style: d.style,
+  language: d.language,
+  ghazal: d.ghazal && d.lines >= 4,
+  penName: d.penName.trim(),
+  count: 1,
+  ...(d.photos.length ? { photoIds: d.photos.map((p) => p.id) } : {}),
+  ...readingField(d),
+});
+
 /** What the suggestions were asked for, from `askedFor` (askKey's order). */
 function promptOf(askedFor: string | null): Record<string, unknown> | null {
   try {
@@ -208,7 +224,7 @@ function Writing() {
     <div className="flex flex-col items-center gap-5 py-24 text-center text-muted">
       <EqBars className="h-8" />
       <div role="status">
-        <p className="text-fg">{t("writingTakes", { count: TAKES })}</p>
+        <p className="text-fg">{t("writingTakes")}</p>
         <p className="mt-1.5 text-[13px]">{t("writingWait")}</p>
       </div>
       <p className="text-[13px] tabular-nums" aria-hidden>
@@ -269,6 +285,27 @@ export function ShayariCreateScreen() {
 
   useEffect(() => () => ask.current?.abort(), []);
 
+  const thin = draft.thoughts.trim().length < SHAYARI_LIMITS.thoughtsMin;
+  // The next take is written while the first is read.
+  const lastTake = useRef<HTMLDivElement>(null);
+  const [arrived, setArrived] = useState(0);
+  useEffect(() => {
+    if (arrived) lastTake.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [arrived]);
+  const spare = useSpare<TakeText>({
+    from: thin ? null : askKey(draft),
+    ahead: draft.step === "pick" && !asking && !!draft.suggestions?.length && draft.suggestions.length < SPARES_UNTIL,
+    count: draft.suggestions?.length ?? 0,
+    make: async (signal) => {
+      const avoid = (draft.suggestions ?? []).slice(-AVOID_MAX).map((s) => ({ title: s.title, lines: s.lines }));
+      return (await api.suggestShayari({ ...askFor(draft), avoid }, signal))[0];
+    },
+    show: (take) => {
+      setDraft((d) => ({ ...d, suggestions: [...(d.suggestions ?? []), take], askedFor: askKey(d) }));
+      setArrived((n) => n + 1);
+    },
+  });
+
   /** Stops whatever the AI is writing. */
   function stopWriting() {
     ask.current?.abort();
@@ -298,8 +335,6 @@ export function ShayariCreateScreen() {
 
   if (!hydrated) return <PageSkeleton />;
 
-  const thin = draft.thoughts.trim().length < SHAYARI_LIMITS.thoughtsMin;
-
   async function suggest(d: Draft = draft) {
     stopWriting();
     const ctrl = new AbortController();
@@ -310,19 +345,7 @@ export function ShayariCreateScreen() {
     patch({ step: "pick" });
     try {
       const list = await api.suggestShayari(
-        {
-          thoughts: d.thoughts.trim(),
-          lines: d.lines,
-          theme: d.theme,
-          style: d.style,
-          language: d.language,
-          ghazal: d.ghazal && d.lines >= 4,
-          penName: d.penName.trim(),
-          count: TAKES,
-          ...(d.photos.length ? { photoIds: d.photos.map((p) => p.id) } : {}),
-          // Not in askKey: it follows from the thought.
-          ...readingField(d),
-        },
+        askFor(d),
         ctrl.signal,
       );
       if (ask.current === ctrl) patch({ suggestions: list, askedFor: key });
@@ -509,12 +532,12 @@ export function ShayariCreateScreen() {
         ) : list.length > 0 ? (
           <PromptLayout prompt={<PromptPanel kind="shayari" prompt={promptOf(draft.askedFor ?? askKey(draft))} onEdit={back} />}>
             {askError != null && <InlineError className="mb-4" error={askError} onRetry={refused ? undefined : () => suggest()} />}
-            <div className="grid gap-4 md:grid-cols-2">
+            {spare.error != null && <InlineError className="mb-4" error={spare.error} onRetry={spare.another} />}
+            <div className={cx("grid gap-4", list.length > 1 && "md:grid-cols-2")}>
               {list.map((s, i) => (
-                <Card key={i} className="flex flex-col p-5">
+                <Card key={i} className="flex scroll-mt-24 scroll-mb-44 flex-col p-5" ref={i === list.length - 1 ? lastTake : undefined}>
                   <p className="mb-1 text-[13px] text-muted">
-                    {t("takeN", { n: i + 1 })}
-                    {s.how && ` · ${t(`change_${s.how}`)}`}
+                    {[list.length > 1 && t("takeN", { n: i + 1 }), s.how && t(`change_${s.how}`)].filter(Boolean).join(" · ")}
                   </p>
                   {s.title && (
                     <h2 className="mb-3 text-lg font-semibold" dir={isRtl(draft.language) ? "rtl" : undefined} style={{ fontFamily: SHAYARI_FONTS[fontFor(draft.language, undefined)].family ?? undefined }}>
@@ -591,8 +614,8 @@ export function ShayariCreateScreen() {
             </div>
             <ActionBar>
               <div className="flex justify-center gap-2">
-                <Button variant="ghost" onClick={() => void suggest()}>
-                  {t("newTakes")}
+                <Button variant="ghost" disabled={thin || spare.waiting} aria-busy={spare.waiting} onClick={spare.another}>
+                  {spare.waiting && <Loader2 className="size-4 animate-spin" aria-hidden />} {t("another")}
                 </Button>
                 <Button variant="ghost" onClick={writeOwn}>
                   {t("writeOwn")}

@@ -175,7 +175,8 @@ export class MockAi implements AiService {
     const base = draftSong({ ...input, tempo: 'medium' }).title;
     const [m, f]: [Part, Part] = input.isDuet ? ['male', 'female'] : ['both', 'both'];
     // One template per angle: own title, own hook, own verses, so the takes read as different songs.
-    return SAMPLE_LYRICS[input.language].takes.slice(0, input.count).map((t) => ({
+    const had = new Set((input.avoid ?? []).map((a) => a.title));
+    return SAMPLE_LYRICS[input.language].takes.filter((t) => !had.has(t.title(base))).slice(0, input.count).map((t) => ({
       title: t.title(base),
       lines: [
         ...t.verse1(topic).map((text, i) => ({ section: 'verse' as const, part: i < 2 ? m : f, text })),
@@ -190,7 +191,9 @@ export class MockAi implements AiService {
     this.photoNotes.push(input.photoNotes);
     this.readings.push(input.reading);
     const bank = SHAYARI_BANK[input.language];
-    return Array.from({ length: input.count }, (_, take) => {
+    const had = input.change ? 0 : (input.avoid?.length ?? 0);
+    return Array.from({ length: input.count }, (_, n) => {
+      const take = n + had;
       const lines = Array.from({ length: input.lines }, (_, i) => bank.lines[(i + take) % bank.lines.length] + (input.penName && i === input.lines - 1 ? ` — ${input.penName}` : ''));
       // The word the take turns on, as written in its lines.
       const special = lines.some((l) => l.includes(bank.gloss.word)) ? bank.gloss.word : lines[0].split(' ').at(-1)!;

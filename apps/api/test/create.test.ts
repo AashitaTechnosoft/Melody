@@ -15,9 +15,9 @@ const suggestBody = { thoughts: 'Late night drives with you, city lights', mood:
 
 // ---------- POST /api/songs/suggest ----------
 
-test('suggest: defaults to 4 takes, gives 2 or 5 when asked, each a different song', async () => {
+test('suggest: gives 4, 2 or 5 songs when asked, each a different one', async () => {
   const { call } = makeApp();
-  const four = await call('POST', '/api/songs/suggest', suggestBody);
+  const four = await call('POST', '/api/songs/suggest', { ...suggestBody, count: 4 });
   assert.equal(four.status, 200, JSON.stringify(four.json));
   assert.equal(four.json.suggestions.length, 4);
 
@@ -45,10 +45,25 @@ test('suggest: solo takes are all "both"', async () => {
   for (const t of r.json.suggestions as SongLyrics[]) assert.ok(t.lines.every((l) => l.part === 'both'));
 });
 
+test('suggest: one song by default, and the next is not one the person already has', async () => {
+  const { call } = makeApp();
+  const first = await call('POST', '/api/songs/suggest', suggestBody);
+  assert.equal(first.status, 200);
+  assert.equal(first.json.suggestions.length, 1);
+  const had = first.json.suggestions[0] as SongLyrics;
+  const avoid = [{ title: had.title, lines: had.lines.map((l) => l.text) }];
+  const next = await call('POST', '/api/songs/suggest', { ...suggestBody, avoid });
+  assert.equal(next.status, 200);
+  assert.notEqual(next.json.suggestions[0].title, had.title);
+  // Many or long ones are cut, not refused.
+  const many = await call('POST', '/api/songs/suggest', { ...suggestBody, avoid: Array.from({ length: 20 }, () => ({ title: 'x'.repeat(300), lines: Array(60).fill('y'.repeat(500)) })) });
+  assert.equal(many.status, 200);
+});
+
 test('suggest: validation errors', async () => {
   const { call } = makeApp();
   for (const bad of [
-    { ...suggestBody, count: 1 },
+    { ...suggestBody, count: 0 },
     { ...suggestBody, count: 6 },
     { ...suggestBody, count: 4.5 },
     { ...suggestBody, thoughts: 'hi' },
@@ -121,12 +136,17 @@ test('LiveAi.suggestLyrics: solo forces "both"; too few usable takes is a clear 
 test('LiveAi.suggestLyrics through the endpoint', async () => {
   const { caller } = fakeCaller([0, 1, 2, 3].map((i) => take(i)));
   const { call } = makeApp({ ai: new LiveAi(caller) });
-  const r = await call('POST', '/api/songs/suggest', suggestBody);
+  const r = await call('POST', '/api/songs/suggest', { ...suggestBody, count: 4 });
   assert.equal(r.status, 200);
   assert.deepEqual(
     r.json.suggestions.map((s: SongLyrics) => s.title),
     ['Song number 0', 'Song number 1', 'Song number 2', 'Song number 3'],
   );
+  // One the person already has counts as a repeat, and the AI is shown it.
+  const had = take(0);
+  const next = await call('POST', '/api/songs/suggest', { ...suggestBody, avoid: [{ title: had.title, lines: had.lines.map((l) => l.text) }] });
+  assert.equal(next.json.suggestions[0].title, 'Song number 1');
+  assert.match(suggestUserPrompt({ ...suggestBody, count: 1, avoid: [{ title: 'Old one', lines: ['An old line'] }] }), /<already_written>\nOld one\nAn old line\n<\/already_written>[^]*not these: Old one\.[^]*Write exactly 1 song\./);
 });
 
 test('lyric prompts: Hindi typed in English letters is written back in English letters', () => {
