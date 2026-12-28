@@ -4,7 +4,7 @@ import { InstallBanner } from "@/components/pwa/InstallApp";
 import { PushSync } from "@/components/pwa/PushSync";
 import { AppFooter } from "@/components/site/AppFooter";
 import { RequireAccount } from "@/components/auth/RequireAccount";
-import { BottomNav, BottomNavFallback, MobileTopBar, Sidebar, SidebarFallback } from "@/components/AppNav";
+import { AccountCorner, BottomNav, BottomNavFallback, MobileTopBar, Sidebar, SidebarFallback } from "@/components/AppNav";
 
 // The account is known only in the browser (its token is in localStorage), so the server always
 // renders the sign-in check's skeleton, never a page: Next's instant-navigation check has nothing to check.
@@ -22,12 +22,13 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         <IdeaSync />
         <PushSync />
         <MobileTopBar />
-        <main className="lg:pl-64">
-          <div className="mx-auto w-full max-w-6xl px-4 pt-6 pb-28 sm:px-6 lg:px-10 lg:pt-10 lg:pb-16">
+        <AccountCorner />
+        <main className="flex min-h-dvh flex-col lg:pl-64">
+          <div className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-16 sm:px-6 lg:px-10 lg:pt-16">
             <InstallBanner />
             {children}
-            <AppFooter />
           </div>
+          <AppFooter />
         </main>
         <Suspense fallback={<BottomNavFallback />}>
           <BottomNav />

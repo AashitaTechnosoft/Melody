@@ -32,7 +32,7 @@ import { tr } from "@/lib/words";
 const LEAD_IN_MS = 700;
 /** Speed of the one-tap Slow button: the slowest the player goes. */
 const SLOW_TEMPO = 0.75;
-/** Mic readings arrive about this long after the sound (window + smoothing), as on mobile. */
+/** Mic readings arrive about this long after the sound (window + smoothing). */
 const MIC_LATENCY_MS = 70;
 /** Time between two mic frames (wall clock). */
 const MIC_STEP_MS = 40;

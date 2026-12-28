@@ -14,6 +14,7 @@ export const errors = defineArea({
     retryIn: '{message} Try again in about {seconds} s.',
     // API codes
     internal: 'Something went wrong.',
+    ai_no_credit: 'The AI is paused: this site’s AI account has run out of credit. Please try again later.',
     validation_error: 'Some fields are missing or invalid.',
     sign_in_required: 'Please sign in for this.',
     invalid_token: 'Your session has expired. Please sign in again.',
@@ -47,6 +48,7 @@ export const errors = defineArea({
     generic: 'कुछ गड़बड़ हो गई। फिर कोशिश करें।',
     retryIn: '{message} लगभग {seconds} सेकंड बाद फिर कोशिश करें।',
     internal: 'कुछ गड़बड़ हो गई।',
+    ai_no_credit: 'AI अभी रुका हुआ है: इस साइट के AI खाते का क्रेडिट ख़त्म हो गया है। बाद में फिर कोशिश करें।',
     validation_error: 'कुछ जानकारी छूट गई है या ग़लत है।',
     sign_in_required: 'इसके लिए साइन इन करें।',
     invalid_token: 'आपका सेशन ख़त्म हो गया। फिर से साइन इन करें।',

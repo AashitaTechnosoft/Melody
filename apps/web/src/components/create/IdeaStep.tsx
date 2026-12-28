@@ -2,16 +2,14 @@
 
 import { useMemo, type ReactNode } from "react";
 import { Lightbulb, ListMusic } from "lucide-react";
-import { LANGUAGES, MOODS, tidyLyrics, type PasteKind } from "@songmate/shared";
+import { tidyLyrics, type PasteKind } from "@songmate/shared";
 import { count, LIMITS } from "@/lib/lyrics";
-import { languageLabel, lyricsTooLongText, moodLabel } from "@/lib/songs";
+import { lyricsTooLongText } from "@/lib/songs";
 import { useT } from "@/lib/i18n";
-import { Chip, Field, Segmented, cx } from "@/components/ui";
+import { Chip, cx } from "@/components/ui";
 import { IdeaInput } from "./IdeaInput";
 import { useIdeaPhotos } from "./IdeaPhotos";
-import { ChipRow } from "./parts";
-import { MoreOptions } from "./MoreOptions";
-import { StyleChooser } from "./StyleChooser";
+import { SongOptions } from "./SongOptions";
 import { readsAs, setForm, withThoughts, type CreateForm } from "./useCreateForm";
 
 const EXAMPLES = ["example1", "example2"] as const;
@@ -65,13 +63,16 @@ function BoxHeader({ form, kind, onChange, actions }: { form: CreateForm; kind: 
   const spotted = form.readAs === "auto" && kind === "lyrics";
   return (
     <div className="mb-3 flex min-h-11 items-center justify-between gap-3">
-      <ReadAsSwitch
-        value={kind}
-        onChange={(readAs) => {
-          onChange({ readAs });
-          requestAnimationFrame(() => document.getElementById(IDEA_BOX_ID)?.focus({ preventScroll: true }));
-        }}
-      />
+      {/* The box tells lyrics from an idea by itself; the switch is there only once it has, to say otherwise. */}
+      {(kind === "lyrics" || form.readAs !== "auto") && (
+        <ReadAsSwitch
+          value={kind}
+          onChange={(readAs) => {
+            onChange({ readAs });
+            requestAnimationFrame(() => document.getElementById(IDEA_BOX_ID)?.focus({ preventScroll: true }));
+          }}
+        />
+      )}
       <p className="ml-auto min-w-0 text-right text-[13px] text-muted max-sm:hidden">
         {kind === "lyrics" && text.trim() ? (
           <>
@@ -145,7 +146,7 @@ export function IdeaStep({
     language: form.language,
   });
   return (
-    <div className="space-y-8">
+    <div className="space-y-5">
       <div>
         <BoxHeader form={form} kind={kind} onChange={onChange} actions={actions} />
         <IdeaInput
@@ -156,7 +157,7 @@ export function IdeaStep({
           max={LIMITS.boxMax}
           label={lyrics ? t("yourLyrics") : t("yourIdea")}
           placeholder={t(PLACEHOLDER[kind])}
-          rows={lyrics ? 12 : 6}
+          rows={lyrics ? 12 : 4}
           tools={photos.button}
         >
           {photos.strip}
@@ -174,25 +175,7 @@ export function IdeaStep({
           </div>
         )}
       </div>
-      <Field label={t("songType")}>
-        <Segmented
-          label={t("songType")}
-          value={form.isDuet}
-          onChange={(isDuet) => onChange({ isDuet })}
-          options={[
-            { value: false, label: t("solo") },
-            { value: true, label: t("duet") },
-          ]}
-        />
-      </Field>
-      <Field label={t("language")}>
-        <ChipRow label={t("language")} values={LANGUAGES} value={form.language} text={languageLabel} onChange={(language) => onChange({ language, languagePicked: true })} />
-      </Field>
-      <Field label={t("mood")}>
-        <ChipRow label={t("mood")} values={MOODS} value={form.mood} text={moodLabel} onChange={(mood) => onChange({ mood })} />
-      </Field>
-      <StyleChooser form={form} onChange={onChange} />
-      <MoreOptions form={form} onChange={onChange} />
+      <SongOptions form={form} onChange={onChange} />
     </div>
   );
 }

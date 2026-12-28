@@ -1,18 +1,19 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { CircleX, History, Search, X } from "lucide-react";
-import type { AppKey, CatalogHit, Song } from "@songmate/shared";
+import type { CatalogHit, Song } from "@songmate/shared";
 import { isApiError } from "@/lib/api";
-import { catalogSongFor, useSongs, useTakes } from "@/lib/data";
+import { catalogSongFor, deleteSong, ownSongs, songCopies, useSongs } from "@/lib/data";
 import { addRecentSearch, clearRecentSearches, removeRecentSearch, useRecentSearches } from "@/lib/recentSearches";
-import { isCatalog, songSubtitle } from "@/lib/songs";
+import { songSubtitle } from "@/lib/songs";
 import { ErrorState } from "@/components/ApiState";
 import { CatalogList, CatalogListSkeleton } from "@/components/catalog/CatalogList";
 import { checkSearch, rememberQuery, searchCatalog, useSearchState } from "@/components/catalog/session";
-import { ListGroup, ListSkeleton, SongRow, TakeRow } from "@/components/songs/SongRows";
-import { Button, Chip, PageHeader, cx } from "@/components/ui";
+import { DeleteSongDialog } from "@/components/songs/DeleteSongDialog";
+import { ListGroup, ListSkeleton, SongRow } from "@/components/songs/SongRows";
+import { PageHeader, cx } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 
 const PATH = "/app/search";
@@ -27,8 +28,8 @@ function toQuery(text: string) {
 }
 
 /**
- * The Sing tab: one search over the user's own songs and all songs in any language (only where the
- * server has song search on). Before typing: recent searches, the user's songs, and what was sung.
+ * The Sing tab: one search over all songs in any language. Before typing it shows only the recent
+ * searches. Where the server has no song search, it looks through the user's own songs instead.
  * Opening a song leads to picking a part, then the studio.
  */
 export function SearchScreen() {
@@ -150,7 +151,7 @@ function SearchBody() {
       >
         {typed ? (
           <>
-            <YourSongs songs={songs} text={typed} />
+            {searchOff && <YourMatches songs={songs} text={typed} />}
             {query && (
               <Section title={t("allSongs")}>
                 {searchOff ? (
@@ -170,31 +171,13 @@ function SearchBody() {
             )}
           </>
         ) : (
-          <>
-            <RecentSearches onPick={pickRecent} />
-            <YourSongs songs={songs} text="" />
-            <RecentlySung songs={songs} />
-          </>
+          <RecentSearches onPick={pickRecent} />
         )}
       </div>
 
       {search === "on" && <p className="mt-8 text-center text-[13px] text-faint">{t("privateTest")}</p>}
     </>
   );
-}
-
-/**
- * The user's own songs: made with AI here, and the ones picked from search. A song picked from search
- * shows once (older servers made a library copy per import try).
- */
-function ownSongs(songs: Song[] | undefined): Song[] {
-  const seen = new Set<string>();
-  return (songs ?? []).flatMap((s) => {
-    if (!(isCatalog(s) && s.catalog)) return [s];
-    if (seen.has(s.catalog.videoId)) return [];
-    seen.add(s.catalog.videoId);
-    return [catalogSongFor(songs, s.catalog.videoId)!];
-  });
 }
 
 function Section({ title, count, action, children }: { title: string; count?: number; action?: React.ReactNode; children: React.ReactNode }) {
@@ -255,108 +238,35 @@ function RecentSearches({ onPick }: { onPick: (q: string) => void }) {
   );
 }
 
-type Filter = "all" | "ai" | "duets" | "drafts";
-/** `label`: a key in the searchScreen area. */
-const FILTERS: { id: Filter; label: AppKey<"searchScreen">; match: (s: Song) => boolean }[] = [
-  { id: "all", label: "filterAll", match: () => true },
-  { id: "ai", label: "filterAi", match: (s) => !isCatalog(s) },
-  { id: "duets", label: "filterDuets", match: (s) => s.isDuet },
-  { id: "drafts", label: "filterDrafts", match: (s) => s.status !== "ready" },
-];
-const FIRST_ROWS = 8;
-
-/** The user's songs: all of them with filters, or the ones matching what's typed. */
-function YourSongs({ songs, text }: { songs: ReturnType<typeof useSongs>; text: string }) {
+/** The user's songs that match what's typed: all there is to find where the server has no song search. */
+function YourMatches({ songs, text }: { songs: ReturnType<typeof useSongs>; text: string }) {
   const t = useT("searchScreen");
-  const [filter, setFilter] = useState<Filter>("all");
-  const [all, setAll] = useState(false);
+  /** The song whose delete button was pressed: the popup asks about it. */
+  const [doomed, setDoomed] = useState<Song | null>(null);
+  // Next keeps a page you leave, hidden: the popup must not still be open on it.
+  useLayoutEffect(() => () => setDoomed(null), []);
+  const remove = async (song: Song) => {
+    for (const copy of songCopies(songs.data, song)) await deleteSong(copy.id);
+    setDoomed(null);
+  };
   const mine = ownSongs(songs.data);
-  const searching = text !== "";
-  const shown = searching ? mine.filter((s) => matches(s, text)) : mine.filter(FILTERS.find((f) => f.id === filter)!.match);
-  const rows = all || searching ? shown : shown.slice(0, FIRST_ROWS);
+  const shown = mine.filter((s) => matches(s, text));
 
-  if (searching && songs.data && !shown.length) return null;
+  if (songs.data && !shown.length) return null;
   return (
-    <Section
-      title={t("yourSongs")}
-      count={songs.data && mine.length ? shown.length : undefined}
-    >
+    <Section title={t("yourSongs")} count={songs.data ? shown.length : undefined}>
       {songs.error ? (
         <ErrorState error={songs.error} onRetry={songs.reload} title={t("songsFailed")} />
       ) : songs.loading ? (
         <ListSkeleton rows={3} />
-      ) : !mine.length ? (
-        <Hint>{t("noSongsHint")}</Hint>
       ) : (
-        <>
-          {!searching && (
-            <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label={t("showSongs")}>
-              {FILTERS.map((f) => (
-                <Chip
-                  key={f.id}
-                  active={filter === f.id}
-                  onClick={() => {
-                    setFilter(f.id);
-                    setAll(false);
-                  }}
-                  className="!h-11"
-                >
-                  {t(f.label)} <span className="tabular-nums opacity-60">{mine.filter(f.match).length}</span>
-                </Chip>
-              ))}
-            </div>
-          )}
-          {shown.length ? (
-            <ListGroup>
-              {rows.map((s) => (
-                <SongRow key={s.id} song={s} />
-              ))}
-            </ListGroup>
-          ) : (
-            <Hint>{filter === "duets" ? t("noDuets") : filter === "drafts" ? t("noDrafts") : t("noAi")}</Hint>
-          )}
-          {rows.length < shown.length && (
-            <Button variant="secondary" className="mt-4" onClick={() => setAll(true)}>
-              {t("showAll", { count: shown.length })}
-            </Button>
-          )}
-        </>
+        <ListGroup>
+          {shown.map((s) => (
+            <SongRow key={s.id} song={s} onDelete={() => setDoomed(s)} />
+          ))}
+        </ListGroup>
       )}
-    </Section>
-  );
-}
-
-const FIRST_TAKES = 3;
-
-/** The singing history: every take, newest first. */
-function RecentlySung({ songs }: { songs: ReturnType<typeof useSongs> }) {
-  const t = useT("searchScreen");
-  const takesQ = useTakes();
-  const [all, setAll] = useState(false);
-  const takes = takesQ.data ?? [];
-  const rows = all ? takes : takes.slice(0, FIRST_TAKES);
-  return (
-    <Section title={t("recentlySung")} count={takesQ.data && takes.length ? takes.length : undefined}>
-      {takesQ.error ? (
-        <ErrorState error={takesQ.error} onRetry={takesQ.reload} title={t("takesFailed")} />
-      ) : takesQ.loading || songs.loading ? (
-        <ListSkeleton rows={2} />
-      ) : !takes.length ? (
-        <Hint>{t("noTakesHint")}</Hint>
-      ) : (
-        <>
-          <ListGroup>
-            {rows.map((take) => (
-              <TakeRow key={take.id} take={take} title={songs.data?.find((s) => s.id === take.songId)?.title ?? (songs.error ? t("song") : t("deletedSong"))} />
-            ))}
-          </ListGroup>
-          {rows.length < takes.length && (
-            <Button variant="secondary" className="mt-4" onClick={() => setAll(true)}>
-              {t("showAll", { count: takes.length })}
-            </Button>
-          )}
-        </>
-      )}
+      {doomed && <DeleteSongDialog key={doomed.id} title={doomed.title} onDelete={() => remove(doomed)} onClose={() => setDoomed(null)} />}
     </Section>
   );
 }

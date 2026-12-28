@@ -9,9 +9,6 @@
   "scripts": {
     "web": "npm run dev -w web",
     "api": "npm run dev -w api",
-    "mobile": "cd apps/mobile && flutter run",
-    "typecheck": "npm run typecheck -w @songmate/shared && npm run typecheck -w web && npm run typecheck -w api",
-    "mobile:web:build": "cd apps/mobile && flutter build web --release",
-    "mobile:web": "npm run mobile:web:build && python3 -m http.server 3002 --bind 127.0.0.1 -d apps/mobile/build/web"
+    "typecheck": "npm run typecheck -w @songmate/shared && npm run typecheck -w web && npm run typecheck -w api"
   }
 }

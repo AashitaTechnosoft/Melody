@@ -11,10 +11,12 @@ import { makeAreas } from './make/index.ts';
 import { practiceAreas } from './practice/index.ts';
 import { moreAreas } from './more/index.ts';
 import { signin } from './signin.ts';
+import { front } from './front.ts';
+import { footer } from './footer.ts';
 
 export * from './define.ts';
 
-export const APP_AREAS = { signin, errors, nav, ...screensAreas, ...makeAreas, ...practiceAreas, ...moreAreas } as const;
+export const APP_AREAS = { front, footer, signin, errors, nav,...screensAreas, ...makeAreas, ...practiceAreas, ...moreAreas } as const;
 
 export type AppArea = keyof typeof APP_AREAS;
 export type AppKey<A extends AppArea> = keyof (typeof APP_AREAS)[A]['en'] & string;

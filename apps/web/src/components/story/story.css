@@ -15,17 +15,20 @@
 .sd-sweep{background:linear-gradient(90deg,var(--sd-sung) 0 50%,var(--sm-text) 50% 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:sd-sweep 3.2s linear infinite}
 .sd-draw{stroke-dasharray:1200;animation:sd-draw 6s ease-in-out infinite}
 .sd-pop{opacity:0;animation:sd-pop 6s ease-out infinite}
-.sd-ring{animation:sd-spin 60s linear infinite}
+.sd-record{animation:sd-spin 9s linear infinite}
+.sd-float{animation:sd-float 6s ease-in-out infinite}
 .sd-pulse{animation:sd-pulse 3.2s ease-out infinite}
 .sd-blink{animation:sd-blink 1.2s step-end infinite}
 .sd-caret{animation:sd-blink 1s step-end infinite}
 .sd-floatnote{animation:sd-floatnote 6s ease-out infinite}
+.sd-fly{opacity:0;animation:sd-fly 1.8s ease-out both}
 .sd-progress{animation:sd-progress 9s linear infinite}
 .sd-crop{animation:sd-crop 4s ease-in-out infinite}
 .sd-cropfade{animation:sd-cropfade 4s ease-in-out infinite}
 .sd-menuin{animation:sd-menuin 180ms ease-out}
 @keyframes sd-pulse{0%{transform:scale(1);opacity:.6}100%{transform:scale(var(--sd-pulse-to,2.3));opacity:0}}
 @keyframes sd-bar{0%,100%{transform:scaleY(.3)}50%{transform:scaleY(1)}}
+@keyframes sd-float{50%{translate:0 -14px}}
 @keyframes sd-spin{to{transform:translate(-50%,-50%) rotate(360deg)}}
 @keyframes sd-flow{0%{left:-4px;opacity:0}15%{opacity:1}85%{opacity:1}100%{left:24px;opacity:0}}
 @keyframes sd-kb{0%{opacity:0;transform:scale(1.04)}6%{opacity:1}33%{opacity:1}39%{opacity:0;transform:scale(1.18)}100%{opacity:0;transform:scale(1.18)}}
@@ -37,7 +40,23 @@
 @keyframes sd-pop{0%,55%{opacity:0;transform:translateY(10px) scale(.6)}70%{opacity:1;transform:none}100%{opacity:1;transform:none}}
 @keyframes sd-blink{50%{opacity:0}}
 @keyframes sd-floatnote{0%{opacity:0;transform:translateY(10px) rotate(-8deg)}15%{opacity:.85}100%{opacity:0;transform:translate(8px,-46px) rotate(10deg)}}
+@keyframes sd-fly{0%{opacity:0;transform:translate(-50%,0) scale(.4)}15%{opacity:1}65%{opacity:.9}100%{opacity:0;transform:translate(calc(-50% + var(--dx)),var(--dy)) rotate(var(--turn)) scale(1.15)}}
 @keyframes sd-menuin{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+/* The mixtape ("who is a song for"): the last cassette falls away, the next drops in, its name is written, the reels turn. */
+.sd-wordin{animation:sd-wordin .45s cubic-bezier(.2,.8,.2,1) both}
+.sd-wordout{opacity:0;animation:sd-wordout .45s cubic-bezier(.2,.8,.2,1) both}
+.sd-tapein{animation:sd-tapein .47s .28s cubic-bezier(.34,1.56,.64,1) both}
+.sd-tapeout{opacity:0;animation:sd-tapeout .28s ease-in both}
+.sd-write{transform:scaleX(0);transform-box:fill-box;transform-origin:right center}
+[dir="rtl"] .sd-write{transform-origin:left center}
+.sd-tapein .sd-write{animation:sd-write .7s .55s linear both}
+.sd-reel{animation:sd-turn 4s linear infinite}
+@keyframes sd-wordin{from{opacity:0;transform:translateY(100%)}to{opacity:1;transform:none}}
+@keyframes sd-wordout{from{opacity:1;transform:none}to{opacity:0;transform:translateY(-100%)}}
+@keyframes sd-tapein{from{opacity:0;transform:translateY(-90px) rotate(-5deg)}40%{opacity:1}to{opacity:1;transform:none}}
+@keyframes sd-tapeout{from{opacity:1;transform:none}to{opacity:0;transform:translateY(80px) rotate(5deg)}}
+@keyframes sd-write{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+@keyframes sd-turn{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion: reduce){
   [class*="sd-"],[class*="sd-"] *{animation:none!important;transition:none!important}
   .sd-kb:first-child{opacity:1}

@@ -41,7 +41,7 @@ export function openAiCaller(opts: OpenAiOptions) {
       return await run(call, fastModel);
     } catch (err) {
       // The key may not be allowed the fast model, or it is down: the main model still answers, only slower.
-      if (!(err instanceof HttpError) || err.code === 'ai_refused') throw err;
+      if (!(err instanceof HttpError) || err.code === 'ai_refused' || err.code === 'ai_no_credit') throw err;
       console.warn(`[ai] ${call.label}: ${fastModel} failed (${err.code}), trying ${mainModel}`);
       return run(call, mainModel);
     }
@@ -107,6 +107,12 @@ export async function statusError(res: Response, label: string, model: string): 
   const detail = await res.text().catch(() => '');
   const status = res.status;
   console.error(`[ai] ${label}: OpenAI error ${status} (request ${res.headers.get('x-request-id') ?? '?'}): ${detail.slice(0, 300)}`);
+  // OpenAI also answers 429 when the account has nothing left to spend. Waiting won't help, so this must
+  // not read as "busy, try again in a moment".
+  if (status === 429 && detail.includes('insufficient_quota')) {
+    console.error(`[ai] ${label}: the OpenAI account is out of credit, so AI features fail until it is topped up: https://platform.openai.com/settings/organization/billing/`);
+    return new HttpError(503, 'ai_no_credit', "The AI is paused: this site's AI account has run out of credit. Please try again later.");
+  }
   if (status === 429) {
     const retryAfter = res.headers.get('retry-after') ?? undefined;
     return new HttpError(503, 'ai_busy', 'The AI is busy right now. Please try again in a moment.', undefined, retryAfter ? { 'Retry-After': retryAfter } : undefined);

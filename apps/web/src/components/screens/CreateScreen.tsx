@@ -3,10 +3,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Feather, Loader2, Music } from "lucide-react";
+import { Feather, Loader2, MicVocal, Music, X } from "lucide-react";
 import { AVOID_MAX, lyricsPlainText, tidyLyrics, type TidyLyricsResult } from "@songmate/shared";
-import { api, errorMessage, isApiError, isOutOfCredits } from "@/lib/api";
-import { createDraft, creditsResetLabel, keys, useAccount, useHasVoiceRecording } from "@/lib/data";
+import { api, isApiError, isOutOfCredits } from "@/lib/api";
+import { creditsResetLabel, keys, useAccount, useHasVoiceRecording } from "@/lib/data";
 import { newId } from "@/lib/ideas";
 import { count, LIMITS, lyricsProblem } from "@/lib/lyrics";
 import { handToShayari, shayariLanguageFor, shayariThought } from "@/lib/shayariHandoff";
@@ -16,19 +16,17 @@ import { EarlierLyrics } from "@/components/create/EarlierLyrics";
 import { IdeaActions, SaveNote } from "@/components/create/IdeaBar";
 import { IdeaStep } from "@/components/create/IdeaStep";
 import { LyricLinesEditor } from "@/components/create/LyricLinesEditor";
+import { CreateError, makeSong, Writing } from "@/components/create/making";
 import { ActionBar, CreateKindSwitch, StepHeader } from "@/components/create/parts";
 import { StyleStep } from "@/components/create/StyleStep";
 import { SuggestionPicker } from "@/components/create/SuggestionPicker";
 import { TidyNote } from "@/components/create/TidyNote";
-import { WritingArt } from "@/components/create/WritingArt";
 import { ReadingNote, useThoughtReading } from "@/components/create/ThoughtReading";
 import {
   canSuggest,
   choose,
   currentForm,
-  keyFor,
   lyricsOf,
-  markSong,
   newIdea,
   pastedKey,
   readsAs,
@@ -36,7 +34,6 @@ import {
   suggestBody,
   suggestInput,
   suggestKey,
-  toInput,
   useCreateForm,
   withLyrics,
   withReading,
@@ -46,36 +43,13 @@ import {
 } from "@/components/create/useCreateForm";
 import { SPARES_UNTIL, useSpare } from "@/components/create/useSpare";
 import { PromptLayout, PromptPanel } from "@/components/history/PromptView";
-import { rememberJob } from "@/components/songs/generation";
 import { Button, EmptyState, Notice, cx } from "@/components/ui";
+import { ConsentUploadNotice } from "@/components/voice/ConsentUploadNotice";
 import { useT } from "@/lib/i18n";
 import { lyricsTooLongText } from "@/lib/songs";
 import { readingOf } from "@/lib/thought";
 
-/** Shown while the AI writes: lines appearing under the idea, how long it takes, and a running clock so it doesn't look stuck. */
-function Writing({ idea }: { idea: string }) {
-  const t = useT("createScreen");
-  const [seconds, setSeconds] = useState(0);
-  useEffect(() => {
-    const start = Date.now();
-    const timer = setInterval(() => setSeconds(Math.floor((Date.now() - start) / 1000)), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return (
-    <div className="flex flex-col items-center gap-8 py-12 text-center sm:py-16">
-      <WritingArt idea={idea.trim().slice(0, 60)} />
-      <div role="status">
-        <p className="text-2xl leading-tight font-bold tracking-[-0.03em]">{t("writingTitle")}</p>
-        <p className="mt-2 text-[15px] text-muted">{t("writingSub")}</p>
-      </div>
-      <p className="-mt-4 text-[13px] text-muted tabular-nums" aria-hidden>
-        {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
-      </p>
-    </div>
-  );
-}
-
-/** Idea, pick, edit, style (port of apps/mobile/lib/screens/create_screen.dart). */
+/** Idea, pick, edit, style. */
 export function CreateScreen() {
   const t = useT("createScreen");
   const tp = useT("createParts");
@@ -310,22 +284,9 @@ export function CreateScreen() {
     if (!lyrics || busy) return;
     setBusy(true);
     setError(null);
-    const generationId = form.suggestions?.find((s) => s.id === form.picked)?.generationId;
-    const input = { ...toInput(form, lyrics, hasRecording), ...(profile ? { voiceProfile: profile } : {}), ...(generationId ? { generationId } : {}) };
     try {
-      const song = await createDraft(input, { idempotencyKey: keyFor(JSON.stringify(input)) });
-      markSong(song.id);
-      done.current = true;
-      // The lyrics are already agreed on, so start the music. If that fails, the next page has a button for it.
-      const jobId = await api.generate(song.id, { alternative: true }).then(
-        (r) => {
-          rememberJob(song.id, r.jobId);
-          return r.jobId;
-        },
-        () => null,
-      );
-      invalidate(keys.songs);
-      if (here.current) router.push(`/app/songs/${song.id}/generating${jobId ? `?job=${jobId}` : ""}`);
+      const path = await makeSong({ form, lyrics, hasRecording, profile, onDrafted: () => (done.current = true) });
+      if (here.current) router.push(path);
       else {
         done.current = false;
         setBusy(false);
@@ -471,7 +432,11 @@ export function CreateScreen() {
             onEditStyle={() => {
               patch({ step: "idea" });
               // After the step's own scroll to the top: straight to the style section.
-              setTimeout(() => document.getElementById("style-title")?.scrollIntoView({ block: "center", behavior: "instant" }), 60);
+              setTimeout(() => {
+                const style = document.getElementById("style-title");
+                style?.closest("details")?.setAttribute("open", "");
+                style?.scrollIntoView({ block: "center", behavior: "instant" });
+              }, 60);
             }}
             ownVoice={{ available: hasRecording, loading: accountLoading }}
           />
@@ -504,13 +469,18 @@ export function CreateScreen() {
         compact
         title={t("ideaTitle")}
         badge={
-          billingEnabled && billing && !outOfCredits ? (
-            <p className="text-[13px] text-muted">
-              {billing.unlimited ? t("proUnlimited") : t(billing.songCredits === 1 ? "freeLeftOne" : "freeLeftMany", { count: billing.songCredits })}
-            </p>
-          ) : undefined
+          <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+            {form.ownVoice && hasRecording && <VoiceChip onRemove={() => patch({ ownVoice: false })} />}
+            {billingEnabled && billing && !outOfCredits && (
+              <p className="text-[13px] text-muted">
+                {billing.unlimited ? t("proUnlimited") : t(billing.songCredits === 1 ? "freeLeftOne" : "freeLeftMany", { count: billing.songCredits })}
+              </p>
+            )}
+          </div>
         }
       />
+      {/* The voice test's recording may still be on its way here. */}
+      <ConsentUploadNotice hasOlder={hasRecording} className="mb-3" />
       {creditsNotice && <div className="mb-6">{creditsNotice}</div>}
       <IdeaStep
         form={form}
@@ -564,6 +534,21 @@ function Page({ children, wide }: { children: ReactNode; wide?: boolean }) {
   return <div className={cx("mx-auto animate-fade-up", wide ? "max-w-3xl lg:max-w-5xl" : "max-w-3xl")}>{children}</div>;
 }
 
+/** "In my voice" on the first step, so someone who came for that sees it is on. The switch is on the last step. */
+function VoiceChip({ onRemove }: { onRemove: () => void }) {
+  const t = useT("createScreen");
+  const tp = useT("createParts");
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/12 py-0.5 pr-0.5 pl-3 text-[13px] font-semibold text-accent">
+      <MicVocal className="size-4" aria-hidden />
+      {tp("inMyVoice")}
+      <button type="button" onClick={onRemove} aria-label={t("removeMyVoice")} className="relative grid size-8 place-items-center rounded-full after:absolute after:-inset-1.5 hover:bg-accent/15">
+        <X className="size-3.5" aria-hidden />
+      </button>
+    </span>
+  );
+}
+
 /** The suggestion inputs saved in `askedFor`, or null when there are none. */
 function parsePrompt(askedFor: string | null): Record<string, unknown> | null {
   if (!askedFor) return null;
@@ -573,27 +558,4 @@ function parsePrompt(askedFor: string | null): Record<string, unknown> | null {
   } catch {
     return null;
   }
-}
-
-/** Why the song wasn't created. */
-function CreateError({ error, onRetry }: { error: unknown; onRetry: () => unknown }) {
-  const t = useT("createScreen");
-  if (isApiError(error, "no_voice_recording"))
-    return (
-      <Notice tone="warn">
-        <p className="font-semibold">{t("noVoiceTitle")}</p>
-        <p className="text-muted">{t("noVoiceBody")}</p>
-        <Link href="/app/voice-test" className="inline-flex min-h-11 items-center font-semibold text-accent hover:underline">
-          {t("takeVoiceTest")}
-        </Link>
-      </Notice>
-    );
-  if (isApiError(error, "ai_refused"))
-    return (
-      <Notice tone="error">
-        <p className="font-semibold">{t("tryDifferent")}</p>
-        <p className="text-muted">{errorMessage(error)}</p>
-      </Notice>
-    );
-  return <InlineError error={error} onRetry={isApiError(error, "validation_error") ? undefined : onRetry} />;
 }

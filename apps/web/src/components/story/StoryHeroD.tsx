@@ -1,17 +1,22 @@
 "use client";
 
 import Image from "next/image";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { ArrowRight } from "lucide-react";
-import { LinkButton, cx } from "@/components/ui";
+import { MusicLinkButton } from "@/components/MusicButton";
+import { cx } from "@/components/ui";
+import { signInFirst } from "@/components/auth/signInStore";
+import { storyFontVars } from "./fonts";
 import { storySerif, useStoryLang } from "./StoryLang";
 import { useTick } from "./useTick";
 import photo from "./pankaj.jpg";
+import "./story.css";
 
 /*
  * Design D, section 1: the founder's quote plays like a lyric video. Each beat lights the next word in the
  * "sung" colour; the heart / mind / far-sight tiles light while the karaoke is inside their part of the
  * quote, and all of them when it is done. His photo sits on the right (below on phones).
+ * The signed-in home shows it too (`inApp`), smaller, under the create box and without the landing page's buttons.
  */
 
 /** His own voice note, once there is a file for it. Until then the button only shows the waveform moving. */
@@ -62,8 +67,13 @@ function Note({ size }: { size: number }) {
   );
 }
 
-export function StoryHeroD() {
+export function StoryHeroD({ inApp = false }: { inApp?: boolean }) {
   const { t, shown } = useStoryLang();
+  const headingId = useId();
+  // The home page has its own main heading above this card.
+  const Heading = inApp ? "h2" : "h1";
+  // How far the rings round the photo spread. Less on the home page, where it sits near the page's edge.
+  const spread = inApp ? "[--sd-pulse-to:1.14]" : "[--sd-pulse-to:1.4]";
   const n = useTick(400, shown);
 
   // The quote's words, each with the part (0 heart, 1 mind, 2 far sight) it belongs to.
@@ -99,10 +109,14 @@ export function StoryHeroD() {
 
   return (
     <section
-      aria-labelledby="hero-q"
-      className="mx-auto max-w-[1200px] overflow-x-clip px-4 pt-10 pb-20 sm:px-6 sm:pt-12 lg:pb-24"
+      aria-labelledby={headingId}
+      className={
+        inApp
+          ? `${storyFontVars} py-4`
+          : "mx-auto max-w-[1200px] overflow-x-clip px-4 pt-10 pb-20 sm:px-6 sm:pt-12 lg:pb-24"
+      }
     >
-      <div className="grid items-center gap-12 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] lg:gap-14">
+      <div className={cx("grid items-center gap-12 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]", inApp ? "lg:gap-10" : "lg:gap-14")}>
         <div className="min-w-0">
           <p className="inline-flex max-w-full items-center gap-2 rounded-full bg-accent/12 px-3.5 py-1.5 text-[13px] font-semibold text-accent">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden className="shrink-0">
@@ -111,9 +125,12 @@ export function StoryHeroD() {
             <span className="min-w-0">{t.badge}</span>
           </p>
 
-          <h1
-            id="hero-q"
-            className="mt-6 text-[27px] leading-[1.55] font-semibold tracking-[-0.01em] break-words sm:text-[34px] lg:text-[42px]"
+          <Heading
+            id={headingId}
+            className={cx(
+              "leading-[1.55] font-semibold tracking-[-0.01em] break-words",
+              inApp ? "mt-4 text-[22px] sm:text-[26px] lg:text-[29px]" : "mt-6 text-[27px] sm:text-[34px] lg:text-[42px]",
+            )}
             style={{ fontFamily: storySerif(shown) }}
           >
             <span className="sr-only">{sentence}</span>
@@ -136,56 +153,59 @@ export function StoryHeroD() {
                 );
               })}
             </span>
-          </h1>
+          </Heading>
           {t.quoteNote ? <p className="mt-2.5 text-[13px] text-muted">{t.quoteNote}</p> : null}
 
-          <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-3">
-            <button
-              type="button"
-              onClick={togglePlay}
-              aria-label={playing ? t.pause : t.play}
-              className="inline-flex min-h-[52px] max-w-full cursor-pointer items-center gap-3 rounded-full border border-line bg-card py-1.5 pr-5 pl-2 text-fg transition-colors hover:bg-card-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-            >
-              <span className="grid size-[38px] shrink-0 place-items-center rounded-full bg-accent text-accent-ink">
-                {playing ? (
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-                    <rect x="5" y="4" width="5" height="16" rx="1" />
-                    <rect x="14" y="4" width="5" height="16" rx="1" />
-                  </svg>
-                ) : (
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden className="rtl:-scale-x-100">
-                    <path d="M7 4v16l13-8z" />
-                  </svg>
-                )}
-              </span>
-              <span aria-hidden className={cx("sd-wv flex h-[26px] shrink-0 items-center gap-[3px]", playing && "sd-on")}>
-                {WAVE.map(([h, d], i) => (
-                  <span key={i} style={{ height: h, animationDelay: `${d}s` }} />
-                ))}
-              </span>
-              <span className="min-w-0 text-left text-sm font-semibold rtl:text-right">{t.listen}</span>
-            </button>
-            <span className="text-sm text-muted">{t.listenSub}</span>
-            {VOICE_NOTE_SRC ? (
-              <audio
-                ref={audioRef}
-                src={VOICE_NOTE_SRC}
-                preload="none"
-                onPlay={() => setPlaying(true)}
-                onPause={() => setPlaying(false)}
-                onEnded={() => setPlaying(false)}
-              />
-            ) : null}
-          </div>
+          {(!inApp || VOICE_NOTE_SRC) && (
+            <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-3">
+              <button
+                type="button"
+                onClick={togglePlay}
+                aria-label={playing ? t.pause : t.play}
+                className="inline-flex min-h-[52px] max-w-full cursor-pointer items-center gap-3 rounded-full border border-line bg-card py-1.5 pr-5 pl-2 text-fg transition-colors hover:bg-card-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              >
+                <span className="grid size-[38px] shrink-0 place-items-center rounded-full bg-accent text-accent-ink">
+                  {playing ? (
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+                      <rect x="5" y="4" width="5" height="16" rx="1" />
+                      <rect x="14" y="4" width="5" height="16" rx="1" />
+                    </svg>
+                  ) : (
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden className="rtl:-scale-x-100">
+                      <path d="M7 4v16l13-8z" />
+                    </svg>
+                  )}
+                </span>
+                <span aria-hidden className={cx("sd-wv flex h-[26px] shrink-0 items-center gap-[3px]", playing && "sd-on")}>
+                  {WAVE.map(([h, d], i) => (
+                    <span key={i} style={{ height: h, animationDelay: `${d}s` }} />
+                  ))}
+                </span>
+                <span className="min-w-0 text-left text-sm font-semibold rtl:text-right">{t.listen}</span>
+              </button>
+              <span className="text-sm text-muted">{t.listenSub}</span>
+              {VOICE_NOTE_SRC ? (
+                <audio
+                  ref={audioRef}
+                  src={VOICE_NOTE_SRC}
+                  preload="none"
+                  onPlay={() => setPlaying(true)}
+                  onPause={() => setPlaying(false)}
+                  onEnded={() => setPlaying(false)}
+                />
+              ) : null}
+            </div>
+          )}
 
-          <ul className="mt-8 grid list-none gap-3 p-0 sm:grid-cols-3">
+          <ul className={cx("grid list-none gap-3 p-0 sm:grid-cols-3", inApp ? "mt-6" : "mt-8")}>
             {tiles.map((tile, i) => {
               const on = done || currentPart === i;
               return (
                 <li
                   key={i}
                   className={cx(
-                    "min-w-0 rounded-[18px] border p-4 transition-[border-color,background-color] duration-300",
+                    "min-w-0 rounded-[18px] border transition-[border-color,background-color] duration-300",
+                    inApp ? "p-3.5" : "p-4",
                     on ? undefined : "border-line bg-card",
                   )}
                   style={
@@ -203,29 +223,31 @@ export function StoryHeroD() {
                   >
                     {TILE_ICONS[i]}
                   </span>
-                  <span className="mt-2.5 block text-[17px] font-bold break-words">{tile.title}</span>
+                  <span className={cx("mt-2.5 block font-bold break-words", inApp ? "text-[15px]" : "text-[17px]")}>{tile.title}</span>
                   <span className="mt-0.5 block text-[13px] break-words text-muted">{tile.sub}</span>
                 </li>
               );
             })}
           </ul>
 
-          <div className="mt-8 flex flex-wrap gap-3">
-            <LinkButton href="/app/create" size="lg" className="!h-auto min-h-[52px] max-w-full !rounded-full py-3 !whitespace-normal text-center">
-              {t.create}
-            </LinkButton>
-            <LinkButton href="/app" size="lg" variant="secondary" className="!h-auto min-h-[52px] max-w-full !rounded-full py-3 !whitespace-normal text-center">
-              {t.home}
-              <ArrowRight className="size-[18px] shrink-0 rtl:-scale-x-100" strokeWidth={2.2} aria-hidden />
-            </LinkButton>
-          </div>
+          {!inApp && (
+            <div className="mt-8 flex flex-wrap gap-3">
+              <MusicLinkButton href="/app/create" onClick={(e) => signInFirst(e, "/app/create")} size="lg" className="!h-auto min-h-[52px] max-w-full !rounded-full py-3 !whitespace-normal text-center">
+                {t.create}
+              </MusicLinkButton>
+              <MusicLinkButton href="/app" onClick={(e) => signInFirst(e, "/app")} size="lg" variant="secondary" className="!h-auto min-h-[52px] max-w-full !rounded-full py-3 !whitespace-normal text-center">
+                {t.home}
+                <ArrowRight className="size-[18px] shrink-0 rtl:-scale-x-100" strokeWidth={2.2} aria-hidden />
+              </MusicLinkButton>
+            </div>
+          )}
         </div>
 
-        <figure className="relative isolate m-0 w-full max-w-[280px] justify-self-center lg:max-w-[360px]">
-          <span aria-hidden className="sd-pulse [--sd-pulse-to:1.4] pointer-events-none absolute inset-0 rounded-[36px] border-2 border-accent/60" />
+        <figure className={cx("relative isolate m-0 w-full justify-self-center", inApp ? "max-w-[240px] lg:max-w-[300px]" : "max-w-[280px] lg:max-w-[360px]")}>
+          <span aria-hidden className={cx("sd-pulse pointer-events-none absolute inset-0 rounded-[36px] border-2 border-accent/60", spread)} />
           <span
             aria-hidden
-            className="sd-pulse [--sd-pulse-to:1.4] pointer-events-none absolute inset-0 rounded-[36px] border-2 border-accent2/50"
+            className={cx("sd-pulse pointer-events-none absolute inset-0 rounded-[36px] border-2 border-accent2/50", spread)}
             style={{ animationDelay: "-1.6s" }}
           />
           <div
@@ -239,7 +261,7 @@ export function StoryHeroD() {
                 src={photo}
                 alt={t.photoAlt}
                 placeholder="blur"
-                priority
+                priority={!inApp}
                 sizes="(min-width: 1024px) 360px, 280px"
                 className="block aspect-[4/5] h-auto w-full object-cover saturate-[0.85]"
               />

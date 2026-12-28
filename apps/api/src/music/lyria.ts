@@ -24,7 +24,7 @@ import type { Language, LyricLine, Song } from '../shared.ts';
 import type { AudioStorage } from '../storage/storage.ts';
 import { computePartGates, type PartGates } from '../duet.ts';
 import { ACESTEP_LANGUAGE, caption, keyScale, lyricsText, singableLines, songAudioPrefix } from './acestep.ts';
-import { matchWords, type HeardWord, type WordMatch } from './heard-words.ts';
+import { linesLeftOut, matchWords, type HeardWord, type WordMatch } from './heard-words.ts';
 import { ffmpegRunner, type FfmpegRunner } from './own-voice.ts';
 import type { GeneratedAudio, GeneratedSong, GenerationProgress, MusicProvider } from './provider.ts';
 import type { SplitTrack, StemSplitClient } from './split.ts';
@@ -38,6 +38,8 @@ export const LYRIA_API_REVISION = '2026-05-20';
 export const LYRIA_MODEL = 'lyria-3.5';
 /** Lyria took 35 s for a 2.5-minute song; past this something is wrong and the user should hear so. */
 const LYRIA_TIMEOUT_MS = 120_000;
+/** A take that left a line out is sung once more. No more than that: each take costs money (and about a minute). */
+export const LYRIA_MAX_TAKES = 2;
 
 export interface LyriaClientOptions {
   apiKey: string;
@@ -527,8 +529,9 @@ async function ticking<T>(work: Promise<T>, from: number, to: number, expectedMs
 /**
  * Lyria (full song with vocals, MP3) → stem splitter on the API server's CPU (`splitter`: backing +
  * vocals, the vocal gated per part for duets) → AudioStorage. While the split runs, `hear` (whisper-1)
- * listens to Lyria's MP3 for the line and word times (timeLyriaSong). Own voice is not done here
- * (routed.ts waits for the GPU box for it).
+ * listens to Lyria's MP3 for the line and word times (timeLyriaSong). When it hears a line left out,
+ * the song is sung again (LYRIA_MAX_TAKES) and the take that left out fewer is kept. Own voice is not
+ * done here (routed.ts waits for the GPU box for it).
  */
 export class LyriaMusicProvider implements MusicProvider {
   readonly name = 'lyria';
@@ -550,24 +553,41 @@ export class LyriaMusicProvider implements MusicProvider {
     };
     await report({ step: 'composing', progress: 3 });
     const planned = song.audio ? relayoutSong(song).lines : song.lines;
+    const prompt = lyriaPrompt({ ...song, lines: planned });
+    const texts = planned.map((l) => l.text);
 
-    const made = await ticking(this.lyria.compose(lyriaPrompt({ ...song, lines: planned })), 5, 55, expectedComposeMs(song.durationMs), (progress) =>
+    let made = await ticking(this.lyria.compose(prompt), 5, 55, expectedComposeMs(song.durationMs), (progress) =>
       report({ step: progress < 30 ? 'composing' : 'recording_voices', progress }),
     );
 
-    // Whisper listens while the song is split; a failure only leaves Lyria's own times.
-    const heard = this.hear?.(made.audio, made.mimeType, song.language).catch((err) => {
-      console.warn('[lyria] whisper could not time the lines:', err instanceof Error ? err.message : err);
-      return undefined;
-    });
-
+    // Whisper listens while the song is split.
+    const listening = this.listen(made, texts, song.language);
     await report({ step: 'splitting_parts', progress: 58 });
-    const flac = await this.toFlac(made.audio, made.mimeType);
-    const split = await ticking(this.splitter.splitAudio(flac, 'audio/flac'), 60, 88, expectedSplitMs(song.durationMs), (progress) =>
-      report({ step: 'splitting_parts', progress }),
-    );
+    let splitting = this.split(made, song.durationMs, report);
+    splitting.catch(() => {}); // awaited below, unless another take replaces this one
+
+    let ears = await listening;
+    const first = made;
+    for (let take = 2; take <= LYRIA_MAX_TAKES && ears.leftOut?.length; take++) {
+      console.warn(`[lyria] ${song.id}: ${ears.leftOut.length} line(s) left out (${ears.leftOut.map((i) => i + 1).join(', ')}); singing it once more.`);
+      try {
+        const again = await this.lyria.compose(prompt);
+        const heardAgain = await this.listen(again, texts, song.language);
+        if (heardAgain.leftOut && heardAgain.leftOut.length < ears.leftOut.length) [made, ears] = [again, heardAgain];
+      } catch (err) {
+        console.warn('[lyria] keeping the first take; another failed:', err instanceof Error ? err.message : err);
+        break;
+      }
+    }
+    if (made !== first) {
+      // Let the first take's split end before starting another: never two at once for one song.
+      await splitting.catch(() => {});
+      splitting = this.split(made, song.durationMs, report);
+    }
+
+    const split = await splitting;
     const audioMs = split.durationMs;
-    const { lines: timed, by } = timeLyriaSong(planned, made.text, await heard, audioMs);
+    const { lines: timed, by } = timeLyriaSong(planned, made.text, ears.words, audioMs);
     if (by === 'planned') console.warn('[lyria] could not match the sung lines to the song; keeping the planned times');
     else console.log(`[lyria] ${song.id}: lines timed by ${by === 'whisper' ? 'Whisper' : 'Lyria’s own times'}`);
 
@@ -611,6 +631,25 @@ export class LyriaMusicProvider implements MusicProvider {
     // The previous music stays: the song keeps it as another tune (tunes.ts), which also deletes it one day.
     const lines = timed ?? (song.audio ? planned : undefined);
     return lines ? { audio, lines } : { audio };
+  }
+
+  /** A take's words as Whisper heard them and the lines they miss; neither when nobody could listen. */
+  private async listen(made: LyriaSong, texts: string[], language: Language): Promise<{ words?: HeardWord[]; leftOut?: number[] }> {
+    if (!this.hear) return {};
+    try {
+      const words = await this.hear(made.audio, made.mimeType, language);
+      return { words, leftOut: linesLeftOut(texts, words) };
+    } catch (err) {
+      // Only leaves Lyria's own line times.
+      console.warn('[lyria] whisper could not time the lines:', err instanceof Error ? err.message : err);
+      return {};
+    }
+  }
+
+  /** A take in parts: backing and vocals. */
+  private async split(made: LyriaSong, durationMs: number, report: (p: GenerationProgress) => void | Promise<void>) {
+    const flac = await this.toFlac(made.audio, made.mimeType);
+    return ticking(this.splitter.splitAudio(flac, 'audio/flac'), 60, 88, expectedSplitMs(durationMs), (progress) => report({ step: 'splitting_parts', progress }));
   }
 
   private track(tracks: Partial<Record<SplitTrack, string>>, name: SplitTrack): string {

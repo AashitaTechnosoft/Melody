@@ -16,7 +16,7 @@ const ACTIVE_SHADOW =
  * in order; the one being worked on lights up with a "Now" pill, moving on every 7 beats. On wide
  * screens a dot runs along a short line from each card to the next.
  */
-export function StoryMake() {
+export function StoryMake({ inApp }: { inApp?: boolean }) {
   const { t, shown } = useStoryLang();
   const beat = useTick(400, shown);
   const stage = Math.floor(beat / 7) % 3;
@@ -33,7 +33,7 @@ export function StoryMake() {
       </h2>
       <p className="mt-2.5 text-[17px] break-words text-muted sm:text-[18px]">{t.makeSub}</p>
 
-      <ol className="mt-10 grid list-none grid-cols-1 gap-5 p-0 lg:grid-cols-3 lg:gap-7">
+      <ol className={`mt-10 grid list-none grid-cols-1 gap-5 p-0 ${inApp ? "xl:grid-cols-3 xl:gap-7" : "lg:grid-cols-3 lg:gap-7"}`}>
         <Card active={stage === 0} label={t.c1} labelClass="text-accent" now={t.now} flow rtl={rtl}>
           <span className="mt-4 inline-block self-start rounded-md bg-accent3/15 px-2.5 py-[3px] text-[12px] font-bold text-accent3">
             {t.chorus}

@@ -1,0 +1,635 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Melody naya home page design</title>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Mukta:wght@400;500;600;700&family=Kalam:wght@400;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}a:hover{color:inherit;text-decoration:underline}
+.light{--bg:#FBF7F8;--card:#FFFFFF;--soft:#F4EEF1;--line:#E6DCE2;--ink:#231C28;--muted:#675E6D;--coral:#CF2941;--onCoral:#FFFFFF;--indigo:#4743C4;--onIndigo:#FFFFFF;--amber:#8F4F04;--onAmber:#FFFFFF;--rule:#ECE7F5;--shadow:0 12px 32px rgba(80,30,55,.08);color-scheme:light}
+.dark{--bg:#0D0B10;--card:#19161F;--soft:#231F2B;--line:#352F40;--ink:#F7F3F8;--muted:#B2A9BA;--coral:#FF6E7C;--onCoral:#220509;--indigo:#ABA8FF;--onIndigo:#141138;--amber:#F2B75F;--onAmber:#261702;--rule:#2C2837;--shadow:0 12px 32px rgba(0,0,0,.45);color-scheme:dark}
+.mx,.mx *{box-sizing:border-box}
+.mx button,.mx input,.mx textarea{font:inherit;color:inherit}
+.mx button,.mx label[for=photo]{cursor:pointer}
+.mx :focus-visible{outline:3px solid var(--coral);outline-offset:2px}
+.mx ::placeholder{color:var(--muted)}
+.mx #photo:focus-visible+label{outline:3px solid var(--coral);outline-offset:2px}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes eq{0%,100%{transform:scaleY(.3)}50%{transform:scaleY(1)}}
+@container (max-width:720px){.wide{display:none!important}.h1{font-size:34px!important}.pad{padding-left:14px!important;padding-right:14px!important}.kind{align-items:center!important;text-align:center!important;padding:12px 6px!important}.card{padding:16px!important}.kn{font-size:18px!important}.split{grid-template-columns:minmax(0,1fr)!important}.tabs{display:grid!important}}
+@media (prefers-reduced-motion:reduce){.mx *{animation:none!important}}
+</style>
+</head>
+<body>
+<div id="filebar" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px;padding:8px 12px;background:#231C28;color:#FFFFFF;font:600 16px 'Mukta',system-ui,sans-serif">
+<span>Melody design file</span>
+<button type="button" id="save" style="min-height:44px;padding:0 22px;border:0;border-radius:999px;background:#FFFFFF;color:#231C28;font:700 16px 'Mukta',system-ui,sans-serif;cursor:pointer">Download</button>
+<button type="button" id="send" style="min-height:44px;padding:0 22px;border:0;border-radius:999px;background:#CF2941;color:#FFFFFF;font:700 16px 'Mukta',system-ui,sans-serif;cursor:pointer">Share</button>
+<span id="filenote" role="status" hidden style="width:100%;text-align:center;font-weight:500"></span>
+</div>
+<div id="app"></div>
+<template id="tpl">
+<div class="mx {{themeClass}}" style="container-type: inline-size; background: var(--bg); color: var(--ink); font-family: 'Mukta', system-ui, sans-serif; font-size: 17px; line-height: 1.5; min-height: 100vh">
+
+<header id="top" style="background: var(--card); border-bottom: 1px solid var(--line)">
+  <div class="pad" style="max-width: 1080px; margin: 0 auto; padding: 12px 32px; display: flex; align-items: center; gap: 12px">
+    <a href="#top" aria-label="Melody" style="display: flex; align-items: center; gap: 10px; font-family: 'Baloo 2', sans-serif; font-weight: 800; font-size: 23px">
+      <svg width="34" height="34" viewBox="0 0 1024 1024" aria-hidden="true"><rect width="1024" height="1024" rx="236" fill="#D5283F"></rect><path d="M384 628q32-54 64 0t64 0t64 0t64 0" fill="none" stroke="#fff" stroke-width="52" stroke-linecap="round"></path><path d="M318 784L512 258L706 784" fill="none" stroke="#fff" stroke-width="104" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+      <span>Melody</span>
+    </a>
+    <nav class="wide" aria-label="{{t.navLabel}}" style="display: flex; align-items: center; gap: 4px; margin-left: 20px; font-weight: 600">
+      <a href="#top" aria-current="page" style="padding: 8px 14px; border-radius: 999px; background: var(--soft)">{{t.navHome}}</a>
+      <a href="#sing" style="padding: 8px 14px; color: var(--muted)">{{t.navSing}}</a>
+      <a href="#mine" style="padding: 8px 14px; color: var(--muted)">{{t.navMine}}</a>
+      <button type="button" onClick="{{notHere}}" style="min-height: 44px; padding: 0 14px; border: 0; background: none; color: var(--muted); font-weight: 600">{{t.navTools}}</button>
+    </nav>
+    <div style="margin-left: auto; display: flex; align-items: center; gap: 8px">
+      <div role="group" aria-label="Language" style="display: flex; background: var(--soft); border-radius: 999px; padding: 3px">
+        <button type="button" onClick="{{toHi}}" aria-pressed="{{isHi}}" style="min-height: 38px; padding: 0 12px; border: 0; border-radius: 999px; font-weight: 700; background: {{hiBg}}">हिंदी</button>
+        <button type="button" onClick="{{toEn}}" aria-pressed="{{isEn}}" style="min-height: 38px; padding: 0 12px; border: 0; border-radius: 999px; font-weight: 700; background: {{enBg}}">EN</button>
+      </div>
+      <button type="button" onClick="{{toggleTheme}}" aria-label="{{themeLabel}}" title="{{themeLabel}}" style="width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: 999px; border: 1px solid var(--line); background: var(--card)">
+        <sc-if value="{{isLight}}" hint-placeholder-val="{{true}}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"></path></svg></sc-if>
+        <sc-if value="{{isDark}}" hint-placeholder-val="{{false}}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg></sc-if>
+      </button>
+      <span class="wide" aria-hidden="true" style="width: 40px; height: 40px; border-radius: 999px; display: grid; place-items: center; background: var(--indigo); color: var(--onIndigo); font-weight: 700">P</span>
+    </div>
+  </div>
+</header>
+
+<main class="pad" style="max-width: 880px; margin: 0 auto; padding: 28px 32px 40px; display: flex; flex-direction: column; gap: 22px">
+  <div>
+    <p style="margin: 0; color: var(--muted)">{{t.hello}}</p>
+    <h1 class="h1" style="margin: 0; font-family: 'Baloo 2', sans-serif; font-weight: 800; font-size: 46px; line-height: 1.25">{{t.headline}}</h1>
+    <p style="margin: 0; color: var(--muted); font-size: 18px">{{t.sub}}</p>
+  </div>
+
+  <div role="group" aria-label="{{t.kinds}}" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px">
+    <sc-for list="{{kinds}}" as="k" hint-placeholder-count="3">
+      <button type="button" class="kind" onClick="{{k.pick}}" aria-pressed="{{k.on}}" style="display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 4px; padding: 18px; border-radius: 20px; border: 2px solid {{k.border}}; background: {{k.bg}}">
+        <span aria-hidden="true" style="width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; background: {{k.color}}; color: {{k.ink}}">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="{{k.icon}}"></path></svg>
+        </span>
+        <span class="kn" style="font-family: 'Baloo 2', sans-serif; font-weight: 700; font-size: 21px; line-height: 1.35">{{k.name}}</span>
+        <span class="wide" style="color: var(--muted); font-size: 15px; line-height: 1.35">{{k.desc}}</span>
+      </button>
+    </sc-for>
+  </div>
+
+  <section class="card" aria-labelledby="step1" style="background: var(--card); border: 1px solid var(--line); border-radius: 24px; box-shadow: var(--shadow); padding: 24px; display: flex; flex-direction: column; gap: 16px">
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+      <h2 id="step1" style="margin: 0; display: flex; align-items: center; gap: 10px; font-family: 'Baloo 2', sans-serif; font-size: 22px"><span aria-hidden="true" style="width: 30px; height: 30px; flex: none; border-radius: 999px; display: grid; place-items: center; background: var(--ink); color: var(--card); font-size: 16px">1</span><span>{{t.step1}}</span></h2>
+      <div style="margin-left: auto; display: flex; align-items: center; gap: 8px">
+        <sc-if value="{{songKind}}" hint-placeholder-val="{{true}}">
+          <div role="group" aria-label="{{t.modeLabel}}" style="display: flex; background: var(--soft); border-radius: 999px; padding: 3px">
+            <button type="button" onClick="{{modeIdea}}" aria-pressed="{{isIdea}}" style="min-height: 40px; padding: 0 14px; border: 0; border-radius: 999px; font-weight: 700; font-size: 15px; background: {{ideaBg}}">{{t.modeIdea}}</button>
+            <button type="button" onClick="{{modeLyrics}}" aria-pressed="{{isLyrics}}" style="min-height: 40px; padding: 0 14px; border: 0; border-radius: 999px; font-weight: 700; font-size: 15px; background: {{lyricsBg}}">{{t.modeLyrics}}</button>
+          </div>
+        </sc-if>
+        <button type="button" onClick="{{reset}}" style="min-height: 44px; padding: 0 6px; border: 0; background: none; color: var(--coral); font-weight: 700">{{t.fresh}}</button>
+      </div>
+    </div>
+
+    <sc-if value="{{isSomeone}}" hint-placeholder-val="{{false}}">
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <label for="who" style="font-weight: 600">{{t.name}}</label>
+        <input id="who" value="{{name}}" onChange="{{typeName}}" placeholder="{{t.namePh}}" style="min-height: 48px; padding: 0 16px; border-radius: 14px; border: 1px solid var(--line); background: var(--soft)">
+        <input aria-label="{{t.fromPh}}" value="{{from}}" onChange="{{typeFrom}}" placeholder="{{t.fromPh}}" style="min-height: 48px; padding: 0 16px; border-radius: 14px; border: 1px solid var(--line); background: var(--soft)">
+        <sc-for list="{{whoRows}}" as="row" hint-placeholder-count="2">
+          <div role="group" aria-label="{{row.label}}" style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+            <span style="width: 76px; color: var(--muted); font-weight: 600">{{row.label}}</span>
+            <sc-for list="{{row.chips}}" as="c" hint-placeholder-count="4">
+              <button type="button" onClick="{{c.pick}}" aria-pressed="{{c.on}}" style="min-height: 44px; padding: 0 15px; border-radius: 999px; font-weight: 600; border: 1.5px solid {{c.border}}; background: {{c.bg}}; color: {{c.fg}}">{{c.name}}</button>
+            </sc-for>
+          </div>
+        </sc-for>
+      </div>
+    </sc-if>
+
+    <div style="border-left: 3px solid var(--coral); padding-left: 14px">
+      <textarea aria-label="{{t.step1}}" rows="3" value="{{idea}}" onChange="{{typeIdea}}" placeholder="{{placeholder}}" style="display: block; width: 100%; border: 0; resize: vertical; background: repeating-linear-gradient(transparent 0 35px, var(--rule) 35px 36px); background-attachment: local; line-height: 36px; font-size: 20px; padding: 0"></textarea>
+    </div>
+
+    <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
+      <button type="button" onClick="{{speak}}" aria-pressed="{{listening}}" style="display: inline-flex; align-items: center; gap: 8px; min-height: 50px; padding: 0 22px; border-radius: 999px; border: 0; background: var(--ink); color: var(--card); font-weight: 700">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3"></path></svg>
+        <span>{{micLabel}}</span>
+      </button>
+      <input id="photo" type="file" accept="image/*" onChange="{{pickPhoto}}" style="position: absolute; width: 1px; height: 1px; opacity: 0">
+      <label for="photo" style="display: inline-flex; align-items: center; gap: 8px; min-height: 50px; padding: 0 22px; border-radius: 999px; background: var(--soft); font-weight: 700">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM21 15l-5-5L5 20"></path></svg>
+        <span>{{t.photo}}</span>
+      </label>
+      <button type="button" onClick="{{useSample}}" style="min-height: 44px; padding: 0 6px; border: 0; background: none; color: var(--muted); text-decoration: underline">{{t.samplePhoto}}</button>
+    </div>
+
+    <sc-if value="{{hasPhoto}}" hint-placeholder-val="{{false}}">
+      <div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: center; background: var(--soft); border-radius: 16px; padding: 12px">
+        <sc-if value="{{photo}}" hint-placeholder-val="{{false}}"><img src="{{photo}}" alt="{{t.photoAdded}}" style="width: 96px; height: 96px; object-fit: cover; border-radius: 12px"></sc-if>
+        <sc-if value="{{sample}}" hint-placeholder-val="{{false}}"><svg width="96" height="96" viewBox="0 0 96 96" role="img" aria-label="{{t.photoAdded}}"><rect width="96" height="96" rx="12" fill="#3D4A6B"></rect><rect x="14" y="14" width="68" height="68" rx="4" fill="#7C93BD"></rect><path d="M48 14v68M14 48h68" stroke="#EDE6DA" stroke-width="5"></path><path d="M26 22l-4 12M40 30l-4 12M64 20l-4 12M76 34l-4 12M30 56l-4 12M66 58l-4 12" stroke="#E8F0FF" stroke-width="3" stroke-linecap="round"></path></svg></sc-if>
+        <div style="flex: 1 1 200px; display: flex; flex-direction: column; gap: 8px">
+          <strong>{{t.photoAdded}}</strong>
+          <div style="display: flex; flex-wrap: wrap; gap: 8px">
+            <button type="button" onClick="{{writeFromPhoto}}" style="min-height: 44px; padding: 0 18px; border-radius: 999px; border: 0; background: var(--coral); color: var(--onCoral); font-weight: 700">{{photoBtn}}</button>
+            <button type="button" onClick="{{removePhoto}}" style="min-height: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); font-weight: 600">{{t.remove}}</button>
+          </div>
+        </div>
+      </div>
+    </sc-if>
+
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+      <span style="color: var(--muted); font-weight: 600">{{t.tryLabel}}</span>
+      <sc-for list="{{examples}}" as="e" hint-placeholder-count="3">
+        <button type="button" onClick="{{e.pick}}" style="min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1px dashed var(--line); background: var(--card); font-size: 15px">{{e.text}}</button>
+      </sc-for>
+    </div>
+
+    <div style="border-top: 1px solid var(--line); padding-top: 16px; display: flex; flex-direction: column; gap: 12px">
+      <h2 style="margin: 0; display: flex; align-items: center; gap: 10px; font-family: 'Baloo 2', sans-serif; font-size: 22px"><span aria-hidden="true" style="width: 30px; height: 30px; flex: none; border-radius: 999px; display: grid; place-items: center; background: var(--ink); color: var(--card); font-size: 16px">2</span><span>{{t.step2}}</span></h2>
+      <sc-for list="{{rows}}" as="row" hint-placeholder-count="3">
+        <div role="group" aria-label="{{row.label}}" style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+          <span style="width: 76px; color: var(--muted); font-weight: 600">{{row.label}}</span>
+          <sc-for list="{{row.chips}}" as="c" hint-placeholder-count="4">
+            <button type="button" onClick="{{c.pick}}" aria-pressed="{{c.on}}" style="min-height: 44px; padding: 0 15px; border-radius: 999px; font-weight: 600; border: 1.5px solid {{c.border}}; background: {{c.bg}}; color: {{c.fg}}">{{c.name}}</button>
+          </sc-for>
+        </div>
+      </sc-for>
+      <sc-if value="{{songKind}}" hint-placeholder-val="{{true}}">
+        <button type="button" onClick="{{toggleMore}}" aria-expanded="{{more}}" style="align-self: flex-start; min-height: 44px; border: 0; background: none; padding: 0; color: var(--coral); font-weight: 700">{{moreLabel}}</button>
+      </sc-if>
+    </div>
+
+    <button type="button" onClick="{{make}}" style="display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 64px; border: 0; border-radius: 999px; background: {{accent}}; color: {{accentInk}}; font-family: 'Baloo 2', sans-serif; font-weight: 800; font-size: 23px">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M11 3l1.9 5.6L18.5 10.5l-5.6 1.9L11 18l-1.9-5.6L3.5 10.5l5.6-1.9zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"></path></svg>
+      <span>{{bigLabel}}</span>
+    </button>
+    <p role="status" style="margin: 0; text-align: center; font-size: 15px; color: {{hintColor}}">{{hintText}}</p>
+  </section>
+
+  <section aria-live="polite" style="display: flex; flex-direction: column; gap: 10px">
+    <p style="margin: 0; font-weight: 700; color: var(--muted)">{{resultTag}}</p>
+
+    <sc-if value="{{isWriting}}" hint-placeholder-val="{{false}}">
+      <div style="background: var(--card); border: 1px solid var(--line); border-radius: 24px; padding: 36px 20px; text-align: center">
+        <div aria-hidden="true" style="display: flex; gap: 6px; height: 40px; justify-content: center">
+          <span style="width: 6px; border-radius: 999px; background: var(--coral); animation: eq 1s ease-in-out infinite"></span>
+          <span style="width: 6px; border-radius: 999px; background: var(--coral); animation: eq 1s ease-in-out .15s infinite"></span>
+          <span style="width: 6px; border-radius: 999px; background: var(--coral); animation: eq 1s ease-in-out .3s infinite"></span>
+          <span style="width: 6px; border-radius: 999px; background: var(--coral); animation: eq 1s ease-in-out .45s infinite"></span>
+          <span style="width: 6px; border-radius: 999px; background: var(--coral); animation: eq 1s ease-in-out .6s infinite"></span>
+        </div>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{showCassette}}" hint-placeholder-val="{{true}}">
+      <div class="card split" style="background: var(--card); border: 1px solid var(--line); border-radius: 24px; box-shadow: var(--shadow); padding: 24px; display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 24px; align-items: start">
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <div style="background: #2B2233; border: 1px solid #4A3D55; border-radius: 18px; padding: 14px 16px 10px">
+            <div style="background: #FFF6EA; color: #231C28; border-radius: 10px; padding: 8px 14px 14px">
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 3px solid #CF2941">
+                <span style="font-family: 'Kalam', cursive; font-weight: 700; font-size: 22px; line-height: 1.7">{{tapeTitle}}</span>
+                <span style="font-family: 'Baloo 2', sans-serif; font-weight: 800; font-size: 28px; color: #CF2941">{{side}}</span>
+              </div>
+              <div aria-hidden="true" style="margin-top: 12px; display: flex; justify-content: space-between; align-items: center; background: #3B3044; border-radius: 999px; padding: 8px 16px">
+                <svg width="52" height="52" viewBox="0 0 54 54" style="animation: spin 2.4s linear infinite; animation-play-state: {{spin}}"><circle cx="27" cy="27" r="25" fill="#FFF6EA"></circle><circle cx="27" cy="27" r="10" fill="#2B2233"></circle><path d="M27 17V7M27 37v10M18 22l-9-5M36 32l9 5M18 32l-9 5M36 22l9-5" stroke="#2B2233" stroke-width="4" stroke-linecap="round"></path></svg>
+                <span style="width: 90px; height: 30px; border-radius: 6px; background: #17111D; border: 2px solid #FFF6EA"></span>
+                <svg width="52" height="52" viewBox="0 0 54 54" style="animation: spin 2.4s linear infinite; animation-play-state: {{spin}}"><circle cx="27" cy="27" r="25" fill="#FFF6EA"></circle><circle cx="27" cy="27" r="10" fill="#2B2233"></circle><path d="M27 17V7M27 37v10M18 22l-9-5M36 32l9 5M18 32l-9 5M36 22l9-5" stroke="#2B2233" stroke-width="4" stroke-linecap="round"></path></svg>
+              </div>
+            </div>
+            <div aria-hidden="true" style="display: flex; justify-content: center; gap: 46px; padding-top: 9px">
+              <span style="width: 10px; height: 10px; border-radius: 999px; background: #17111D"></span>
+              <span style="width: 10px; height: 10px; border-radius: 999px; background: #17111D"></span>
+              <span style="width: 10px; height: 10px; border-radius: 999px; background: #17111D"></span>
+            </div>
+          </div>
+          <div role="group" aria-label="{{t.versions}}" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; background: var(--soft); border-radius: 999px; padding: 4px">
+            <button type="button" onClick="{{sideA}}" aria-pressed="{{isA}}" style="min-height: 44px; border: 0; border-radius: 999px; font-weight: 700; background: {{aBg}}">{{t.sideA}}</button>
+            <button type="button" onClick="{{sideB}}" aria-pressed="{{isB}}" style="min-height: 44px; border: 0; border-radius: 999px; font-weight: 700; background: {{bBg}}">{{t.sideB}}</button>
+          </div>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 14px; min-width: 0">
+          <sc-if value="{{viewing}}" hint-placeholder-val="{{true}}">
+            <div style="font-size: 19px; line-height: 1.95">
+              <sc-for list="{{lines}}" as="ln" hint-placeholder-count="4"><p style="margin: 0">{{ln.text}}</p></sc-for>
+            </div>
+          </sc-if>
+          <sc-if value="{{editing}}" hint-placeholder-val="{{false}}">
+            <textarea aria-label="{{t.edit}}" rows="6" value="{{editText}}" onChange="{{typeLyrics}}" style="width: 100%; font-size: 17px; line-height: 1.8; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--soft)"></textarea>
+          </sc-if>
+          <sc-if value="{{stReady}}" hint-placeholder-val="{{false}}">
+            <div style="display: flex; flex-wrap: wrap; gap: 8px">
+              <button type="button" onClick="{{again}}" style="min-height: 48px; padding: 0 18px; border-radius: 999px; border: 1.5px solid var(--line); background: var(--card); font-weight: 700">{{t.again}}</button>
+              <button type="button" onClick="{{toggleEdit}}" style="min-height: 48px; padding: 0 18px; border-radius: 999px; border: 1.5px solid var(--line); background: var(--card); font-weight: 700">{{editLabel}}</button>
+              <button type="button" onClick="{{toSong}}" style="min-height: 48px; padding: 0 22px; border-radius: 999px; border: 0; background: var(--coral); color: var(--onCoral); font-weight: 700">{{t.toSong}}</button>
+            </div>
+          </sc-if>
+          <sc-if value="{{stMaking}}" hint-placeholder-val="{{false}}">
+            <div>
+              <p style="margin: 0 0 6px; font-weight: 700">{{t.making}} · {{pct}}%</p>
+              <div role="progressbar" aria-label="{{t.making}}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{pct}}" style="height: 10px; border-radius: 999px; background: var(--soft); overflow: hidden"><div style="height: 100%; width: {{pct}}%; background: var(--coral)"></div></div>
+            </div>
+          </sc-if>
+          <sc-if value="{{canPlay}}" hint-placeholder-val="{{true}}">
+            <div style="display: flex; flex-wrap: wrap; gap: 8px">
+              <button type="button" onClick="{{play}}" style="display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 24px; border-radius: 999px; border: 0; background: var(--coral); color: var(--onCoral); font-weight: 700"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="{{playIcon}}"></path></svg><span>{{playLabel}}</span></button>
+              <sc-if value="{{stDone}}" hint-placeholder-val="{{false}}">
+                <button type="button" onClick="{{newTune}}" style="min-height: 48px; padding: 0 18px; border-radius: 999px; border: 1.5px solid var(--line); background: var(--card); font-weight: 700">{{t.newTune}}</button>
+                <button type="button" onClick="{{showOnly}}" style="min-height: 48px; padding: 0 18px; border-radius: 999px; border: 1.5px solid var(--line); background: var(--card); font-weight: 700">{{t.download}}</button>
+                <button type="button" onClick="{{showOnly}}" style="min-height: 48px; padding: 0 18px; border-radius: 999px; border: 1.5px solid var(--line); background: var(--card); font-weight: 700">{{t.share}}</button>
+                <button type="button" onClick="{{showOnly}}" style="min-height: 48px; padding: 0 18px; border-radius: 999px; border: 1.5px solid var(--line); background: var(--card); font-weight: 700">{{t.singAlong}}</button>
+              </sc-if>
+            </div>
+          </sc-if>
+        </div>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{showVerse}}" hint-placeholder-val="{{false}}">
+      <div class="card" style="background: var(--card); border: 1px solid var(--line); border-radius: 24px; box-shadow: var(--shadow); padding: 24px; display: flex; flex-direction: column; gap: 14px">
+        <div style="position: relative; overflow: hidden; border-radius: 18px; background: {{verseBg}}; color: {{verseInk}}; padding: 30px 18px; text-align: center">
+          <sc-if value="{{photo}}" hint-placeholder-val="{{false}}"><img src="{{photo}}" alt="" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: brightness(.38)"></sc-if>
+          <div style="position: relative">
+            <p style="margin: 0 0 6px; font-weight: 700">{{verseHead}}</p>
+            <sc-for list="{{lines}}" as="ln" hint-placeholder-count="4"><p style="margin: 0; font-family: 'Kalam', cursive; font-size: 22px; line-height: 1.9">{{ln.text}}</p></sc-for>
+          </div>
+        </div>
+        <sc-if value="{{editing}}" hint-placeholder-val="{{false}}">
+          <textarea aria-label="{{t.edit}}" rows="5" value="{{editText}}" onChange="{{typeLyrics}}" style="width: 100%; font-size: 17px; line-height: 1.8; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--soft)"></textarea>
+        </sc-if>
+        <sc-if value="{{stReady}}" hint-placeholder-val="{{false}}">
+          <div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: center">
+            <button type="button" onClick="{{again}}" style="min-height: 48px; padding: 0 18px; border-radius: 999px; border: 1.5px solid var(--line); background: var(--card); font-weight: 700">{{t.again}}</button>
+            <button type="button" onClick="{{toggleEdit}}" style="min-height: 48px; padding: 0 18px; border-radius: 999px; border: 1.5px solid var(--line); background: var(--card); font-weight: 700">{{editLabel}}</button>
+            <button type="button" onClick="{{showOnly}}" style="min-height: 48px; padding: 0 18px; border-radius: 999px; border: 1.5px solid var(--line); background: var(--card); font-weight: 700">{{t.share}}</button>
+            <button type="button" onClick="{{toSong}}" style="min-height: 48px; padding: 0 22px; border-radius: 999px; border: 0; background: {{accent}}; color: {{accentInk}}; font-weight: 700">{{t.toSong}}</button>
+          </div>
+        </sc-if>
+      </div>
+    </sc-if>
+  </section>
+
+  <section id="sing" class="card" style="display: flex; flex-wrap: wrap; gap: 16px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 24px; padding: 22px 24px">
+    <div style="flex: 1 1 240px">
+      <h2 style="margin: 0; font-family: 'Baloo 2', sans-serif; font-size: 22px">{{t.singTitle}}</h2>
+      <p style="margin: 0; color: var(--muted)">{{t.singSub}}</p>
+    </div>
+    <div style="flex: 1 1 300px; display: flex; gap: 8px">
+      <input aria-label="{{t.searchPh}}" placeholder="{{t.searchPh}}" style="flex: 1; min-width: 0; min-height: 48px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--line); background: var(--soft)">
+      <button type="button" onClick="{{notHere}}" style="min-height: 48px; padding: 0 20px; border-radius: 999px; border: 0; background: var(--ink); color: var(--card); font-weight: 700">{{t.search}}</button>
+    </div>
+  </section>
+
+  <section id="mine" style="display: flex; flex-direction: column; gap: 10px">
+    <h2 style="margin: 0; font-family: 'Baloo 2', sans-serif; font-size: 22px">{{t.wipTitle}} <span style="font-family: 'Mukta', sans-serif; font-size: 15px; font-weight: 600; color: var(--muted)">{{t.sampleWord}}</span></h2>
+    <sc-for list="{{wip}}" as="w" hint-placeholder-count="2">
+      <div style="display: flex; align-items: center; gap: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 12px 14px">
+        <span aria-hidden="true" style="width: 48px; height: 48px; flex: none; border-radius: 14px; display: grid; place-items: center; background: {{w.color}}; color: {{w.ink}}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="{{w.icon}}"></path></svg></span>
+        <span style="flex: 1; min-width: 0"><strong style="display: block">{{w.title}}</strong><span style="display: block; color: var(--muted); font-size: 15px">{{w.line}}</span></span>
+        <button type="button" onClick="{{notHere}}" style="flex: none; min-height: 44px; padding: 0 16px; border-radius: 999px; border: 0; background: var(--soft); font-weight: 700">{{w.action}}</button>
+      </div>
+    </sc-for>
+  </section>
+
+  <section style="display: flex; gap: 16px; align-items: flex-start; background: var(--soft); border-radius: 24px; padding: 22px 24px">
+    <span aria-hidden="true" style="width: 52px; height: 52px; flex: none; border-radius: 999px; display: grid; place-items: center; background: var(--coral); color: var(--onCoral); font-family: 'Baloo 2', sans-serif; font-weight: 800; font-size: 22px">P</span>
+    <div>
+      <p style="margin: 0; font-family: 'Kalam', cursive; font-size: 20px; line-height: 1.75">{{t.quote}}</p>
+      <p style="margin: 6px 0 0; color: var(--muted)">Pankaj · Founder, Aashita</p>
+    </div>
+  </section>
+</main>
+
+<sc-if value="{{toast}}" hint-placeholder-val="{{false}}">
+  <div role="status" style="position: sticky; bottom: 84px; z-index: 3; width: fit-content; max-width: 90%; margin: 0 auto 12px; background: var(--ink); color: var(--card); padding: 10px 18px; border-radius: 16px; font-weight: 600; text-align: center">{{toast}}</div>
+</sc-if>
+
+<nav class="tabs" aria-label="{{t.navLabel}}" style="display: none; grid-template-columns: repeat(4, minmax(0, 1fr)); position: sticky; bottom: 0; z-index: 2; background: var(--card); border-top: 1px solid var(--line); font-size: 13px; font-weight: 700">
+  <a href="#top" aria-current="page" style="display: flex; flex-direction: column; align-items: center; padding: 8px 4px; color: var(--coral)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z"></path></svg><span>{{t.navHome}}</span></a>
+  <a href="#sing" style="display: flex; flex-direction: column; align-items: center; padding: 8px 4px; color: var(--muted)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3"></path></svg><span>{{t.navSing}}</span></a>
+  <a href="#mine" style="display: flex; flex-direction: column; align-items: center; padding: 8px 4px; color: var(--muted)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"></path></svg><span>{{t.navMine}}</span></a>
+  <button type="button" onClick="{{notHere}}" style="display: flex; flex-direction: column; align-items: center; padding: 8px 4px; border: 0; background: none; color: var(--muted); font-weight: 700"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"></path></svg><span>{{t.navTools}}</span></button>
+</nav>
+</div>
+</template>
+<script>
+
+const ORIGINAL = '<!doctype html>\n' + document.documentElement.outerHTML + '\n';
+const mount = document.getElementById('app');
+const source = document.getElementById('tpl').content;
+let component;
+class DCLogic {
+  constructor() { this.state = {}; this.props = {}; }
+  setState(patch) { Object.assign(this.state, patch); draw(); }
+}
+class Component extends DCLogic {
+  words(lang) {
+    if (lang === 'en') return {
+      navLabel: 'Main', navHome: 'Home', navSing: 'Sing', navMine: 'My songs', navTools: 'Tools', toDark: 'Switch to dark', toLight: 'Switch to light',
+      hello: 'Hello, Pankaj', headline: 'What shall we make today?', sub: 'Just tell us what is on your mind. Melody does the rest.',
+      kinds: 'What to make', kSong: 'Song', kSongD: 'Your words, sung with music', kVerse: 'Shayari', kVerseD: 'A few lines from the heart', kGift: 'For someone', kGiftD: 'Shayari and a song for one person',
+      step1: 'Tell us your thought', step2: 'How should it be?',
+      phSong: 'Type here, like: a rainy evening and old memories…', phVerse: 'Type here, like: something I could never say…', phGift: 'A few things about them: what you love, a memory…',
+      name: 'Their name', namePh: 'Like: Mum, Rahul', relation: 'Relation', rels: ['Mum', 'Dad', 'Friend', 'Love', 'Sibling', 'Boss'], occasion: 'Occasion', occs: ['Birthday', 'Anniversary', 'Thank you', 'Farewell', 'Just because'],
+      speak: 'Speak', listening: 'Listening…', spoken: 'I keep remembering that rainy evening when we shared one umbrella.',
+      photo: 'Add photo', samplePhoto: 'Try a sample photo', photoAdded: 'Photo added', writeFromPhoto: 'Write from photo', rewrite: 'Write again', remove: 'Remove',
+      photoTexts: ['Raindrops on the window as the evening fades. A moment that brings someone to mind.', 'Soft light behind wet glass. So much to say that never got said.'],
+      tryLabel: 'Try:', examples: ['A rainy evening, old memories', "Mum's home cooking", 'My friend who moved away'],
+      mood: 'Mood', moods: ['Romantic', 'Happy', 'Sad', 'Energetic', 'Calm', 'Nostalgic'], language: 'Language', voice: 'Voice', voices: ['Solo', 'Duet'], lineCount: 'Lines', feel: 'Feeling', feels: ['Love', 'Friendship', 'Missing', 'Courage'],
+      style: 'Style', styles: ['Bollywood', 'Pop', 'Ghazal', 'Folk'], tempo: 'Speed', tempos: ['Slow', 'Medium', 'Fast'], singer: 'Singer', singers: ['Melody voice', 'My own voice'],
+      more: 'More options', less: 'Fewer options', makeSong: 'Make my song', makeVerse: 'Write my shayari', makeGift: 'Make it for them',
+      wait: 'Takes about half a minute.', need: 'First type, speak or add a photo.',
+      sample: 'Sample: this is what you get', writing: 'Writing for you…', yourLyrics: 'Your lyrics are ready', yourSong: 'Your song is ready', yourVerse: 'Your shayari is ready', makingTag: 'Making your song',
+      versions: 'Version', sideA: 'Side A', sideB: 'Side B', again: 'Write again', edit: 'Edit', done: 'Done', toSong: 'Make it a song', making: 'Making the tune', play: 'Play', pause: 'Pause', newTune: 'Other tune', download: 'Download', share: 'Share', singAlong: 'Sing along',
+      singTitle: 'Sing a song', singSub: 'Find any song and sing along.', searchPh: 'Song name…', search: 'Search',
+      wipTitle: 'Waiting for you', sampleWord: '(sample)', wipSongTitle: 'Rainy Evening', wipSong: 'Lyrics ready, song not made yet', wipVerseTitle: 'For my friend', wipVerse: 'Shayari draft', makeWip: 'Make song', open: 'Open',
+      modeLabel: 'What you are giving', modeIdea: 'My idea', modeLyrics: 'My lyrics', fresh: 'Start fresh', fromPh: 'Your name (optional)', phLyrics: 'Paste or type your own lyrics here…', makeFromLyrics: 'Make a song from my lyrics', needGift: 'Add their name, a few things about them and a photo.',
+      quote: '"Think a little with your heart, a little with your mind, and a little with your vision for the future too."',
+      notHere: 'This page is not part of this design.', noAudio: 'The design has no sound. The real app plays the song.', showOnly: 'This button is only for show in the design.'
+    };
+    return {
+      navLabel: 'मुख्य', navHome: 'होम', navSing: 'गाइए', navMine: 'मेरे गाने', navTools: 'टूल्स', toDark: 'डार्क थीम करें', toLight: 'लाइट थीम करें',
+      hello: 'नमस्ते, Pankaj', headline: 'आज क्या बनाएँ?', sub: 'बस अपनी बात बताइए। बाकी Melody करेगा।',
+      kinds: 'क्या बनाना है', kSong: 'गाना', kSongD: 'आपकी बात, सुर और संगीत में', kVerse: 'शायरी', kVerseD: 'दिल से निकली कुछ लाइनें', kGift: 'किसी के लिए', kGiftD: 'एक ख़ास इंसान को शायरी और गाना',
+      step1: 'अपनी बात बताइए', step2: 'कैसा चाहिए?',
+      phSong: 'यहाँ लिखिए, जैसे: बारिश वाली शाम और पुरानी यादें…', phVerse: 'यहाँ लिखिए, जैसे: जो बात कभी कह नहीं पाया…', phGift: 'उनके बारे में कुछ बातें: क्या अच्छा लगता है, कोई याद…',
+      name: 'उनका नाम', namePh: 'जैसे: माँ, राहुल', relation: 'रिश्ता', rels: ['माँ', 'पापा', 'दोस्त', 'प्यार', 'भाई-बहन', 'बॉस'], occasion: 'मौक़ा', occs: ['जन्मदिन', 'सालगिरह', 'धन्यवाद', 'विदाई', 'बस यूँ ही'],
+      speak: 'बोलिए', listening: 'सुन रहे हैं…', spoken: 'मुझे वो बरसात वाली शाम याद आती है, जब हम एक ही छतरी में थे।',
+      photo: 'फ़ोटो डालें', samplePhoto: 'नमूना फ़ोटो से देखें', photoAdded: 'फ़ोटो जुड़ गई', writeFromPhoto: 'फ़ोटो से लिखें', rewrite: 'दोबारा लिखें', remove: 'हटाएँ',
+      photoTexts: ['खिड़की पर बारिश की बूँदें हैं और शाम ढल रही है। ऐसे पल में किसी अपने की याद आती है।', 'भीगे काँच के पीछे हल्की रोशनी। कितनी बातें थीं, जो कही नहीं गईं।'],
+      tryLabel: 'आज़माएँ:', examples: ['बारिश वाली शाम, पुरानी यादें', 'माँ के हाथ का खाना', 'दूर शहर गया मेरा दोस्त'],
+      mood: 'मूड', moods: ['रोमांटिक', 'ख़ुश', 'उदास', 'जोश भरा', 'सुकून', 'पुरानी यादें'], language: 'भाषा', voice: 'आवाज़', voices: ['सोलो', 'ड्यूएट'], lineCount: 'लाइनें', feel: 'एहसास', feels: ['प्यार', 'दोस्ती', 'याद', 'हौसला'],
+      style: 'स्टाइल', styles: ['बॉलीवुड', 'पॉप', 'ग़ज़ल', 'लोक'], tempo: 'रफ़्तार', tempos: ['धीमी', 'मध्यम', 'तेज़'], singer: 'गायक', singers: ['Melody की आवाज़', 'मेरी आवाज़'],
+      more: 'और विकल्प', less: 'कम विकल्प', makeSong: 'मेरा गाना बनाओ', makeVerse: 'मेरी शायरी लिखो', makeGift: 'उनके लिए बनाओ',
+      wait: 'लगभग आधा मिनट लगता है।', need: 'पहले कुछ लिखिए, बोलिए या फ़ोटो डालिए।',
+      sample: 'नमूना: आपको ऐसा कुछ मिलेगा', writing: 'आपके लिए लिखा जा रहा है…', yourLyrics: 'आपके लिरिक्स तैयार हैं', yourSong: 'आपका गाना तैयार है', yourVerse: 'आपकी शायरी तैयार है', makingTag: 'आपका गाना बन रहा है',
+      versions: 'वर्ज़न', sideA: 'साइड A', sideB: 'साइड B', again: 'दोबारा लिखें', edit: 'बदलें', done: 'हो गया', toSong: 'इसका गाना बनाएँ', making: 'धुन बन रही है', play: 'सुनें', pause: 'रोकें', newTune: 'दूसरी धुन', download: 'डाउनलोड', share: 'शेयर', singAlong: 'साथ गाएँ',
+      singTitle: 'गाना गाइए', singSub: 'कोई भी गाना ढूँढें और साथ गाएँ।', searchPh: 'गाने का नाम…', search: 'ढूँढें',
+      wipTitle: 'आपके अधूरे काम', sampleWord: '(नमूना)', wipSongTitle: 'भीगी शाम', wipSong: 'लिरिक्स तैयार, गाना अभी नहीं बना', wipVerseTitle: 'दोस्त के लिए', wipVerse: 'शायरी ड्राफ़्ट', makeWip: 'गाना बनाएँ', open: 'खोलें',
+      modeLabel: 'आप क्या दे रहे हैं', modeIdea: 'अपनी बात', modeLyrics: 'अपने लिरिक्स', fresh: 'नया शुरू करें', fromPh: 'आपका नाम (चाहें तो)', phLyrics: 'अपने लिरिक्स यहाँ लिखिए या पेस्ट कीजिए…', makeFromLyrics: 'मेरे लिरिक्स से गाना बनाओ', needGift: 'उनका नाम, उनके बारे में कुछ बातें और एक फ़ोटो डालिए।',
+      quote: '"कुछ दिल से सोचिए, कुछ दिमाग से सोचिए और कुछ अपनी दूर की सोच से भी सोचिए।"',
+      notHere: 'यह पेज इस डिज़ाइन में नहीं है।', noAudio: 'डिज़ाइन में आवाज़ नहीं है। असली ऐप में गाना बजेगा।', showOnly: 'यह बटन डिज़ाइन में सिर्फ़ दिखाने के लिए है।'
+    };
+  }
+
+  samples() {
+    return {
+      songs: [
+        [['भीगी शाम', ['बूँदों ने दस्तक दी, खिड़की ने सुन लिया,', 'तेरी हँसी का मौसम, दिल ने फिर चुन लिया।', 'चाय की भाप पे तेरा नाम लिखता रहा,', 'भीगी सी इस शाम को यादों से बुन लिया।']],
+         ['पहली बारिश', ['पहली बारिश आई, साथ तेरी बात लाई,', 'भीगे रस्तों पर वो आधी रात लाई।', 'छतरी एक थी, कंधे दोनों के भीगे,', 'उस एक शाम की सारी सौग़ात लाई।']]],
+        [['Bheegi Shaam', ['Boondon ne dastak di, khidki ne sun liya,', 'Teri hansi ka mausam, dil ne phir chun liya.', 'Chai ki bhaap pe tera naam likhta raha,', 'Bheegi si is shaam ko yaadon se bun liya.']],
+         ['Pehli Baarish', ['Pehli baarish aayi, saath teri baat laayi,', 'Bheege raston par woh aadhi raat laayi.', 'Chhatri ek thi, kandhe dono ke bheege,', 'Us ek shaam ki saari saugaat laayi.']]],
+        [['Window Rain', ['The rain came knocking and the window let it in,', 'It sounded like your laughter where the quiet had been.', 'I wrote your name in the steam above my tea,', 'And every drop that fell brought you back to me.']],
+         ['First Monsoon', ['The first rain of the season carried your voice,', 'We had one umbrella, so we had no choice,', 'Two wet shoulders walking in the midnight blue,', 'Every street remembers me and you.']]]
+      ],
+      verses: [
+        [['कुछ लफ़्ज़ ढूँढता रहा, कहने को तुझसे बात,', 'वो लफ़्ज़ मिल न पाए, गुज़रती रही रात।'], ['ख़ामोशी भी बोलती है, कभी सुन के तो देख,', 'जो कह न सका मैं, उसे आँखों में देख।'], ['तेरी याद का चराग़ रात भर जलता रहा,', 'मैं करवटें बदलता, वो मुझमें पलता रहा।'], ['अब के मिलो तो वक़्त को थोड़ा रोक लेना,', 'जो बात रह गई थी, उसे पूरी होने देना।']],
+        [['Kuch lafz dhoondhta raha, kehne ko tujhse baat,', 'Woh lafz mil na paaye, guzarti rahi raat.'], ['Khamoshi bhi bolti hai, kabhi sun ke to dekh,', 'Jo keh na saka main, use aankhon mein dekh.'], ['Teri yaad ka charaag raat bhar jalta raha,', 'Main karwatein badalta, woh mujh mein palta raha.'], ['Ab ke milo to waqt ko thoda rok lena,', 'Jo baat reh gayi thi, use poori hone dena.']],
+        [['I searched for words to tell you what is true,', 'The night went by and none of them would do.'], ['Silence speaks too, if you care to hear,', 'What I could not say was always near.'], ['Your memory kept a lamp lit through the night,', 'I turned and turned, it stayed there burning bright.'], ['Next time we meet, ask time to wait a while,', 'And let me finish what I meant to say.']]
+      ],
+      gifts: [
+        [['तेरी रोटी की महक में पूरा घर रहता है,', 'तू पास हो तो हर दुख दूर ही रहता है।', 'तेरी दुआओं ने हर मोड़ पे संभाला है,', 'मेरे हर अँधेरे में तू ही उजाला है।'],
+         ['तेरे साथ का हर दिन एक तोहफ़ा लगता है,', 'तू हँस दे तो सारा जहाँ अपना लगता है।', 'मुश्किल घड़ी में तूने हाथ थामा है,', 'तेरे शुक्रिया में ये दिल ने गाना है।']],
+        [['Teri roti ki mehak mein poora ghar rehta hai,', 'Tu paas ho to har dukh door hi rehta hai.', 'Teri duaaon ne har mod pe sambhaala hai,', 'Mere har andhere mein tu hi ujaala hai.'],
+         ['Tere saath ka har din ek tohfa lagta hai,', 'Tu hans de to saara jahan apna lagta hai.', 'Mushkil ghadi mein tune haath thaama hai,', 'Tere shukriya mein ye dil ne gaana hai.']],
+        [['The smell of your cooking made these walls a home,', 'With you beside me I have never felt alone.', 'Your prayers have held me at every turn,', 'You are the lamp I watch in the dark burn.'],
+         ['Every day beside you feels like a gift,', 'One smile from you and all my worries lift.', 'You held my hand when the road was long,', 'So here is my thank you, sung as a song.']]
+      ]
+    };
+  }
+
+  later(fn, ms) { (this.timers || (this.timers = [])).push(setTimeout(fn, ms)); }
+  componentWillUnmount() { (this.timers || []).forEach(clearTimeout); }
+  say(msg) { this.setState({ toast: msg }); this.later(() => this.setState({ toast: '' }), 2400); }
+  newRun() { this.run = (this.run || 0) + 1; return this.run; }
+
+  renderVals() {
+    const s = Object.assign({ theme: null, lang: null, kind: 'song', mode: 'idea', idea: '', name: '', from: '', rel: 0, occ: 0, mood: 0, slang: 0, voice: 0, len: 1, feel: 0, style: 0, tempo: 1, singer: 0, more: false, photo: '', sample: false, shot: -1, listening: false, stage: 'sample', asSong: false, ver: 0, editing: false, text: null, playing: false, pct: 0, hint: false, toast: '' }, this.state || {});
+    const set = (p) => this.setState(p);
+    const theme = s.theme || this.props.startTheme || 'light';
+    const lang = s.lang || this.props.startLang || 'hi';
+    const hi = lang !== 'en';
+    const t = this.words(lang);
+    const data = this.samples();
+    const tones = { song: ['var(--coral)', 'var(--onCoral)'], shayari: ['var(--indigo)', 'var(--onIndigo)'], someone: ['var(--amber)', 'var(--onAmber)'] };
+    const [accent, accentInk] = tones[s.kind];
+    const icons = {
+      song: 'M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+      shayari: 'M20.2 12.2a6 6 0 0 0-8.4-8.4L5 10.5V19h8.5zM16 8 2 22M17.5 15H9',
+      someone: 'M20 12v9H4v-9M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 1 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 1 0 0-5C13 2 12 7 12 7z'
+    };
+    const lyricsMode = s.kind === 'song' && s.mode === 'lyrics';
+    const fresh = { stage: 'sample', asSong: false, text: null, editing: false, playing: false, hint: false, ver: 0 };
+
+    const kinds = [['song', t.kSong, t.kSongD], ['shayari', t.kVerse, t.kVerseD], ['someone', t.kGift, t.kGiftD]].map(([id, name, desc]) => {
+      const on = s.kind === id;
+      const color = tones[id][0];
+      return { name, desc, on, color, ink: tones[id][1], icon: icons[id], border: on ? color : 'var(--line)', bg: on ? 'color-mix(in srgb, ' + color + ' 8%, var(--card))' : 'var(--card)', pick: () => { this.newRun(); set(Object.assign({ kind: id }, fresh)); } };
+    });
+
+    const row = (label, names, key) => ({
+      label,
+      chips: names.map((name, i) => {
+        const on = s[key] === i;
+        return { name, on, pick: () => set(Object.assign({ [key]: i }, key === 'slang' || key === 'len' ? { text: null } : {})), border: on ? accent : 'var(--line)', bg: on ? 'color-mix(in srgb, ' + accent + ' 8%, var(--card))' : 'var(--card)', fg: on ? accent : 'var(--ink)' };
+      })
+    });
+    const langNames = ['हिंदी', 'Hinglish', 'English'];
+    let rows;
+    if (s.kind === 'song') {
+      rows = [row(t.mood, t.moods, 'mood'), row(t.language, langNames, 'slang'), row(t.voice, t.voices, 'voice')];
+      if (s.more) rows = rows.concat([row(t.style, t.styles, 'style'), row(t.tempo, t.tempos, 'tempo'), row(t.singer, t.singers, 'singer')]);
+    } else if (s.kind === 'shayari') {
+      rows = [row(t.lineCount, ['2', '4', '6', '8'], 'len'), row(t.feel, t.feels, 'feel'), row(t.language, langNames, 'slang')];
+    } else {
+      rows = [row(t.language, langNames, 'slang')];
+    }
+
+    const L = s.slang;
+    const side = s.ver % 2;
+    let base;
+    if (s.kind === 'song') base = data.songs[L][side][1];
+    else if (s.kind === 'shayari') {
+      base = [];
+      for (let i = 0; i < s.len + 1; i++) base = base.concat(data.verses[L][(s.ver + i) % 4]);
+    } else {
+      const g = data.gifts[L][s.rel === 0 ? 0 : 1];
+      base = side ? g.slice(2).concat(g.slice(0, 2)) : g;
+    }
+    const shown = s.text !== null ? s.text.split('\n') : base;
+
+    const writing = s.stage === 'writing';
+    const cassette = !writing && (s.kind === 'song' || s.asSong);
+    const tag = { sample: t.sample, writing: t.writing, ready: s.kind === 'song' ? t.yourLyrics : t.yourVerse, making: t.makingTag, done: t.yourSong }[s.stage];
+    const who = s.name.trim() || t.rels[s.rel];
+
+    const write = (nextVer) => {
+      const run = this.newRun();
+      set({ stage: 'writing', asSong: false, text: null, editing: false, playing: false, hint: false });
+      this.later(() => { if (run === this.run) this.setState({ stage: 'ready', ver: nextVer }); }, 1400);
+    };
+    const toSong = () => {
+      const run = this.newRun();
+      set({ stage: 'making', asSong: true, editing: false, playing: false, pct: 10 });
+      const tick = (p) => this.later(() => {
+        if (run !== this.run) return;
+        if (p >= 100) this.setState({ stage: 'done', pct: 100 });
+        else { this.setState({ pct: p }); tick(p + 15); }
+      }, 320);
+      tick(25);
+    };
+
+    return {
+      t,
+      themeClass: theme, isLight: theme === 'light', isDark: theme === 'dark', themeLabel: theme === 'light' ? t.toDark : t.toLight,
+      toggleTheme: () => set({ theme: theme === 'light' ? 'dark' : 'light' }),
+      isHi: hi, isEn: !hi, toHi: () => set({ lang: 'hi' }), toEn: () => set({ lang: 'en' }), hiBg: hi ? 'var(--card)' : 'transparent', enBg: hi ? 'transparent' : 'var(--card)',
+      kinds, songKind: s.kind === 'song', isSomeone: s.kind === 'someone',
+      name: s.name, typeName: (e) => set({ name: e.target.value, hint: false }),
+      from: s.from, typeFrom: (e) => set({ from: e.target.value }),
+      isIdea: s.mode === 'idea', isLyrics: s.mode === 'lyrics', ideaBg: s.mode === 'idea' ? 'var(--card)' : 'transparent', lyricsBg: s.mode === 'lyrics' ? 'var(--card)' : 'transparent',
+      modeIdea: () => { this.newRun(); set(Object.assign({ mode: 'idea' }, fresh)); }, modeLyrics: () => { this.newRun(); set(Object.assign({ mode: 'lyrics' }, fresh)); },
+      reset: () => { this.newRun(); set(Object.assign({ idea: '', name: '', from: '', photo: '', sample: false, shot: -1 }, fresh)); },
+      whoRows: [row(t.relation, t.rels, 'rel'), row(t.occasion, t.occs, 'occ')],
+      idea: s.idea, typeIdea: (e) => set({ idea: e.target.value, hint: false }),
+      placeholder: lyricsMode ? t.phLyrics : s.kind === 'song' ? t.phSong : s.kind === 'shayari' ? t.phVerse : t.phGift,
+      listening: s.listening, micLabel: s.listening ? t.listening : t.speak,
+      speak: () => { if (s.listening) return; set({ listening: true, hint: false }); this.later(() => this.setState({ listening: false, idea: t.spoken }), 1600); },
+      pickPhoto: (e) => { const f = e.target.files && e.target.files[0]; if (f) set({ photo: URL.createObjectURL(f), sample: false, shot: -1, hint: false }); },
+      useSample: () => set({ sample: true, photo: '', shot: -1, hint: false }),
+      hasPhoto: !!(s.photo || s.sample), photo: s.photo, sample: s.sample,
+      photoBtn: s.shot < 0 ? t.writeFromPhoto : t.rewrite,
+      writeFromPhoto: () => set({ idea: t.photoTexts[(s.shot + 1) % 2], shot: s.shot + 1 }),
+      removePhoto: () => set({ photo: '', sample: false, shot: -1 }),
+      examples: t.examples.map((text) => ({ text, pick: () => set({ idea: text, hint: false }) })),
+      rows, more: s.more, moreLabel: s.more ? t.less : t.more, toggleMore: () => set({ more: !s.more }),
+      accent, accentInk,
+      bigLabel: lyricsMode ? t.makeFromLyrics : s.kind === 'song' ? t.makeSong : s.kind === 'shayari' ? t.makeVerse : t.makeGift,
+      hintText: s.hint ? (s.kind === 'someone' ? t.needGift : t.need) : t.wait, hintColor: s.hint ? 'var(--coral)' : 'var(--muted)',
+      make: () => {
+        const pic = s.photo || s.sample;
+        const has = s.kind === 'someone' ? s.name.trim() && s.idea.trim() && pic : lyricsMode ? s.idea.trim() : s.idea.trim() || pic;
+        if (!has) { set({ hint: true }); return; }
+        if (lyricsMode) { this.newRun(); set({ stage: 'ready', asSong: false, text: s.idea, editing: false, playing: false, hint: false }); return; }
+        write(0);
+      },
+      resultTag: tag, isWriting: writing, showCassette: cassette, showVerse: !writing && !cassette,
+      tapeTitle: data.songs[L][side][0], side: side ? 'B' : 'A',
+      spin: s.playing || s.stage === 'making' ? 'running' : 'paused',
+      isA: !side, isB: !!side, aBg: side ? 'transparent' : 'var(--card)', bBg: side ? 'var(--card)' : 'transparent',
+      sideA: () => set({ ver: s.ver - side, text: null }), sideB: () => set({ ver: s.ver - side + 1, text: null }),
+      lines: shown.map((text) => ({ text })),
+      viewing: !s.editing, editing: s.editing, editText: s.text !== null ? s.text : base.join('\n'),
+      typeLyrics: (e) => set({ text: e.target.value }),
+      toggleEdit: () => set({ editing: !s.editing }), editLabel: s.editing ? t.done : t.edit,
+      stReady: s.stage === 'ready', stMaking: s.stage === 'making', stDone: s.stage === 'done', pct: s.pct,
+      canPlay: cassette && (s.stage === 'sample' || s.stage === 'done'),
+      again: () => write(s.ver + 1),
+      toSong,
+      play: () => { set({ playing: !s.playing }); if (!s.playing) this.say(t.noAudio); },
+      playLabel: s.playing ? t.pause : t.play, playIcon: s.playing ? 'M6 4h4v16H6zM14 4h4v16h-4z' : 'M7 4l13 8-13 8z',
+      newTune: () => { set({ ver: s.ver + 1, text: null, playing: false }); toSong(); },
+      showOnly: () => this.say(t.showOnly), notHere: () => this.say(t.notHere),
+      verseHead: s.kind === 'someone' ? (hi ? who + ' के लिए' : 'For ' + who) : '',
+      verseBg: s.photo ? '#17111D' : 'color-mix(in srgb, ' + accent + ' 9%, var(--card))', verseInk: s.photo ? '#FFFFFF' : 'var(--ink)',
+      wip: [
+        { title: t.wipSongTitle, line: t.wipSong, action: t.makeWip, color: 'var(--coral)', ink: 'var(--onCoral)', icon: icons.song },
+        { title: t.wipVerseTitle, line: t.wipVerse, action: t.open, color: 'var(--indigo)', ink: 'var(--onIndigo)', icon: icons.shayari }
+      ],
+      toast: s.toast
+    };
+  }
+}
+const HOLE = /\{\{\s*([^}]+?)\s*\}\}/g;
+const WHOLE = /^\{\{\s*([^}]+?)\s*\}\}$/;
+const get = (path, scope) => path === 'true' ? true : path === 'false' ? false : path.split('.').reduce((v, k) => (v == null ? undefined : v[k]), scope);
+const fill = (text, scope) => text.replace(HOLE, (m, p) => { const v = get(p, scope); return v == null ? '' : v; });
+const raw = (text, scope) => { const m = text.match(WHOLE); return m ? get(m[1], scope) : fill(text, scope); };
+
+function build(node, scope, into) {
+  if (node.nodeType === 3) { into.appendChild(document.createTextNode(fill(node.nodeValue, scope))); return; }
+  if (node.nodeType !== 1) return;
+  if (node.localName === 'sc-if') {
+    if (raw(node.getAttribute('value'), scope)) node.childNodes.forEach((c) => build(c, scope, into));
+    return;
+  }
+  if (node.localName === 'sc-for') {
+    (raw(node.getAttribute('list'), scope) || []).forEach((item) => {
+      const inner = Object.assign({}, scope, { [node.getAttribute('as')]: item });
+      node.childNodes.forEach((c) => build(c, inner, into));
+    });
+    return;
+  }
+  const el = document.createElementNS(node.namespaceURI, node.localName);
+  let value;
+  for (const a of node.attributes) {
+    if (a.name === 'onclick') el.onclick = raw(a.value, scope);
+    else if (a.name === 'onchange') el[node.getAttribute('type') === 'file' ? 'onchange' : 'oninput'] = raw(a.value, scope);
+    else if (a.name === 'value') value = raw(a.value, scope);
+    else el.setAttribute(a.name, fill(a.value, scope));
+  }
+  node.childNodes.forEach((c) => build(c, scope, el));
+  if (value !== undefined) { el.value = value; el._value = String(value); }
+  into.appendChild(el);
+}
+
+// Changes only what differs, so a box being typed in keeps its place and focus.
+function patch(parent, next) {
+  const have = Array.from(parent.childNodes);
+  const want = Array.from(next.childNodes);
+  for (let i = 0; i < Math.max(have.length, want.length); i++) {
+    const o = have[i];
+    const n = want[i];
+    if (!o) parent.appendChild(n);
+    else if (!n) o.remove();
+    else if (o.nodeName !== n.nodeName) o.replaceWith(n);
+    else if (o.nodeType === 3) { if (o.nodeValue !== n.nodeValue) o.nodeValue = n.nodeValue; }
+    else {
+      for (const x of Array.from(o.attributes)) if (!n.hasAttribute(x.name)) o.removeAttribute(x.name);
+      for (const x of Array.from(n.attributes)) if (o.getAttribute(x.name) !== x.value) o.setAttribute(x.name, x.value);
+      o.onclick = n.onclick;
+      o.oninput = n.oninput;
+      o.onchange = n.onchange;
+      patch(o, n);
+      if (n._value !== undefined && o.value !== n._value) o.value = n._value;
+    }
+  }
+}
+
+function draw() {
+  const vals = component.renderVals();
+  const next = document.createDocumentFragment();
+  source.childNodes.forEach((c) => build(c, vals, next));
+  patch(mount, next);
+}
+
+component = new Component();
+component.props = { startTheme: 'light', startLang: 'hi' };
+draw();
+
+const FILE = 'Melody-Design.html';
+const note = (text) => { const n = document.getElementById('filenote'); n.textContent = text; n.hidden = false; };
+function saveFile() {
+  const url = URL.createObjectURL(new Blob([ORIGINAL], { type: 'text/html' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = FILE;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+document.getElementById('save').onclick = () => { saveFile(); note('File download ho rahi hai: ' + FILE); };
+document.getElementById('send').onclick = async () => {
+  const data = { files: [new File([ORIGINAL], FILE, { type: 'text/html' })], title: 'Melody design' };
+  if (navigator.canShare && navigator.canShare(data)) {
+    try { await navigator.share(data); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  saveFile();
+  note('Yahan seedha share nahi ho saka. File download ho gayi hai, ise WhatsApp ya email mein attach karein.');
+};
+
+</script>
+</body>
+</html>

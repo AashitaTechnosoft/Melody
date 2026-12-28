@@ -3,6 +3,7 @@ import { Inter } from "next/font/google";
 import { themeScript } from "@/lib/theme";
 import { installCaptureScript } from "@/lib/installScript";
 import { PwaSetup } from "@/components/pwa/PwaSetup";
+import { SignInPopup } from "@/components/auth/SignInPopup";
 import { LangProvider } from "@/lib/i18n";
 import { langWaitScript } from "@/lib/words";
 import "./globals.css";
@@ -51,6 +52,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="min-h-full bg-bg text-fg">
         <LangProvider>
           {children}
+          <SignInPopup />
           <PwaSetup />
         </LangProvider>
       </body>

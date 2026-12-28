@@ -9,7 +9,7 @@ type GisButtonOptions = {
   type: "standard";
   theme: "outline" | "filled_black";
   size: "large";
-  shape: "pill";
+  shape: "pill" | "rectangular";
   text: "continue_with" | "signup_with";
   logo_alignment: "center";
   width: number;
@@ -68,11 +68,14 @@ export function GoogleButton({
   mode,
   onCredential,
   onError,
+  shape = "pill",
 }: {
   clientId: string;
   mode: "login" | "signup";
   onCredential: (credential: string) => void;
   onError: (message: string) => void;
+  /** Google's two shapes: square corners where the buttons beside it have them. */
+  shape?: "pill" | "rectangular";
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [theme] = useTheme();
@@ -102,7 +105,7 @@ export function GoogleButton({
           type: "standard",
           theme: theme === "dark" ? "filled_black" : "outline",
           size: "large",
-          shape: "pill",
+          shape,
           text: mode === "signup" ? "signup_with" : "continue_with",
           logo_alignment: "center",
           width: Math.round(Math.min(400, Math.max(200, el.offsetWidth))),
@@ -116,7 +119,7 @@ export function GoogleButton({
     return () => {
       cancelled = true;
     };
-  }, [clientId, mode, theme, lang]);
+  }, [clientId, mode, theme, lang, shape]);
 
-  return <div ref={box} className="flex min-h-11 w-full items-center justify-center" />;
+  return <div ref={box} className={`flex w-full items-center justify-center ${shape === "pill" ? "min-h-11" : "min-h-10"}`} />;
 }

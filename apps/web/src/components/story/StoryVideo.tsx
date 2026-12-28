@@ -1,220 +1,224 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import Image from "next/image";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Pause, Play } from "lucide-react";
+import { cx } from "@/components/ui";
+import { useT } from "@/lib/i18n";
 import { storySerif, useStoryLang } from "./StoryLang";
-import { useTick } from "./useTick";
+import { useReducedMotion } from "./useTick";
+import y2001 from "./memories/2001.jpg";
+import y2008 from "./memories/2008.jpg";
+import y2012 from "./memories/2012.jpg";
+import y2019 from "./memories/2019.jpg";
+import y2023 from "./memories/2023.jpg";
+import y2025 from "./memories/2025.jpg";
+import "./storyVideo.css";
 
-/** The video's own colours: the phone is a video, so it stays dark in both themes. */
-const YELLOW = "#FFD54A";
-const WHITE = "#ffffff";
-
-/** Photos of six years, out of order at first, then sorted by age. */
-const YEARS = [
-  { year: "2006", bg: "linear-gradient(160deg,#f0a35a,#c2456a)" },
-  { year: "2010", bg: "linear-gradient(160deg,#e8a84b,#a8582c)" },
-  { year: "2013", bg: "linear-gradient(160deg,#9ea2f2,#3d5a98)" },
-  { year: "2017", bg: "linear-gradient(160deg,#ff8a95,#7a2a4a)" },
-  { year: "2021", bg: "linear-gradient(160deg,#c9cbfa,#5a4fa0)" },
-  { year: "2025", bg: "linear-gradient(160deg,#ffd54a,#c2456a)" },
-];
-const SHUFFLED = [3, 0, 5, 1, 4, 2];
-/** Slot `i` of six across the strip, 6px apart, whatever the strip's width. */
-const slotLeft = (i: number) => `calc(${i} * ((100% - 30px) / 6 + 6px))`;
+/** The Start button's colours. */
+const FLAME = "linear-gradient(105deg,#e0407e 0%,#ff4d5e 45%,#ee5a24 100%)";
 
 /**
- * Step 3 of the landing page (design D): your photos become a 9:16 lyric video. On the left a phone
- * plays one: photos zoom slowly (Ken Burns), the song's name on top, and the chorus turns yellow word
- * by word; a switch below shows or hides the credit line. On the right, four things Melody does to the
- * photos: puts them in order of age, colours the lyrics, crops borders away, and makes it Reels-ready.
+ * One photo a year, oldest first (memories/SOURCES.md says where they are from). `line`: which of the
+ * chorus's four lines is sung over it. `focus`: where its slow zoom heads.
+ */
+const MEMORIES = [
+  { year: "2001", photo: y2001, line: "ly1", focus: "40% 45%" },
+  { year: "2008", photo: y2008, line: "ly2", focus: "50% 35%" },
+  { year: "2012", photo: y2012, line: "ly3", focus: "65% 65%" },
+  { year: "2019", photo: y2019, line: "ly4", focus: "30% 70%" },
+  { year: "2023", photo: y2023, line: "ly2", focus: "25% 60%" },
+  { year: "2025", photo: y2025, line: "ly3", focus: "50% 35%" },
+] as const;
+
+/** The places the thumbnails start in, before they line up by age. */
+const SHUFFLED = [3, 0, 5, 1, 4, 2];
+
+/** How long each photo is on screen, the whole clip, and how often it moves on. */
+const SHOT_MS = 4000;
+const TOTAL_MS = SHOT_MS * MEMORIES.length;
+const TICK_MS = 100;
+
+const clock = (ms: number) => `0:${String(Math.floor(ms / 1000)).padStart(2, "0")}`;
+
+/**
+ * Step 3 of the landing page: your photos become a lyric video. A player shows one: each photo zooms
+ * slowly and fades into the next while the line over it turns yellow word by word; under it the photos
+ * in order of age (they slide into place when first seen), a play button and a bar to move through.
+ * Beside it, the four things Melody does with the photos.
  */
 export function StoryVideo() {
   const { t, shown } = useStoryLang();
-  const beat = useTick(400, shown);
-  /** Reduced motion: useTick jumps to a large count; show the karaoke finished and the photos sorted. */
-  const still = beat >= 10_000;
-  const [credit, setCredit] = useState(true);
-  const serif = storySerif(shown);
+  const tf = useT("front");
+  // People who ask for reduced motion start on the last photo with its line sung; Play is theirs to press.
+  const reduced = useReducedMotion();
+  const [moved, setAt] = useState<number | null>(null);
+  const [chosen, setPlaying] = useState<boolean | null>(null);
+  const at = moved ?? (reduced ? TOTAL_MS - TICK_MS : 0);
+  const playing = chosen ?? !reduced;
 
-  const line1 = t.ly3.split(" ");
-  const line2 = t.ly4.split(" ");
-  const sung = still ? Infinity : beat % (line1.length + line2.length + 4);
-  const sorted = still || Math.floor(beat / 8) % 2 === 1;
+  // The clip runs only while a good part of it is on screen, so it starts at the first photo when you get
+  // to it. The thumbnails line up only once they can be seen whole, so the move isn't missed.
+  const player = useRef<HTMLDivElement>(null);
+  const strip = useRef<HTMLDivElement>(null);
+  const [onScreen, setOnScreen] = useState(false);
+  const [reached, setReached] = useState(false);
+  useEffect(() => {
+    const watch = (el: Element | null, share: number, seen: (yes: boolean) => void) => {
+      if (!el) return undefined;
+      // The share that shows is what counts: isIntersecting is already true at the first pixel.
+      const observer = new IntersectionObserver((entries) => seen(entries[entries.length - 1].intersectionRatio >= share), { threshold: share });
+      observer.observe(el);
+      return observer;
+    };
+    const clip = watch(player.current, 0.4, setOnScreen);
+    const thumbs = watch(strip.current, 0.9, (yes) => yes && setReached(true));
+    return () => {
+      clip?.disconnect();
+      thumbs?.disconnect();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!playing || !onScreen) return;
+    const id = setInterval(() => setAt((v) => ((v ?? 0) + TICK_MS) % TOTAL_MS), TICK_MS);
+    return () => clearInterval(id);
+  }, [playing, onScreen]);
+
+  const index = Math.floor(at / SHOT_MS);
+  const into = (at % SHOT_MS) / SHOT_MS;
+  // The photo before this one stays under it while this one fades in.
+  const [shots, setShots] = useState({ now: index, before: index });
+  if (shots.now !== index) setShots({ now: index, before: shots.now });
+
+  const words = t[MEMORIES[index].line].split(" ");
+  const sung = Math.floor(into * (words.length + 1.5));
+  const arranged = reached || reduced;
+  const features = [
+    [t.f1, t.f1Sub],
+    [t.f2, t.f2Sub],
+    [t.f3, t.f3Sub],
+    [t.f4, t.f4Sub],
+  ];
 
   return (
     <section aria-labelledby="video-title" className="mx-auto max-w-[1200px] px-4 pt-16 pb-20 sm:px-6 sm:pt-[72px] sm:pb-[104px]">
-      <p className="text-[14px] font-semibold break-words text-accent2">{t.s3}</p>
-      <h2
-        id="video-title"
-        className="mt-2 text-[30px] leading-[1.2] font-bold tracking-[-0.02em] text-balance break-words sm:text-[36px] lg:text-[44px]"
-      >
-        {t.videoTitle}
-      </h2>
-      <p className="mt-2.5 text-[17px] break-words text-muted sm:text-[18px]">{t.videoSub}</p>
-
-      <div className="mt-12 grid grid-cols-1 items-center gap-12 lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)] lg:gap-[72px]">
-        <div className="flex min-w-0 flex-col items-center">
-          <div
-            role="img"
-            aria-label={t.phoneAria}
-            className="relative aspect-[9/16] w-[260px] overflow-hidden rounded-[40px] border-8 border-[#1c1c1e] bg-black shadow-[0_30px_80px_rgba(255,77,94,0.18)] sm:w-[300px] sm:rounded-[44px]"
-          >
-            {/* The first scene must stay first: with reduced motion story.css shows only it. */}
-            <div className="sd-kb" style={{ animationDelay: "0s", background: "linear-gradient(180deg,#3a1d4f 0%,#c2456a 55%,#f0a35a 100%)" }}>
-              <svg viewBox="0 0 300 533" width="100%" height="100%" aria-hidden preserveAspectRatio="xMidYMid slice">
-                <circle cx="210" cy="250" r="46" fill="#ffd9a0" opacity="0.55" />
-                <path d="M0 400 Q150 360 300 410 V533 H0z" fill="#1d0f2a" />
-                <circle cx="118" cy="318" r="20" fill="#1d0f2a" />
-                <path d="M92 410 q0-60 26-70 q26 10 26 70z" fill="#1d0f2a" />
-                <circle cx="168" cy="300" r="24" fill="#1d0f2a" />
-                <path d="M138 410 q0-72 30-84 q30 12 30 84z" fill="#1d0f2a" />
-              </svg>
-            </div>
-            <div className="sd-kb" style={{ animationDelay: "-8s", background: "linear-gradient(180deg,#14213d 0%,#3d5a98 50%,#9ea2f2 100%)" }}>
-              <svg viewBox="0 0 300 533" width="100%" height="100%" aria-hidden preserveAspectRatio="xMidYMid slice">
-                <circle cx="70" cy="120" r="2" fill="#fff" />
-                <circle cx="230" cy="90" r="2" fill="#fff" />
-                <circle cx="160" cy="160" r="1.5" fill="#fff" />
-                <path d="M0 430 Q80 380 160 420 T300 400 V533 H0z" fill="#0c1428" />
-                <circle cx="150" cy="330" r="22" fill="#0c1428" />
-                <path d="M120 430 q0-66 30-78 q30 12 30 78z" fill="#0c1428" />
-              </svg>
-            </div>
-            <div className="sd-kb" style={{ animationDelay: "-4s", background: "linear-gradient(180deg,#2b1a10 0%,#a8582c 50%,#e8a84b 100%)" }}>
-              <svg viewBox="0 0 300 533" width="100%" height="100%" aria-hidden preserveAspectRatio="xMidYMid slice">
-                <path d="M0 420 H300 V533 H0z" fill="#1e120a" />
-                <circle cx="96" cy="300" r="26" fill="#1e120a" />
-                <path d="M62 420 q0-80 34-94 q34 14 34 94z" fill="#1e120a" />
-                <circle cx="196" cy="340" r="16" fill="#1e120a" />
-                <path d="M176 420 q0-46 20-54 q20 8 20 54z" fill="#1e120a" />
-              </svg>
-            </div>
-            <div
-              aria-hidden
-              className="absolute inset-0"
-              style={{ background: "linear-gradient(180deg, rgba(0,0,0,0.55) 0%, transparent 22%, transparent 58%, rgba(0,0,0,0.8) 100%)" }}
-            />
-            <p
-              className="absolute inset-x-0 top-[30px] m-0 flex items-center justify-center gap-1.5 px-5 text-center text-[18px] font-semibold break-words text-white sm:top-[34px] sm:text-[20px]"
-              style={{ fontFamily: serif }}
-            >
-              <span className="min-w-0">{t.songTitle}</span>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="#ff4d5e" aria-hidden className="shrink-0">
-                <path d="M12 21 4.5 13.6C2.8 11.9 2 10.4 2 8.5A5.5 5.5 0 0 1 12 5a5.5 5.5 0 0 1 10 3.5c0 1.9-.8 3.4-2.5 5.1z" />
-              </svg>
-            </p>
-            <div
-              className="absolute inset-x-0 px-[18px] text-center text-[17px] leading-[1.6] font-semibold break-words transition-[bottom] duration-300 sm:text-[19px]"
-              style={{ bottom: credit ? 44 : 28, fontFamily: serif, textShadow: "0 2px 8px rgba(0,0,0,0.6)" }}
-            >
-              <p className="m-0">
-                {line1.map((w, i) => (
-                  <span key={i} className="transition-colors duration-200" style={{ color: i <= sung ? YELLOW : WHITE }}>
-                    {w}{" "}
-                  </span>
-                ))}
-              </p>
-              <p className="m-0">
-                {line2.map((w, i) => (
-                  <span key={i} className="transition-colors duration-200" style={{ color: line1.length + i <= sung ? YELLOW : WHITE }}>
-                    {w}{" "}
-                  </span>
-                ))}
-              </p>
-            </div>
-            {credit && (
-              <p lang="en" dir="ltr" className="absolute inset-x-0 bottom-[18px] m-0 text-center text-[10px] tracking-[0.02em] text-white/70">
-                {"Creativity - ai (Aashita's Intelligence)"}
-              </p>
-            )}
+      {/* Side by side when the section itself is wide enough, wherever it sits. */}
+      <div className="@container">
+        <div className="grid grid-cols-1 gap-x-12 gap-y-8 @4xl:grid-cols-[minmax(0,360px)_minmax(0,1fr)] @4xl:grid-rows-[auto_auto] @6xl:grid-cols-[minmax(0,400px)_minmax(0,1fr)]">
+          <div className="min-w-0 @4xl:self-end">
+            <p className="text-[14px] font-semibold break-words text-accent2">{t.s3}</p>
+            <h2 id="video-title" className="mt-2 text-[30px] leading-[1.2] font-bold tracking-[-0.02em] text-balance break-words sm:text-[36px] lg:text-[40px]">
+              {t.videoTitle}
+            </h2>
+            <p className="mt-2.5 text-[17px] break-words text-muted">{t.videoSub}</p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setCredit((c) => !c)}
-            aria-pressed={credit}
-            className="mt-5 flex min-h-11 max-w-full items-center gap-3 rounded-full border border-line bg-card px-4 text-[14px] text-fg/80 transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-          >
-            <span
-              aria-hidden
-              className={`relative h-5 w-9 shrink-0 rounded-[10px] transition-colors duration-200 ${credit ? "bg-accent" : "bg-line-strong"}`}
-            >
-              <span
-                className="absolute top-0.5 size-4 rounded-full bg-white shadow-[0_1px_2px_rgb(0_0_0/0.3)] transition-[inset-inline-start] duration-200"
-                style={{ insetInlineStart: credit ? 18 : 2 }}
-              />
-            </span>
-            <span className="min-w-0 break-words">{`${t.credit} ${credit ? t.on : t.off}`}</span>
-          </button>
-        </div>
-
-        <ul className="grid min-w-0 list-none grid-cols-1 gap-4 p-0 sm:grid-cols-2">
-          <Feature title={t.f1} sub={t.f1Sub}>
-            <div aria-hidden dir="ltr" className="relative h-16 w-[294px] max-w-full">
-              {YEARS.map((y, i) => (
-                <span
-                  key={y.year}
-                  className="absolute top-0 box-border flex h-16 items-end justify-center rounded-lg pb-1 text-[10px] font-bold text-white/90"
-                  style={{
-                    width: "calc((100% - 30px) / 6)",
-                    left: slotLeft(sorted ? i : SHUFFLED[i]),
-                    background: y.bg,
-                    transition: "left 900ms cubic-bezier(.2,.8,.2,1)",
-                  }}
-                >
-                  {y.year}
-                </span>
-              ))}
-            </div>
-          </Feature>
-
-          <Feature title={t.f2} sub={t.f2Sub}>
-            <p aria-hidden className="m-0 flex min-h-16 items-center text-[22px] leading-[1.3] font-semibold break-words sm:text-[26px]" style={{ fontFamily: serif }}>
-              <span className="sd-sweep">{t.ly4}</span>
-            </p>
-          </Feature>
-
-          <Feature title={t.f3} sub={t.f3Sub}>
-            <div aria-hidden className="relative h-16 w-28 overflow-hidden rounded-lg" style={{ background: "linear-gradient(135deg,#c2456a,#e8a84b)" }}>
-              <span className="sd-crop absolute inset-x-0 top-0 h-0 bg-black" />
-              <span className="sd-crop absolute inset-x-0 bottom-0 h-0 bg-black" />
-              <span className="sd-cropfade absolute inset-x-1.5 bottom-3.5 h-2.5 rounded-[5px] bg-white/85 opacity-0" />
-            </div>
-          </Feature>
-
-          <Feature title={t.f4} sub={t.f4Sub}>
-            <div aria-hidden className="flex h-16 items-center gap-2.5">
-              <span className="grid h-16 w-9 place-items-center rounded-lg border-2 border-accent2 text-[10px] font-bold text-accent2" dir="ltr">
-                9:16
-              </span>
-              <svg
-                width="28"
-                height="28"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="text-faint"
+          <div ref={player} className="min-w-0 @4xl:col-start-2 @4xl:row-span-2 @4xl:row-start-1 @4xl:self-center">
+            <div role="img" aria-label={t.phoneAria} className="relative isolate aspect-[4/3] overflow-hidden rounded-[18px] bg-black shadow-[0_30px_70px_-30px_rgba(224,64,126,0.55)] sm:aspect-[16/10]">
+              {MEMORIES.map((m, i) => {
+                const current = i === index;
+                const under = !current && i === shots.before;
+                return (
+                  <div key={m.year} className={cx("sv-shot", current && "sv-on", under && "sv-under")}>
+                    <Image
+                      src={m.photo}
+                      alt=""
+                      fill
+                      sizes="(min-width: 1024px) 720px, 100vw"
+                      placeholder="blur"
+                      className="object-cover"
+                      style={{ transform: `scale(${current ? 1 + into * 0.1 : under ? 1.1 : 1})`, transformOrigin: m.focus }}
+                    />
+                  </div>
+                );
+              })}
+              <span className="absolute inset-x-0 bottom-0 z-[3] h-1/2 bg-gradient-to-t from-black/85 via-black/40 to-transparent" />
+              <p
+                key={index}
+                className="sv-line absolute inset-x-0 bottom-0 z-[4] m-0 px-4 pb-4 text-center text-[19px] leading-[1.45] font-semibold text-balance break-words sm:px-8 sm:pb-6 sm:text-[25px]"
+                style={{ fontFamily: storySerif(shown), textShadow: "0 2px 10px rgba(0,0,0,0.7)" }}
               >
-                <circle cx="12" cy="8" r="4" />
-                <path d="M4 21a8 8 0 0 1 16 0" />
-                <path d="M3 3l18 18" />
-              </svg>
+                {words.map((w, i) => (
+                  <span key={i} className={cx("transition-colors duration-200", i < sung ? "text-[#ffd54a]" : "text-white/70")}>
+                    {w}
+                    {i < words.length - 1 ? " " : ""}
+                  </span>
+                ))}
+              </p>
             </div>
-          </Feature>
-        </ul>
+
+            {/* The photos by age, oldest first: a tap goes to that one. Left to right in every language, like the bar. */}
+            <div ref={strip} className="sv-thumbs mt-3 grid grid-cols-6" dir="ltr">
+              {MEMORIES.map((m, i) => {
+                const current = i === index;
+                return (
+                  <button
+                    key={m.year}
+                    type="button"
+                    onClick={() => setAt(i * SHOT_MS)}
+                    aria-pressed={current}
+                    className="sv-thumb group min-w-0 cursor-pointer text-start focus-visible:outline-none"
+                    style={{ "--d": arranged ? 0 : SHUFFLED[i] - i, "--i": i } as CSSProperties}
+                  >
+                    {/* Faded by a veil in the page's colour, not by opacity: photos that cross while sorting stay solid. */}
+                    <span
+                      className={cx(
+                        "relative block h-12 overflow-hidden rounded-lg after:absolute after:inset-0 after:transition-colors after:duration-300 group-focus-visible:ring-2 group-focus-visible:ring-accent sm:h-[68px]",
+                        current ? "ring-2 ring-accent ring-offset-2 ring-offset-bg" : "after:bg-bg/45 group-hover:after:bg-bg/10",
+                      )}
+                    >
+                      <Image src={m.photo} alt="" fill sizes="120px" className="object-cover" />
+                    </span>
+                    <span className={cx("mt-1.5 block text-[11px] tabular-nums sm:text-[12px]", current ? "font-bold text-fg" : "text-muted")}>{m.year}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-2 flex items-center gap-3 sm:gap-4" dir="ltr">
+              <button
+                type="button"
+                onClick={() => setPlaying(!playing)}
+                aria-label={tf(playing ? "pause" : "play", { title: t.songTitle })}
+                className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full text-white shadow-[0_8px_24px_-8px_rgba(255,77,94,0.85)] transition-transform duration-150 hover:scale-105 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                style={{ background: FLAME }}
+              >
+                {playing ? <Pause className="size-4 fill-current" aria-hidden /> : <Play className="size-4 translate-x-px fill-current" aria-hidden />}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={TOTAL_MS}
+                step={TICK_MS}
+                value={at}
+                onChange={(e) => setAt(Math.min(TOTAL_MS - TICK_MS, Number(e.target.value)))}
+                aria-label={t.songTitle}
+                aria-valuetext={`${clock(at)} / ${clock(TOTAL_MS)}`}
+                className="sv-seek min-w-0 flex-1"
+                style={{ "--p": `${(at / TOTAL_MS) * 100}%` } as CSSProperties}
+              />
+              <span className="shrink-0 text-[13px] text-muted tabular-nums">
+                {clock(at)} / {clock(TOTAL_MS)}
+              </span>
+            </div>
+          </div>
+
+          <ol className="m-0 min-w-0 list-none p-0 @4xl:self-start">
+            {features.map(([title, sub], i) => (
+              <li key={i} className="flex gap-4 border-t border-line py-3.5">
+                <span aria-hidden className="pt-0.5 text-[13px] text-faint tabular-nums">
+                  0{i + 1}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[15px] font-bold break-words">{title}</p>
+                  <p className="mt-0.5 text-[13px] break-words text-muted">{sub}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </div>
       </div>
     </section>
-  );
-}
-
-function Feature({ title, sub, children }: { title: string; sub: string; children: ReactNode }) {
-  return (
-    <li className="min-w-0 rounded-[24px] border border-line bg-card p-[22px]">
-      {children}
-      <p className="mt-4 text-[17px] font-bold break-words">{title}</p>
-      <p className="mt-1 text-[14px] leading-[1.5] break-words text-muted">{sub}</p>
-    </li>
   );
 }

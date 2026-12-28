@@ -21,7 +21,7 @@ export interface LaneNote {
 
 export const STATUS_HEX: Record<TraceStatus, string> = { ok: DARK.success, near: DARK.warning, off: DARK.danger, free: DARK.muted };
 
-/** Cents off the target: within 50 counts as on pitch (as in scoring), within 150 is close (as on mobile). */
+/** Cents off the target: within 50 counts as on pitch (as in scoring), within 150 is close. */
 export function pitchStatus(cents: number): "ok" | "near" | "off" {
   const a = Math.abs(cents);
   return a <= 50 ? "ok" : a <= 150 ? "near" : "off";

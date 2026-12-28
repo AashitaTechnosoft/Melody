@@ -7,6 +7,8 @@ import { Logo } from "@/components/brand";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { InstallButton } from "@/components/pwa/InstallApp";
 import { LanguagePicker } from "@/components/site/LanguagePicker";
+import { openSignIn, signInFirst } from "@/components/auth/signInStore";
+import { useAccountToken } from "@/lib/data";
 import { useT } from "@/lib/i18n";
 import { SITE_NAV } from "@/lib/siteNav";
 
@@ -22,9 +24,12 @@ const link = "min-h-11 items-center whitespace-nowrap text-[15px] font-medium te
  * on every screen size; the header is the positioned box, so its menu can hang from the header's edges on
  * phones.
  */
-export function SiteHeader() {
+export function SiteHeader({ signUp = false }: { /** The front page: Sign in and Sign up as two pills. */ signUp?: boolean }) {
   const [open, setOpen] = useState(false);
   const t = useT("nav");
+  const ts = useT("signin");
+  const signedIn = !!useAccountToken() && signUp;
+  const pill = "hidden h-9 items-center rounded-full px-4 text-sm font-semibold whitespace-nowrap transition-colors sm:inline-flex";
   const navLabel = t("navLabel");
   const signin = t("signin");
   const nav = SITE_NAV.map((n) => ({ href: n.href, label: t(n.key) }));
@@ -42,7 +47,7 @@ export function SiteHeader() {
         <Logo />
         <nav aria-label={navLabel} className="hidden items-center gap-5 md:flex lg:gap-6">
           {nav.map((n) => (
-            <Link key={n.href} href={n.href} className={`${link} inline-flex`}>
+            <Link key={n.href} href={n.href} onClick={(e) => signInFirst(e, n.href)} className={`${link} inline-flex`}>
               {n.label}
             </Link>
           ))}
@@ -54,9 +59,20 @@ export function SiteHeader() {
           <div className="flex items-center max-sm:mx-1">
             <LanguagePicker />
           </div>
-          <Link href="/signin" className={`${link} hidden px-2 sm:inline-flex`}>
-            {signin}
-          </Link>
+          {signedIn ? (
+            <Link href="/app" className={`${pill} bg-fg text-bg hover:opacity-90`}>
+              {ts("goToApp")}
+            </Link>
+          ) : (
+            <Link href="/signin" onClick={(e) => signInFirst(e, "/app")} className={signUp ? `${pill} border border-line-strong text-fg hover:bg-card` : `${link} hidden px-2 sm:inline-flex`}>
+              {signin}
+            </Link>
+          )}
+          {signUp && !signedIn && (
+            <button type="button" onClick={() => openSignIn("/app", "create")} className={`${pill} bg-fg text-bg hover:opacity-90`}>
+              {t("signup")}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setOpen((v) => !v)}
@@ -72,7 +88,15 @@ export function SiteHeader() {
       {open && (
         <nav id="site-menu" aria-label={navLabel} className="animate-fade-up border-b border-line bg-bg px-3 pb-4 sm:px-6 md:hidden">
           {[...nav, { href: "/signin", label: signin }].map((n) => (
-            <Link key={n.href} href={n.href} onClick={() => setOpen(false)} className={`${link} flex w-full border-t border-line first:border-t-0`}>
+            <Link
+              key={n.href}
+              href={n.href}
+              onClick={(e) => {
+                setOpen(false);
+                signInFirst(e, n.href === "/signin" ? "/app" : n.href);
+              }}
+              className={`${link} flex w-full border-t border-line first:border-t-0`}
+            >
               {n.label}
             </Link>
           ))}

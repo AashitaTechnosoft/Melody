@@ -45,14 +45,14 @@ function StyleChip({ genre, on, pinned, url, mood, player, onPick }: { genre: Ge
 }
 
 /** The style in the person's own words: added to the music prompt after the chosen style. */
-function StyleBox({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+function StyleBox({ id, value, onChange }: { id: string; value: string; onChange: (v: string) => void }) {
   const t = useT("createStyle");
   const max = LIMITS.styleMax;
   return (
     <div>
       <div className="relative">
         <input
-          id={STYLE_BOX_ID}
+          id={id}
           value={value}
           maxLength={max}
           onChange={(e) => onChange(e.target.value.slice(0, max))}
@@ -68,7 +68,7 @@ function StyleBox({ value, onChange }: { value: string; onChange: (v: string) =>
             aria-label={t("clearStyle")}
             onClick={() => {
               onChange("");
-              document.getElementById(STYLE_BOX_ID)?.focus();
+              document.getElementById(id)?.focus();
             }}
             className="absolute top-1/2 right-1 inline-flex size-11 -translate-y-1/2 items-center justify-center rounded-full text-muted hover:bg-fg/[0.06] hover:text-fg"
           >
@@ -105,8 +105,9 @@ const chosenWords = ([a, b, c]: Genre[]) =>
  * "Style": the person's words for it, their pinned styles, and six suggested for the mood and language.
  * More than one can be picked (pickStyle). "All styles · customize" opens every style, to play, pin or hide.
  */
-export function StyleChooser({ form, onChange }: { form: CreateForm; onChange: (p: Partial<CreateForm>) => void }) {
+export function StyleChooser({ form, onChange, idPrefix = "" }: { form: CreateForm; onChange: (p: Partial<CreateForm>) => void; idPrefix?: string }) {
   const t = useT("createStyle");
+  const titleId = `${idPrefix}style-title`;
   const samples = useStyleSamples().data;
   const prefs = useStylePrefs();
   const player = useSamplePlayer();
@@ -132,10 +133,10 @@ export function StyleChooser({ form, onChange }: { form: CreateForm; onChange: (
   const failed = player.failed && !open;
 
   return (
-    <section aria-labelledby="style-title">
+    <section aria-labelledby={titleId}>
       {player.element}
       <div className="mb-2.5 flex items-center justify-between gap-3">
-        <h3 id="style-title" className="text-[15px] font-semibold">
+        <h3 id={titleId} className="text-[15px] font-semibold">
           {t("style")}
         </h3>
         <button
@@ -148,7 +149,7 @@ export function StyleChooser({ form, onChange }: { form: CreateForm; onChange: (
           {t("allStylesCustomize")}
         </button>
       </div>
-      <StyleBox value={form.styleText} onChange={(styleText) => onChange({ styleText })} />
+      <StyleBox id={`${idPrefix}${STYLE_BOX_ID}`} value={form.styleText} onChange={(styleText) => onChange({ styleText })} />
       {pinned.length > 0 && (
         <>
           <p className="mt-4 mb-2 text-[13px] text-muted">{t("yourStyles")}</p>

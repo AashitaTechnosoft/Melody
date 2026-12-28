@@ -3,7 +3,7 @@
 import { useEffect, useId, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, BadgeCheck, Loader2, Mic } from "lucide-react";
+import { ArrowLeft, BadgeCheck, Loader2, Mic, User } from "lucide-react";
 import type { CatalogVoices, Song } from "@songmate/shared";
 import { api, ApiError, errorMessage, type JobView } from "@/lib/api";
 import { cacheSong, catalogSongFor, keys, useSongs, useVoiceProfile } from "@/lib/data";
@@ -12,14 +12,13 @@ import { singHref } from "@/lib/songs";
 import { defaultVersion, singVersions, soloSinger, type SingVersion } from "@/lib/versions";
 import { ErrorState } from "@/components/ApiState";
 import { CatalogThumb } from "@/components/catalog/CatalogThumb";
-import { ImportProgress } from "@/components/catalog/ImportProgress";
 import { Retime } from "@/components/catalog/Retime";
 import { PartsEditor } from "@/components/catalog/PartsEditor";
 import { VersionPicker } from "@/components/catalog/VersionPicker";
 import { forgetJob, hitFor, importOnce, isSearchOff, jobFor, searchHref, useSearchOff } from "@/components/catalog/session";
 import { EmptyCard } from "@/components/songs/EmptyCard";
 import { MusicScene } from "@/components/site/MusicScene";
-import { Button, LinkButton, Notice, Skeleton } from "@/components/ui";
+import { Button, LinkButton, Notice, Skeleton, cx } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 import { tr } from "@/lib/words";
 
@@ -74,6 +73,7 @@ function CatalogSong({ videoId }: { videoId: string }) {
     setForced(true);
   };
 
+  const hit = hitFor(videoId);
   const body = () => {
     if (song && status === "ready") return <Ready song={song} />;
     if (songs.error) return <ErrorState error={songs.error} onRetry={songs.reload} title={t("songsFailed")} />;
@@ -110,7 +110,7 @@ function CatalogSong({ videoId }: { videoId: string }) {
     if (status === "generating")
       return (
         <>
-          <ImportProgress job={job} />
+          <Preparing job={job} artist={song?.catalog?.artist ?? hit?.artist} />
           {netError != null && (
             <Notice tone="warn" className="mt-5">
               {t("stillTrying", { error: errorMessage(netError) })}
@@ -118,14 +118,9 @@ function CatalogSong({ videoId }: { videoId: string }) {
           )}
         </>
       );
-    return (
-      <div role="status" className="flex min-h-11 items-center gap-3 py-6 text-muted">
-        <Loader2 className="size-5 animate-spin text-accent" aria-hidden /> {t("gettingSong")}
-      </div>
-    );
+    return <Preparing job={null} artist={hit?.artist} />;
   };
 
-  const hit = hitFor(videoId);
   const title = song?.title ?? hit?.title;
   const artist = song ? song.catalog?.artist : hit?.artist;
   return (
@@ -149,6 +144,53 @@ function CatalogSong({ videoId }: { videoId: string }) {
         <div>{body()}</div>
       </div>
     </div>
+  );
+}
+
+/**
+ * The wait for a new song, laid out like the screen that follows it: the part to sing and the Start
+ * singing button are already in place, the button off and filling up as the song gets ready.
+ */
+function Preparing({ job, artist }: { job: JobView | null; artist?: string }) {
+  const t = useT("catalogSong");
+  const parts = useT("catalogParts");
+  const pct = job ? Math.max(3, Math.min(100, Math.round(job.progress))) : undefined;
+  const step = !job || job.step === "downloading" ? parts("stepGetting") : parts("stepSeparating");
+  return (
+    <section>
+      {artist && <p className="mb-5 text-[15px] font-semibold break-words">{artist}</p>}
+      <h2 className="mb-3 text-xl font-bold tracking-[-0.02em]">{t("whichPart")}</h2>
+      <div className="flex items-center gap-4 rounded-[24px] bg-accent/10 p-4">
+        <span aria-hidden className="grid size-11 shrink-0 place-items-center rounded-full bg-accent2/15 text-accent2">
+          <User className="size-5" />
+        </span>
+        <span role="status" className="min-w-0 flex-1">
+          <span className="block font-semibold break-words">{parts("readyTitle")}</span>
+          <span className="block text-[13px] break-words text-muted">{step}</span>
+        </span>
+        <Loader2 className="size-5 shrink-0 animate-spin text-accent" aria-hidden />
+      </div>
+
+      <div
+        role="progressbar"
+        aria-label={parts("progressLabel")}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pct}
+        className="relative mt-5 flex min-h-14 items-center justify-center overflow-hidden rounded-full bg-accent/35"
+      >
+        <span
+          aria-hidden
+          className={cx("absolute inset-y-0 start-0 bg-accent transition-[width] duration-700", pct === undefined && "w-full animate-pulse opacity-40")}
+          style={pct === undefined ? undefined : { width: `${pct}%` }}
+        />
+        <span aria-hidden className="relative inline-flex items-center gap-2 text-[15px] font-bold text-white [text-shadow:0_1px_3px_rgb(0_0_0/0.35)]">
+          <Mic className="size-5" /> {t("startSinging")}
+          {pct !== undefined && <span className="tabular-nums">· {pct}%</span>}
+        </span>
+      </div>
+      <p className="mt-3 text-sm text-muted">{parts("minuteOrTwo")}</p>
+    </section>
   );
 }
 

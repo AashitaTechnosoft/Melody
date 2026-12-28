@@ -2,7 +2,7 @@
 
 > Working name: **SongMate** (placeholder, easy to rename later).
 > One app where a person turns their thoughts into a song, sings it with an AI partner (picking the male or female part), and gets coached by an AI that knows *their* voice.
-> Platforms: **mobile app (iOS + Android)** and **website**, built together from one repo.
+> Platform: **website**, which also works on phones and can be installed as a web app.
 
 ---
 
@@ -81,21 +81,21 @@ the song is generated in the user's key/range, the user picks the male/female pa
 
 ## 4. Screens
 
-| # | Screen | Mobile | Web |
-|---|---|---|---|
-| 1 | Welcome / sign in | ✅ | ✅ (landing page + sign in) |
-| 2 | Voice test (range + consent) | ✅ | ✅ |
-| 3 | Home (continue, daily plan, my songs) | ✅ | ✅ (dashboard) |
-| 4 | Create song (thoughts → options) | ✅ | ✅ |
-| 5 | Lyrics editor with part tags (M/F/Both) | ✅ | ✅ |
-| 6 | Generating / song ready | ✅ | ✅ |
-| 7 | Song detail + part picker | ✅ | ✅ |
-| 8 | Sing studio (karaoke + live pitch + record) | ✅ | ✅ |
-| 9 | Take review / score + feedback | ✅ | ✅ |
-| 10 | Coach (daily plan, exercises, tricky spots) | ✅ | ✅ |
-| 11 | Voice profile & progress | ✅ | ✅ |
-| 12 | Library | ✅ | ✅ |
-| 13 | Settings / plan | ✅ | ✅ |
+| # | Screen | Web |
+|---|---|---|
+| 1 | Welcome / sign in | ✅ (landing page + sign in) |
+| 2 | Voice test (range + consent) | ✅ |
+| 3 | Home (continue, daily plan, my songs) | ✅ (dashboard) |
+| 4 | Create song (thoughts → options) | ✅ |
+| 5 | Lyrics editor with part tags (M/F/Both) | ✅ |
+| 6 | Generating / song ready | ✅ |
+| 7 | Song detail + part picker | ✅ |
+| 8 | Sing studio (karaoke + live pitch + record) | ✅ |
+| 9 | Take review / score + feedback | ✅ |
+| 10 | Coach (daily plan, exercises, tricky spots) | ✅ |
+| 11 | Voice profile & progress | ✅ |
+| 12 | Library | ✅ |
+| 13 | Settings / plan | ✅ |
 
 ---
 
@@ -104,7 +104,6 @@ the song is generated in the user's key/range, the user picks the male/female pa
 ```
 music/                      (npm workspaces monorepo)
 ├── apps/
-│   ├── mobile/             Flutter (Dart) — iOS + Android
 │   └── web/                Next.js (App Router) + Tailwind, TypeScript
 │                           └── app/api/*  → backend API (phase 1)
 ├── packages/
@@ -114,9 +113,8 @@ music/                      (npm workspaces monorepo)
 ```
 
 ### Frontend
-- **Mobile:** Flutter. `record` streams raw PCM from the mic, so live pitch (YIN, ported to Dart) works on device; `audioplayers` for playback. The shared TS logic is ported to Dart in `apps/mobile/lib/core/`.
 - **Web:** Next.js + Tailwind, **Web Audio API** (`getUserMedia` + `AnalyserNode`) with the shared YIN pitch detector, so live pitch works in the browser today.
-- **Shared package:** all business logic is plain TypeScript and used by both apps: note↔frequency, voice-type classification, key selection, take scoring, mock data.
+- **Shared package:** all business logic is plain TypeScript and used by the web app and the API: note↔frequency, voice-type classification, key selection, take scoring, mock data.
 
 ### Backend (phase 1 → 2)
 - Start with **Next.js route handlers** as the API; split into a separate service when audio jobs grow.
@@ -151,14 +149,14 @@ music/                      (npm workspaces monorepo)
 
 | Phase | Scope | Status |
 |---|---|---|
-| **Day 1 (today)** | Plan + monorepo + **complete UI for all screens on mobile and web** with mock data; working **mic recording + live pitch detection on web**; voice range test logic; scoring logic in shared package | 🚧 in progress |
+| **Day 1 (today)** | Plan + monorepo + **complete UI for all screens on web** with mock data; working **mic recording + live pitch detection on web**; voice range test logic; scoring logic in shared package | 🚧 in progress |
 | Week 1 | Supabase auth + DB + storage; LLM lyrics API (real); pick a music provider and generate real songs; save takes | ⏳ |
-| Week 2 | Duet split pipeline (stems + part gating); live pitch on mobile; real take analysis + coach feedback | ⏳ |
+| Week 2 | Duet split pipeline (stems + part gating); real take analysis + coach feedback | ⏳ |
 | Week 3 | Coach daily plans, tricky-spot drills, progress charts; export/share | ⏳ |
-| Week 4 | Payments, polish, beta on TestFlight / Play internal testing + web deploy | ⏳ |
+| Week 4 | Payments, polish, beta + web deploy | ⏳ |
 | Later | Voice model ("hear it in your voice"), open duets with friends, social feed | ⏳ |
 
-**Realistic note on "80% today":** today we can finish the whole *front end* (every screen, both platforms) and the in-browser audio core. Real AI song generation needs provider accounts and API keys, plus a backend, and takes a few days to integrate and tune.
+**Realistic note on "80% today":** today we can finish the whole *front end* (every screen) and the in-browser audio core. Real AI song generation needs provider accounts and API keys, plus a backend, and takes a few days to integrate and tune.
 
 ---
 

@@ -1,7 +1,8 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MemoryRepo } from '../src/repo.ts';
-import { pickTribute } from '../src/ai/service.ts';
+import { LiveAi, pickTribute } from '../src/ai/service.ts';
+import type { StructuredCaller } from '../src/ai/service.ts';
 import { tributeUserPrompt } from '../src/ai/prompts.ts';
 import { writeFileSync } from 'node:fs';
 import { makeApp } from './helpers.ts';
@@ -139,6 +140,38 @@ test('tribute: a guest is refused; a user gets 2 takes with the name', async () 
   assert.equal(r.json.takes.length, 2);
   assert.ok(r.json.takes[0].headline.includes('Archana'));
   assert.equal(r.json.generationId, undefined);
+});
+
+test('read: a guest is refused; a user gets the form from their words; too few words are refused', async () => {
+  const ctx = await setupRoutes();
+  const details = 'Meri maa Sunita ka 50th birthday hai. From Rahul';
+  assert.equal((await ctx.call('POST', '/api/dedications/read', { details })).status, 403);
+  const a = await ctx.signUp('a@example.test');
+  const r = await a.call('POST', '/api/dedications/read', { details });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.reading, { name: 'Sunita', relation: 'maa', occasion: 'birthday', from: 'Rahul', language: 'hindi' });
+  assert.equal((await a.call('POST', '/api/dedications/read', { details: 'short' })).status, 400);
+});
+
+test('readPerson asks the fast model, and takes a name only when the words hold it', async () => {
+  const answers = [
+    { name: 'Sunita', relation: 'maa', occasion: 'birthday', from: '', language: 'hindi' },
+    { name: 'Priya', relation: 'maa', occasion: null, from: 'Rahul', language: null },
+    { name: 'Maa', relation: 'maa', occasion: null, from: '', language: null },
+  ];
+  const calls: { label: string; fast?: boolean; user: string }[] = [];
+  const ai = new LiveAi((async (c: { label: string; fast?: boolean; user: string }) => {
+    calls.push(c);
+    return answers[calls.length - 1];
+  }) as unknown as StructuredCaller);
+  const words = 'meri maa sunita ke liye kuch likho';
+  assert.equal((await ai.readPerson(words)).name, 'Sunita');
+  // Names that are not in the words, or are only the relation, are left out.
+  assert.deepEqual(await ai.readPerson(words), { name: '', relation: 'maa', occasion: null, from: '', language: null });
+  assert.equal((await ai.readPerson(words)).name, '');
+  assert.equal(calls[0].label, 'person');
+  assert.equal(calls[0].fast, true);
+  assert.ok(calls[0].user.includes(`<words>\n${words}\n</words>`));
 });
 
 test('tribute checks the person', async () => {

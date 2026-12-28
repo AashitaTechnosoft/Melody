@@ -39,6 +39,8 @@ import type {
   SingChoice,
   Song,
   SongTune,
+  PersonReading,
+  ReadPersonResult,
   ReadThoughtInput,
   ReadThoughtResult,
   SuggestLyricsInput,
@@ -409,7 +411,7 @@ export interface MeResponse {
 export interface AuthResponse {
   token: string;
   user: ApiUser;
-  /** Google, passkey and email-code sign-ups: this browser's guest became the account (it keeps its songs). */
+  /** Sign-ups: this browser's guest became the account (it keeps its songs). */
   guestKept?: boolean;
   /** Email code: true when this sign-in made a new account. */
   created?: boolean;
@@ -423,6 +425,13 @@ export interface AuthOptions {
   passkeys: boolean;
   /** Sign in with a 6-digit code sent by email. Missing on older servers: treat as false. */
   emailCode?: boolean;
+  /** Each of these only when the server has its keys. */
+  apple?: { clientId: string };
+  discord?: { clientId: string };
+  facebook?: { clientId: string };
+  microsoft?: { clientId: string };
+  /** Sign in with a 6-digit code sent by SMS. */
+  phone?: boolean;
 }
 
 /** POST /api/auth/email/start: where the code went and how long it works. */
@@ -558,6 +567,12 @@ export const api = {
   authOptions: () => request<AuthOptions>("GET", "/api/auth-options", undefined, { auth: false }),
   /** Google's ID token. Sent with this browser's guest, if any, so a new account keeps what the guest made. */
   google: (credential: string) => request<AuthResponse>("POST", "/api/auth/google", { credential }, { auth: "ifAny" }),
+  apple: (input: { idToken: string; name?: string }) => request<AuthResponse>("POST", "/api/auth/apple", input, { auth: "ifAny" }),
+  /** Discord, Facebook, Microsoft: the code they sent the person back with. */
+  oauth: (input: { provider: "discord" | "facebook" | "microsoft"; code: string; redirectUri: string; codeVerifier?: string }) =>
+    request<AuthResponse>("POST", "/api/auth/oauth", input, { auth: "ifAny" }),
+  phoneStart: (phone: string) => request<EmailCodeSent>("POST", "/api/auth/phone/start", { phone }, { auth: false }),
+  phoneVerify: (input: { phone: string; code: string }) => request<AuthResponse>("POST", "/api/auth/phone/verify", input, { auth: "ifAny" }),
   /** Emails a 6-digit code. Works for new and existing people alike. */
   emailStart: (email: string) => request<EmailCodeSent>("POST", "/api/auth/email/start", { email }, { auth: false }),
   /** Signs in (or makes the account) with the emailed code. Sent with this browser's guest, if any, so a new account keeps its songs. */
@@ -690,6 +705,9 @@ export const api = {
     send("GET", `/api/photos/${enc(id)}/touch-up`, undefined, { signal, headers: { Accept: "image/jpeg" } }).then((r) => r.blob()),
   getPhotoVideo: (id: string, signal?: AbortSignal) => request<PhotoVideo>("GET", `/api/photo-videos/${enc(id)}`, undefined, { signal }).then(withVideoUrl),
   // dedications ("For someone")
+  /** Name, relation, occasion and so on, read from what was written about them (POST /api/dedications/read). */
+  readPerson: (details: string, signal?: AbortSignal): Promise<PersonReading> =>
+    request<ReadPersonResult>("POST", "/api/dedications/read", { details }, { signal }).then((r) => r.reading),
   /** Two takes of the shayari for this person (POST /api/dedications/tribute). */
   suggestTribute: (body: { person: DedicationPerson; photoIds: string[]; count?: number }, signal?: AbortSignal) =>
     request<{ takes: Tribute[] }>("POST", "/api/dedications/tribute", body, { signal }),

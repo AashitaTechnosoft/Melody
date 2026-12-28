@@ -3,8 +3,8 @@ import { firstBlock } from '../src/ai/service.ts';
 import type { AiService, CallImage, LyricsDraft, PhotoLook, PhotoNotes, DesignScenesInput, RawLine, SceneDesign, SongVoicesGuess, WriteFromPhotosAiInput } from '../src/ai/service.ts';
 import type { TrickySpotInfo } from '../src/ai/prompts.ts';
 import { rulePlan } from '../src/coach.ts';
-import { buildLines, newSong, relayoutSong } from '../src/shared.ts';
-import type { CreateSongInput, DedicationPerson, Exercise, Part, SectionKind, ShayariText, Song, SongLyrics, SuggestLyricsInput, SuggestShayariInput, Take, ThoughtReading, Tribute, VoiceProfile } from '../src/shared.ts';
+import { buildLines, newSong, readPersonWords, relayoutSong } from '../src/shared.ts';
+import type { CreateSongInput, DedicationPerson, Exercise, Part, PersonReading, SectionKind, ShayariText, Song, SongLyrics, SuggestLyricsInput, SuggestShayariInput, Take, ThoughtReading, Tribute, VoiceProfile } from '../src/shared.ts';
 import { SAMPLE_LYRICS } from './sample-lyrics.ts';
 
 const STOP = new Set(['with', 'that', 'this', 'from', 'about', 'when', 'have', 'been', 'after', 'since', 'still', 'they', 'them', 'were', 'what', 'mein', 'hain']);
@@ -93,6 +93,11 @@ export class MockAi implements AiService {
 
   async duetLines(): Promise<Part[] | null> {
     return this.duetParts;
+  }
+
+  /** As without a model: the words are read by their marks. */
+  async readPerson(details: string): Promise<PersonReading> {
+    return readPersonWords(details);
   }
 
   /** What describePhoto answers (tests set them; a null note: it couldn't say), and the pictures it was shown. */

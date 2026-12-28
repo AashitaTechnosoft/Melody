@@ -83,13 +83,20 @@ export interface PushSubscriptionRecord {
 /** The most browsers one user gets push messages on; the ones not seen for longest go first. */
 export const MAX_PUSH_SUBSCRIPTIONS = 10;
 
-/** A new account: a password, a Google id, a passkey (saved after), or more than one. */
+/** Who someone is at a sign-in provider (apple, discord, facebook, microsoft), or `phone` and the number. */
+export interface Identity {
+  provider: string;
+  subject: string;
+}
+
+/** A new account: a password, a Google id, another identity, a passkey (saved after), or more than one. */
 export interface NewAccount {
   /** None (null or left out) for an account that signs in with a passkey only. */
   email?: string | null;
   passwordHash: string | null;
   displayName: string;
   googleSub?: string;
+  identity?: Identity;
 }
 
 /** A WebAuthn credential (passkey) of an account. */
@@ -189,6 +196,12 @@ export interface Repo {
   getUserByGoogleSub(sub: string): Promise<User | undefined>;
   /** Lets the account sign in with Google from now on. */
   linkGoogle(userId: string, sub: string): Promise<void>;
+  /** The account that signs in with this identity (NewAccount.identity). */
+  getUserByIdentity(identity: Identity): Promise<User | undefined>;
+  /** Lets the account sign in that way from now on. */
+  linkIdentity(userId: string, identity: Identity): Promise<void>;
+  /** Whether the account can sign in with such an identity (not only with a passkey, email or Google). */
+  hasIdentity(userId: string): Promise<boolean>;
   /** Removes the account's password and ends all its sessions: whoever set that password can't get in any more. */
   dropPassword(userId: string): Promise<void>;
   savePasskey(passkey: Omit<Passkey, 'createdAt' | 'lastUsedAt'>): Promise<void>;
@@ -389,6 +402,8 @@ export class MemoryRepo implements Repo {
   private users = new Map<string, UserWithSecret>();
   private seen = new Map<string, Date>();
   private googleSubs = new Map<string, string>();
+  /** "provider subject" → user id. */
+  private identities = new Map<string, string>();
   private passkeys = new Map<string, Passkey>();
   private challenges = new Map<string, AuthChallenge>();
   private emailCodes = new Map<string, { codeHash: string; expiresAt: Date; tries: number }>();
@@ -447,7 +462,7 @@ export class MemoryRepo implements Repo {
     const u = [...this.users.values()].find((u) => u.email?.toLowerCase() === e);
     return u && this.withStreak(u);
   }
-  async createUser({ googleSub, ...input }: NewAccount) {
+  async createUser({ googleSub, identity, ...input }: NewAccount) {
     if (input.email && (await this.getUserByEmail(input.email))) throw new EmailTakenError();
     const u: UserWithSecret = {
       id: randomUUID(),
@@ -461,6 +476,7 @@ export class MemoryRepo implements Repo {
     };
     this.users.set(u.id, u);
     if (googleSub) this.googleSubs.set(googleSub, u.id);
+    if (identity) await this.linkIdentity(u.id, identity);
     return this.publicUser(u);
   }
   async createGuest() {
@@ -479,12 +495,13 @@ export class MemoryRepo implements Repo {
     this.seen.set(u.id, this.now());
     return this.publicUser(u);
   }
-  async upgradeGuest(userId: string, { googleSub, ...input }: NewAccount) {
+  async upgradeGuest(userId: string, { googleSub, identity, ...input }: NewAccount) {
     const u = this.users.get(userId);
     if (!u?.isGuest || userId === GUEST_USER_ID) return undefined;
     if (input.email && (await this.getUserByEmail(input.email))) throw new EmailTakenError();
     Object.assign(u, input, { email: input.email ?? null, isGuest: false });
     if (googleSub) this.googleSubs.set(googleSub, userId);
+    if (identity) await this.linkIdentity(userId, identity);
     for (const [k, s] of this.sessions) if (s.userId === userId) this.sessions.delete(k);
     return this.publicUser(u);
   }
@@ -495,6 +512,17 @@ export class MemoryRepo implements Repo {
   async linkGoogle(userId: string, sub: string) {
     for (const [k, v] of this.googleSubs) if (v === userId) this.googleSubs.delete(k);
     this.googleSubs.set(sub, userId);
+  }
+  async getUserByIdentity({ provider, subject }: Identity) {
+    const id = this.identities.get(`${provider} ${subject}`);
+    return id ? this.getUser(id) : undefined;
+  }
+  async linkIdentity(userId: string, { provider, subject }: Identity) {
+    const key = `${provider} ${subject}`;
+    if (!this.identities.has(key)) this.identities.set(key, userId);
+  }
+  async hasIdentity(userId: string) {
+    return [...this.identities.values()].includes(userId);
   }
   async dropPassword(userId: string) {
     const u = this.users.get(userId);
@@ -568,6 +596,7 @@ export class MemoryRepo implements Repo {
     this.exercises.delete(userId);
     for (const [k, p] of this.push) if (p.userId === userId) this.push.delete(k);
     for (const [k, v] of this.googleSubs) if (v === userId) this.googleSubs.delete(k);
+    for (const [k, v] of this.identities) if (v === userId) this.identities.delete(k);
     for (const [k, p] of this.passkeys) if (p.userId === userId) this.passkeys.delete(k);
     for (const [k, c] of this.challenges) if (c.userId === userId) this.challenges.delete(k);
     for (const m of [this.sessions, this.songs, this.takes, this.toolRuns, this.jobs, this.photos, this.photoVideos] as Map<string, { userId: string }>[])

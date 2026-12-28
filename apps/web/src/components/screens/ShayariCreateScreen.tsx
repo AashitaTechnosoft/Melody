@@ -27,7 +27,7 @@ import {
 } from "@songmate/shared";
 import { api, isApiError } from "@/lib/api";
 import { newId } from "@/lib/ideas";
-import { shayariHandoff } from "@/lib/shayariHandoff";
+import { useShayariHandoff } from "@/lib/shayariHandoff";
 import { fontFor, SHAYARI_FONTS } from "@/lib/shayariFonts";
 import { useHydrated } from "@/lib/store";
 import { parseChosen, parseReading, readingField, readingOf, withChosen } from "@/lib/thought";
@@ -35,6 +35,7 @@ import { useT } from "@/lib/i18n";
 import { useShayariOptions } from "@/components/screens/ShayariListScreen";
 import { ErrorState, InlineError } from "@/components/ApiState";
 import { EqBars } from "@/components/brand";
+import { Advanced } from "@/components/create/Advanced";
 import { IdeaInput } from "@/components/create/IdeaInput";
 import { useIdeaPhotos } from "@/components/create/IdeaPhotos";
 import { parsePhotos } from "@/components/create/useCreateForm";
@@ -240,6 +241,7 @@ export function ShayariCreateScreen() {
   const tp = useT("createParts");
   const options = useShayariOptions();
   const hydrated = useHydrated();
+  const handed = useShayariHandoff();
   const [draft, setDraft] = useState<Draft>(() => (typeof window === "undefined" ? fresh({ id: "" }) : readDraft()));
   // Every change on screen is the person's: a theme or style in it is theirs from now on.
   const patch = (p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p, chosen: withChosen(d.chosen, p, AUTO_KEYS), ...("language" in p ? { languagePicked: true } : {}) }));
@@ -316,10 +318,9 @@ export function ShayariCreateScreen() {
     setNaming(null);
   }
 
-  // Lyrics handed over from Create start a new shayari, once each (also when this page was kept, hidden, since an earlier visit).
-  const handed = shayariHandoff();
+  // Words handed over (Create's lyrics, the home page's box) start a new shayari, once each (also when this page was kept, hidden, since an earlier visit).
   if (handed && draft.from !== handed.id) {
-    setDraft(fresh({ thoughts: handed.thoughts, language: handed.language, languagePicked: true, style: draft.style, penName: draft.penName, from: handed.id, chosen: draft.chosen.filter((c) => c === "style") }));
+    setDraft(fresh({ thoughts: handed.thoughts, language: handed.language, languagePicked: handed.picked, photos: parsePhotos(handed.photos), backgroundPhotoId: handed.backgroundPhotoId, style: draft.style, penName: draft.penName, from: handed.id, chosen: draft.chosen.filter((c) => c === "style") }));
     setAsking(false);
     setAskError(null);
     setStudioStart(null);
@@ -672,11 +673,12 @@ export function ShayariCreateScreen() {
           </Link>
         }
       />
-      <div className="space-y-7">
+      <div className="space-y-5">
         <div>
           <IdeaInput
             value={draft.thoughts}
             max={SHAYARI_LIMITS.thoughtsMax}
+            rows={4}
             placeholder={t("ideaPlaceholder")}
             onChange={(thoughts) => setDraft((d) => withThoughts(d, thoughts))}
             onDictating={setDictating}
@@ -701,6 +703,7 @@ export function ShayariCreateScreen() {
             </div>
           )}
         </div>
+        <Advanced chosen={[options.length(draft.lines).label, options.language(draft.language).label, options.theme(draft.theme), options.style(draft.style).label]}>
         <Field label={t("lines")}>
           <Segmented
             label={t("lines")}
@@ -736,6 +739,7 @@ export function ShayariCreateScreen() {
         <Field label={t("penName")} hint={t("penNameHint")}>
           <input className={penInput} value={draft.penName} maxLength={SHAYARI_LIMITS.penNameMax} placeholder={t("penNamePlaceholder")} aria-label={t("penName")} onChange={(e) => patch({ penName: e.target.value })} />
         </Field>
+        </Advanced>
       </div>
       <ActionBar>
         {draft.thoughts.trim() && thin && <p className="text-center text-[13px] text-muted">{t("tellMore")}</p>}

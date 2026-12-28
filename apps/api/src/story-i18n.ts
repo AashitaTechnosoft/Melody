@@ -48,6 +48,7 @@ function translatePrompt(lang: StoryLang) {
     'forBefore + a relation + forAfter must read as one natural phrase ("a song for your <relation>"); either forBefore or forAfter may be an empty string, as the grammar of the language needs.',
     'The relation is shown large on its own line between forBefore and forAfter and is swapped among all the rels, so it stays exactly as in rels: forBefore and forAfter are whole words, never a case ending or suffix to join to the relation (in Tamil, Telugu, Kannada, Malayalam and the like, use a separate word or reorder the phrase instead of a suffix such as -க்காக).',
     `rels: the same ${RELS} relations in the same order.`,
+    'tapeBefore + a relation + tapeAfter is the name handwritten on a cassette, like "For Mom & Dad": the same rules as forBefore and forAfter.',
     'ly1 to ly4: short, singable song lines about an elder sister (Didi) as the first friend, natural in the language rather than word for word.',
     'Keep short UI labels short (buttons, menu items, chips): the usual wording apps use in that language.',
     'Return every key.',
@@ -71,8 +72,8 @@ export function openAiStoryTranslator(call: Caller): StoryTranslator {
   };
 }
 
-/** Every key there and not empty (forBefore or forAfter may be empty; the lists must have every item). */
-const MAY_BE_EMPTY = new Set<keyof StoryStrings>(['forBefore', 'forAfter']);
+/** Every key there and not empty (the words before or after a relation may be empty; the lists must have every item). */
+const MAY_BE_EMPTY = new Set<keyof StoryStrings>(['forBefore', 'forAfter', 'tapeBefore', 'tapeAfter']);
 function complete(s: StoryStrings | undefined): s is StoryStrings {
   if (!s || typeof s !== 'object') return false;
   return STORY_STRING_KEYS.every((k) => {

@@ -9,10 +9,13 @@ import type { CreateSongInput, Exercise, Generation, GenerationKind, Photo, Prog
 import { PHOTO_LIMITS, photoRef } from './shared.ts';
 import type { Config } from './config.ts';
 import { EmailTakenError, GUEST_USER_ID, sessionExpiry } from './repo.ts';
-import type { NewAccount, Repo, StoredTake, User } from './repo.ts';
+import type { Identity, NewAccount, Repo, StoredTake, User } from './repo.ts';
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse } from '@simplewebauthn/server';
 import type { AuthenticationResponseJSON, AuthenticatorTransport, RegistrationResponseJSON } from '@simplewebauthn/server';
 import { InvalidGoogleTokenError, type GoogleVerifier } from './google.ts';
+import { InvalidTokenError } from './id-token.ts';
+import { SignInFailedError, type SocialIdentity, type SocialSignIn } from './social.ts';
+import { CODES_PER_PHONE_PER_HOUR, type SmsSender } from './sms.ts';
 import { CODE_MINUTES, CODE_TRIES, codeEmail, CODES_PER_EMAIL_PER_HOUR, emailCodeHash, newEmailCode, type Mailer } from './email-code.ts';
 import { GUEST_SESSION_DAYS, hashPassword, hashToken, newSessionToken, NO_PASSWORD_HASH, SESSION_DAYS, verifyPassword } from './auth.ts';
 import { Accounts } from './accounts.ts';
@@ -51,6 +54,7 @@ import type { AppTranslator } from './app-i18n.ts';
 import { makePictures, type Painter } from './photos/pictures.ts';
 import type { PhotoVideoMaker } from './photos/videos.ts';
 import {
+  AppleSignInBodySchema,
   ArchiveBodySchema,
   ArchivedQuerySchema,
   AudioVariantBodySchema,
@@ -79,6 +83,9 @@ import {
   SaveVoiceProfileBodySchema,
   SignupBodySchema,
   GoogleSignInBodySchema,
+  OAuthSignInBodySchema,
+  PhoneStartBodySchema,
+  PhoneVerifyBodySchema,
   PasskeyRegisterOptionsBodySchema,
   PasskeyVerifyBodySchema,
   SongPartsBodySchema,
@@ -134,6 +141,10 @@ export interface AppDeps {
   push?: Notifier;
   /** "Sign in with Google" (GOOGLE_CLIENT_ID). Unset: no Google button. */
   google?: GoogleVerifier;
+  /** "Continue with Apple / Discord / Facebook / Microsoft" (social.ts loadSocialSignIn). Those left out answer 503. */
+  social?: SocialSignIn;
+  /** Sends sign-in codes by SMS (sms.ts loadSmsSender). Unset: no phone sign-in, and its routes answer 404. */
+  sms?: SmsSender;
   /**
    * Website addresses passkeys may be used from (PASSKEY_ORIGINS), e.g. https://melody.aashita.ai.
    * Unset: the address the request came in on (the website and API share it behind nginx), and localhost.
@@ -159,14 +170,14 @@ export interface AppDeps {
 
 const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 /** Reachable without a token on private-guest servers: signing in, and audio that players load by its unguessable URL. */
-const OPEN_PATH = /^\/api\/(auth\/(signup|login|logout|guest|google|email\/(start|verify|method)|pin\/login|passkey\/(register|login)\/(options|verify))\/?$|auth-options\/?$|i18n\/(story|app)\/?$|audio\/mock\/|media\/)/;
+const OPEN_PATH = /^\/api\/(auth\/(signup|login|logout|guest|google|apple|oauth|email\/(start|verify|method)|phone\/(start|verify)|pin\/login|passkey\/(register|login)\/(options|verify))\/?$|auth-options\/?$|i18n\/(story|app)\/?$|audio\/mock\/|media\/)/;
 /** Signing in or making an account: a session that ended must not get in the way. */
-const SIGNUP_PATH = /^\/api\/auth\/(signup|google|email\/(start|verify)|pin\/login|passkey\/(register|login)\/(options|verify))\/?$/;
+const SIGNUP_PATH = /^\/api\/auth\/(signup|google|apple|oauth|email\/(start|verify)|phone\/(start|verify)|pin\/login|passkey\/(register|login)\/(options|verify))\/?$/;
 /** How long a passkey prompt may stay open. */
 const PASSKEY_CHALLENGE_MS = 5 * 60_000;
 /** The name a passkey is saved under on the device when its new account has no email and no name. */
 const PASSKEY_DEFAULT_LABEL = 'Melody singer';
-/** The display name of an account made with a passkey and no name (or email) to go by. */
+/** The display name of an account made with no name or email to go by (a passkey, a phone number). */
 const PASSKEY_DEFAULT_NAME = 'Singer';
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
 /** The largest saved Create form: far more than one idea needs, with all its lyrics. */
@@ -303,7 +314,7 @@ export function createApp(deps: AppDeps) {
   app.use(
     '*',
     cors({
-      // Browsers on localhost (web dev server, Flutter web). Native apps send no Origin and aren't affected by CORS.
+      // Browsers on localhost (web dev server). Requests with no Origin aren't affected by CORS.
       origin: (origin) => (LOCAL_ORIGIN.test(origin) ? origin : null),
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
@@ -596,8 +607,16 @@ export function createApp(deps: AppDeps) {
     return c.body(null, 204);
   });
 
-  // What the sign-in page can offer.
-  app.get('/api/auth-options', (c) => c.json({ google: deps.google ? { clientId: deps.google.clientId } : null, passkeys: true, emailCode: !!deps.mailer }));
+  // What the sign-in page can offer: each of Apple, Discord, Facebook, Microsoft and phone only when it is set up.
+  app.get('/api/auth-options', (c) =>
+    c.json({
+      google: deps.google ? { clientId: deps.google.clientId } : null,
+      passkeys: true,
+      emailCode: !!deps.mailer,
+      ...Object.fromEntries(Object.entries(deps.social ?? {}).map(([name, provider]) => [name, { clientId: provider.clientId }])),
+      ...(deps.sms ? { phone: true } : {}),
+    }),
+  );
 
   /**
    * Signs in as `existing`, or makes the account: from the caller's device guest (which keeps what it
@@ -643,6 +662,98 @@ export function createApp(deps: AppDeps) {
     }
     const r = await signInOrCreate(c, user, { email: who.email, passwordHash: null, displayName: who.name ?? who.email.split('@')[0], googleSub: who.sub });
     return c.json(r, r.created ? 201 : 200);
+  });
+
+  // ----- Apple, Discord, Facebook, Microsoft and phone -----
+
+  /**
+   * Finds the account by the provider's id for the person; else, only when the provider has checked
+   * the email is theirs, by email (linking it, as with Google); else makes one. An email nobody
+   * checked is never saved on an account: whoever really owns it must not land in this person's
+   * account when they sign in with it, and this person must not get into theirs.
+   */
+  const signInWith = async (c: Context<Env>, provider: string, who: SocialIdentity) => {
+    const identity: Identity = { provider, subject: who.sub };
+    const email = who.emailVerified ? who.email : undefined;
+    let user = await repo.getUserByIdentity(identity);
+    if (!user && who.email) {
+      const byEmail = await repo.getUserByEmail(who.email);
+      if (byEmail && !byEmail.isGuest) {
+        if (!email) throw new HttpError(409, 'email_taken', 'An account with this email already exists. Sign in with a code sent to that email instead.');
+        await repo.linkIdentity(byEmail.id, identity);
+        const { passwordHash, ...u } = byEmail;
+        if (passwordHash) await repo.dropPassword(u.id);
+        user = u;
+      }
+    }
+    const displayName = who.name ?? email?.split('@')[0] ?? PASSKEY_DEFAULT_NAME;
+    const r = await signInOrCreate(c, user, { email: email ?? null, passwordHash: null, displayName, identity });
+    return c.json(r, r.created ? 201 : 200);
+  };
+
+  const providerOff = (name: string) => new HttpError(503, 'provider_off', `Signing in with ${name} is not set up yet.`);
+  const signInFailed = (err: unknown) =>
+    err instanceof InvalidTokenError || err instanceof SignInFailedError ? new HttpError(401, 'sign_in_failed', `${err.message} Please try again.`) : err;
+
+  // "Sign in with Apple": the ID token from Apple's popup.
+  app.post('/api/auth/apple', async (c) => {
+    const apple = deps.social?.apple;
+    if (!apple) throw providerOff('Apple');
+    const b = await body(c, AppleSignInBodySchema);
+    await limitPerAddress(c, 'login', 60);
+    const who = await apple.verify(b.idToken).catch((err) => {
+      throw signInFailed(err);
+    });
+    return signInWith(c, 'apple', { ...who, name: who.name ?? (b.name || undefined) });
+  });
+
+  // Discord, Facebook and Microsoft: the code they sent the person back to the website with.
+  app.post('/api/auth/oauth', async (c) => {
+    const b = await body(c, OAuthSignInBodySchema);
+    const provider = deps.social?.[b.provider];
+    if (!provider) throw providerOff(b.provider[0].toUpperCase() + b.provider.slice(1));
+    await limitPerAddress(c, 'login', 60);
+    const who = await provider.identify(b).catch((err) => {
+      throw signInFailed(err);
+    });
+    return signInWith(c, b.provider, who);
+  });
+
+  const phoneOff = () => new HttpError(404, 'phone_off', 'Signing in with a phone number is not set up on this server.');
+  /** Phone codes are kept where email codes are, under this. It is not an email address, so the two never meet. */
+  const phoneKey = (phone: string) => `tel:${phone}`;
+
+  app.post('/api/auth/phone/start', async (c) => {
+    const sms = deps.sms;
+    if (!sms) throw phoneOff();
+    const { phone } = await body(c, PhoneStartBodySchema);
+    await limitPerAddress(c, 'sms-code', 10);
+    if ((await repo.countUse(`sms-code:${createHash('sha256').update(phone).digest('hex')}`, 3_600_000)) > CODES_PER_PHONE_PER_HOUR) {
+      throw new HttpError(429, 'too_many_requests', 'Too many codes for this number. Please try again in an hour.');
+    }
+    if ((await repo.countUse('sms-total', 3_600_000)) > sms.perHour) {
+      console.warn(`[sms] the limit of ${sms.perHour} codes an hour is reached`);
+      throw new HttpError(429, 'too_many_requests', 'Phone sign-in is busy just now. Please sign in another way, or try again later.');
+    }
+    const code = newEmailCode();
+    await repo.saveEmailCode(phoneKey(phone), emailCodeHash(phoneKey(phone), code), new Date(now().getTime() + CODE_MINUTES * 60_000));
+    try {
+      await sms.send({ to: phone, code, minutes: CODE_MINUTES });
+    } catch (err) {
+      console.warn('[sms] sign-in code not sent:', err instanceof Error ? err.message : err);
+      throw new HttpError(502, 'sms_not_sent', 'We couldn’t send the SMS just now. Please try again, or sign in another way.');
+    }
+    return c.json({ sentTo: phone, expiresInMinutes: CODE_MINUTES });
+  });
+
+  app.post('/api/auth/phone/verify', async (c) => {
+    if (!deps.sms) throw phoneOff();
+    const b = await body(c, PhoneVerifyBodySchema);
+    await limitPerAddress(c, 'login', 60);
+    const key = phoneKey(b.phone);
+    const right = /^\d{6}$/.test(b.code) && (await repo.useEmailCode(key, emailCodeHash(key, b.code), CODE_TRIES));
+    if (!right) throw new HttpError(401, 'code_invalid', 'That code is wrong or has expired. Check the message, or send a new code.');
+    return signInWith(c, 'phone', { sub: b.phone, emailVerified: false, ...(b.displayName ? { name: b.displayName } : {}) });
   });
 
   // ----- a 6-digit code sent by email -----
@@ -907,8 +1018,9 @@ export function createApp(deps: AppDeps) {
   app.delete('/api/profile/passkeys/:id', async (c) => {
     const account = await accountOf(c);
     const id = c.req.param('id');
-    // An account with no email has no password or Google either: its last passkey is the only way in.
-    if (account && !account.email) {
+    // An account with no email has no password or Google either: unless it signs in with a phone or
+    // another provider, its last passkey is the only way in.
+    if (account && !account.email && !(await repo.hasIdentity(account.id))) {
       const keys = await repo.listPasskeys(account.id);
       if (keys.length === 1 && keys[0].id === id) {
         throw new HttpError(409, 'last_passkey', 'This passkey is the only way into your account, because it has no email. Add another passkey before removing this one.');

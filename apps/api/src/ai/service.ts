@@ -1,8 +1,8 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { GENRES, MOODS, PHOTO_LIMITS, SHAYARI_STYLES, SHAYARI_THEMES, SPEAKER_GENDERS, THOUGHT_ASKS, THOUGHT_READING_LIMITS, THOUGHT_TEMPOS } from '../shared.ts';
-import { DEDICATION_INPUT_LIMITS, DEDICATION_LIMITS, occasionGreeting } from '../shared.ts';
-import type { AlreadyWritten, CreateSongInput, DedicationPerson, Exercise, WriteFromPhotosInput, LyricLine, Part, SectionKind, ShayariText, Song, SongLyrics, SuggestLyricsInput, SuggestShayariInput, Take, TakeScore, ThoughtReading, Tribute, VoiceKind, VoiceProfile } from '../shared.ts';
+import { DEDICATION_INPUT_LIMITS, DEDICATION_LIMITS, DEDICATION_OCCASIONS, LANGUAGES, occasionGreeting } from '../shared.ts';
+import type { AlreadyWritten, CreateSongInput, DedicationPerson, Exercise, PersonReading, WriteFromPhotosInput, LyricLine, Part, SectionKind, ShayariText, Song, SongLyrics, SuggestLyricsInput, SuggestShayariInput, Take, TakeScore, ThoughtReading, Tribute, VoiceKind, VoiceProfile } from '../shared.ts';
 import { HttpError } from '../errors.ts';
 import { PartSchema, SectionKindSchema } from '../schemas.ts';
 import { notesFor, rulePlan } from '../coach.ts';
@@ -68,6 +68,8 @@ export interface AiService {
   suggestShayari(input: SuggestShayariInput & PhotoNotes & { count: number }): Promise<ShayariText[]>;
   /** `input.count` different tributes (spoken shayari) for one person, for POST /api/dedications/:id/tribute. */
   writeTribute(input: { person: DedicationPerson; count: number } & PhotoNotes): Promise<Tribute[]>;
+  /** Who a dedication is for, read from what was written about them, for POST /api/dedications/read. */
+  readPerson(details: string): Promise<PersonReading>;
   /**
    * One short line on what a photo shows, for the lyric writer, and the year it was most likely taken, to put
    * someone's photos in the order of their life (POST /api/photos). Null without an AI, or when it can't say. Never throws.
@@ -157,6 +159,11 @@ export class OffAi implements AiService {
 
   async writeTribute(): Promise<Tribute[]> {
     throw new HttpError(503, 'ai_not_configured', 'Writing a shayari is not set up on this server yet: it needs an AI key. You can still write your own.');
+  }
+
+  /** The app then reads the words itself (readPersonWords). */
+  async readPerson(): Promise<PersonReading> {
+    throw aiNotConfigured();
   }
 
   async rewriteSection(): Promise<Omit<RawLine, 'section'>[]> {
@@ -287,6 +294,27 @@ const TributeSchema = z.object({
   ),
 });
 
+const PersonSchema = z.object({
+  name: z.string().describe("The name of the person it is for, as written; '' when the words give none."),
+  relation: z.string().describe("Who they are to the writer, in the writer's words; '' when not said."),
+  occasion: z.enum(DEDICATION_OCCASIONS).nullable(),
+  from: z.string().describe("The writer's own name; '' when not given."),
+  language: z.enum(LANGUAGES).nullable(),
+});
+
+/** A person as the model read them, cut to the form's limits. A name the words don't hold is left out. */
+export function cleanPerson(r: z.infer<typeof PersonSchema>, details: string): PersonReading {
+  const one = (t: string, max: number) => t.replace(/\s+/g, ' ').trim().slice(0, max).trim();
+  const said = details.toLowerCase();
+  // Made up, or spelled in other letters than theirs: better asked for than filled in wrong.
+  const held = (name: string) => (name.toLowerCase().match(/[\p{L}\p{M}]+/gu) ?? []).every((word) => said.includes(word));
+  const relation = one(r.relation, DEDICATION_INPUT_LIMITS.relation);
+  let name = one(r.name, DEDICATION_INPUT_LIMITS.name);
+  if (!held(name) || name.toLowerCase() === relation.toLowerCase()) name = '';
+  const from = one(r.from, DEDICATION_INPUT_LIMITS.from);
+  return { name, relation, occasion: r.occasion, from: held(from) && from !== name ? from : '', language: r.language };
+}
+
 const SectionSchema = z.object({
   lines: z.array(z.object({ part: PartSchema, text: z.string() })),
 });
@@ -406,6 +434,20 @@ export class LiveAi implements AiService {
       maxTokens: 4000,
     });
     return cleanReading(out);
+  }
+
+  async readPerson(details: string): Promise<PersonReading> {
+    const out = await this.call({
+      label: 'person',
+      system: P.PERSON_SYSTEM,
+      user: P.personUserPrompt(details),
+      schema: PersonSchema,
+      // Fast and low, as for a thought: the form fills while the person is still on it.
+      effort: 'low',
+      fast: true,
+      maxTokens: 2000,
+    });
+    return cleanPerson(out, details);
   }
 
   async writeSong(input: CreateSongInput & PhotoNotes, profile?: VoiceProfile): Promise<LyricsDraft> {

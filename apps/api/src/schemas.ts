@@ -1,7 +1,7 @@
 /** Zod request schemas. Shapes mirror the @songmate/shared types so clients can send them as-is. */
 import { z } from 'zod';
 import { AVOID_MAX, BLEND_MAX, cleanStyleText, DEDICATION_INPUT_LIMITS, DEDICATION_LIMITS, DEDICATION_OCCASIONS, INSTRUCTIONS_MAX, LYRIC_BACKS, LYRIC_EFFECTS, LYRIC_MARK_LIMITS, LYRIC_PLACES, LYRIC_SIZES, VIDEO_TEXT_COLOR_KEYS, GENRES, INSTRUMENTS, LANGUAGES, MOODS, PASTE_LIMITS, PHOTO_LIMITS, PHOTO_RETURNS_MAX, RHYTHMS, SHAYARI_CHANGES, SHAYARI_LANGUAGES, SHAYARI_LIMITS, SHAYARI_STYLES, SHAYARI_THEMES, SPEAKER_GENDERS, STYLE_TEXT_MAX, THOUGHT_ASKS, THOUGHT_READING_LIMITS, THOUGHT_TEMPOS, VIDEO_TURNS_MAX } from './shared.ts';
-import type { AddSongPhotosInput, ArchivedFilter, CreateSongInput, MakePhotoVideoInput, PitchSample, SaveShayariInput, SongLyrics, SuggestLyricsInput, SuggestShayariInput, ReadThoughtInput, ThoughtReading, VideoTextColor, VoiceProfile, WriteFromPhotosInput } from './shared.ts';
+import type { AddSongPhotosInput, ArchivedFilter, CreateSongInput, MakePhotoVideoInput, PitchSample, SaveShayariInput, SongLyrics, SuggestLyricsInput, SuggestShayariInput, ReadPersonInput, ReadThoughtInput, ThoughtReading, VideoTextColor, VoiceProfile, WriteFromPhotosInput } from './shared.ts';
 
 type WriteFromPhotosLanguage = NonNullable<WriteFromPhotosInput['language']>;
 import { isPushEndpoint } from './notify.ts';
@@ -497,6 +497,37 @@ export const GoogleSignInBodySchema = z.object({
   credential: z.string().min(20).max(8192),
 });
 
+/** POST /api/auth/apple: the ID token from Apple's popup, and the name Apple gives the first time only. */
+export const AppleSignInBodySchema = z.object({
+  idToken: z.string().min(20).max(8192),
+  name: z.preprocess((v) => (typeof v === 'string' && !v.trim() ? undefined : v), z.string().max(200).transform((s) => s.trim().slice(0, 60)).optional()),
+});
+
+/** POST /api/auth/oauth: the code Discord, Facebook or Microsoft sent the person back with. */
+export const OAuthSignInBodySchema = z.object({
+  provider: z.enum(['discord', 'facebook', 'microsoft']),
+  code: z.string().min(1).max(4096),
+  redirectUri: z.url().max(500),
+  codeVerifier: z.string().min(43).max(128).optional(),
+});
+
+/** A phone number with its country code; spaces, dashes, dots and brackets are dropped. */
+const PhoneSchema = z
+  .string()
+  .max(30)
+  .transform((s) => s.replace(/[\s().-]/g, ''))
+  .pipe(z.string().regex(/^\+[1-9]\d{7,14}$/, 'Enter your phone number with its country code, like +91 98765 43210.'));
+
+/** POST /api/auth/phone/start: where to send a sign-in code by SMS. */
+export const PhoneStartBodySchema = z.object({ phone: PhoneSchema });
+
+/** POST /api/auth/phone/verify: the code from the SMS, taken as the email one is. */
+export const PhoneVerifyBodySchema = z.object({
+  phone: PhoneSchema,
+  code: z.string().max(20).transform((s) => s.replace(/\s+/g, '')),
+  displayName: z.preprocess((v) => (typeof v === 'string' && !v.trim() ? undefined : v), z.string().trim().min(1).max(60).optional()),
+});
+
 /**
  * POST /api/auth/passkey/register/options. A signed-in account adds a passkey; anyone else makes a new
  * account with one, with an email or without (a blank email counts as none).
@@ -569,6 +600,10 @@ const DedicationPersonSchema = z.object({
   from: z.string().trim().max(L.from).default(''),
   language: z.enum(LANGUAGES),
 });
+/** POST /api/dedications/read */
+export const ReadPersonBodySchema = z.object({
+  details: z.string().trim().min(L.detailsMin, 'Tell us a little more about them.').max(L.details),
+}) satisfies z.ZodType<ReadPersonInput>;
 const dedicationPhotoIds = z
   .array(PhotoIdSchema)
   .max(L.photos, `At most ${L.photos} photos.`)

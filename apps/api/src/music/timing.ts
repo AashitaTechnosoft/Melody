@@ -22,7 +22,7 @@ import { MAX_LINE_MS, PitchTrack, segmentNotes } from '../catalog/analysis.ts';
 import { runPython } from '../catalog/align.ts';
 import { syllableCount } from '../shared.ts';
 import type { LineWord, LyricLine, MelodyNote, Song } from '../shared.ts';
-import { matchWords, type HeardWord, type WordMatch } from './heard-words.ts';
+import { linesLeftOut, matchWords, type HeardWord, type WordMatch } from './heard-words.ts';
 import { ffmpegRunner, type FfmpegRunner } from './own-voice.ts';
 import type { StemSplitClient } from './split.ts';
 
@@ -566,6 +566,8 @@ export interface TimedTake {
   heard?: number;
   /** Share (0..1) of the words heard sung (wordsHeardShare); undefined when Whisper wrote nothing down. */
   words?: number;
+  /** The lines (indexes) not heard sung (linesLeftOut); undefined when Whisper wrote nothing down. */
+  leftOut?: number[];
 }
 
 /** Times the lines of a song's vocal. Answers undefined, never throws, when it can't. */
@@ -575,8 +577,17 @@ export interface LineTimer {
   timeTake?(song: Pick<Song, 'lines' | 'durationMs'>, vocals: Uint8Array, language: string): Promise<TimedTake>;
 }
 
-/** The lines as heard, with the share of the words heard sung when the words were written down. */
-export type Heard = HeardLine[] & { wordsHeard?: number };
+/** The lines as heard, with what was heard of the words and which lines were left out, when the words were written down. */
+export type Heard = HeardLine[] & { wordsHeard?: number; leftOut?: number[] };
+
+/** Adds what the words written down say about the singing as a whole. */
+function judge(heard: Heard, texts: string[], words: HeardWord[]): Heard {
+  const share = wordsHeardShare(texts, words);
+  if (share !== undefined) heard.wordsHeard = share;
+  const leftOut = linesLeftOut(texts, words);
+  if (leftOut) heard.leftOut = leftOut;
+  return heard;
+}
 
 /** Places lines on an audio file; `language` is a Whisper code ("hi"). */
 export type Listener = (audioPath: string, texts: string[], language: string, timeoutMs: number) => Promise<Heard>;
@@ -676,10 +687,7 @@ export function whisperHear(python: string, script: string, whisper: WhisperOpti
 export function listenerFrom(hear: Hear): Listener {
   return async (audioPath, texts, language, timeoutMs) => {
     const { lines, words } = await hear(audioPath, texts, language, timeoutMs);
-    const heard: Heard = words.length ? [...withWords(texts, lines, words)] : [...squeezedUnsung(texts, lines)];
-    const share = wordsHeardShare(texts, words);
-    if (share !== undefined) heard.wordsHeard = share;
-    return heard;
+    return judge(words.length ? [...withWords(texts, lines, words)] : [...squeezedUnsung(texts, lines)], texts, words);
   };
 }
 
@@ -706,10 +714,7 @@ export function wordsListener(hearWords: HearWordsIn, log: TimingLog = toConsole
     const started = Date.now();
     const words = await hearWords(await readFile(audioPath), 'audio/mpeg', language);
     log(`[timing] whisper-1 in ${((Date.now() - started) / 1000).toFixed(1)} s heard: ${describeWords(words)}`);
-    const heard: Heard = [...withWords(texts, unaligned(texts, words), words)];
-    const share = wordsHeardShare(texts, words);
-    if (share !== undefined) heard.wordsHeard = share;
-    return heard;
+    return judge([...withWords(texts, unaligned(texts, words), words)], texts, words);
   };
 }
 
@@ -762,6 +767,7 @@ export class SongTimer implements LineTimer {
     let dir: string | undefined;
     let heardOf: number | undefined;
     let wordsOf: number | undefined;
+    let leftOut: number[] | undefined;
     try {
       dir = await mkdtemp(join(tmpdir(), 'songmate-timing-'));
       const mp3 = join(dir, 'vocals.mp3');
@@ -773,9 +779,10 @@ export class SongTimer implements LineTimer {
       if (track.status === 'rejected') throw track.reason;
       heardOf = heardShare(heard.value);
       wordsOf = heard.value.wordsHeard;
+      leftOut = heard.value.leftOut;
       const said = wordsOf === undefined ? '' : `, ${Math.round(wordsOf * 100)}% words heard`;
       const about = `[timing] ${song.lines[0]?.id ?? 'song'}, ${texts.length} lines, ${sec(song.durationMs)} s, ${language}: ${Math.round(heardOf * 100)}% heard${said}`;
-      const judged = { heard: heardOf, ...(wordsOf === undefined ? {} : { words: wordsOf }) };
+      const judged = { heard: heardOf, ...(wordsOf === undefined ? {} : { words: wordsOf }), ...(leftOut ? { leftOut } : {}) };
       const times = placeLines(texts, heard.value, track.value);
       if (!times) {
         this.log(`${about}; not placed:\n${describeLines(texts, heard.value)}`);
@@ -789,7 +796,7 @@ export class SongTimer implements LineTimer {
     } catch (err) {
       console.warn('[timing] keeping the planned times:', err instanceof Error ? err.message : err);
       if (heardOf === undefined) return {};
-      return { heard: heardOf, ...(wordsOf === undefined ? {} : { words: wordsOf }) };
+      return { heard: heardOf, ...(wordsOf === undefined ? {} : { words: wordsOf }), ...(leftOut ? { leftOut } : {}) };
     } finally {
       if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
     }

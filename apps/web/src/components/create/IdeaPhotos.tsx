@@ -193,10 +193,11 @@ export function useIdeaPhotos({
   /**
    * The AI reads the photos and writes the idea: into an empty box, or after what the person wrote. What the
    * AI wrote last, still unedited, is written over: pressing Write again gives a new idea, not one more. `rewrite`: the
-   * person switched language, so all of the box is written again in it, in one go.
+   * person switched language, so all of the box is written again in it, in one go. Resolves to the words the
+   * AI wrote, or null when there are none (why is said under the photos).
    */
-  const write = async ({ language: lang = writeIn, rewrite = false }: { language?: WriteLanguage; rewrite?: boolean } = {}) => {
-    if (!photos.length || writing) return;
+  const write = async ({ language: lang = writeIn, rewrite = false }: { language?: WriteLanguage; rewrite?: boolean } = {}): Promise<string | null> => {
+    if (!photos.length || writing) return null;
     writeCtrl.current?.abort();
     const ctrl = new AbortController();
     writeCtrl.current = ctrl;
@@ -206,10 +207,10 @@ export function useIdeaPhotos({
     const typed = ours ? "" : text.trim();
     try {
       const { text: idea } = await api.writeFromPhotos({ photoIds: photos.map((p) => p.id), for: what, ...(typed ? { text: typed } : {}), language: lang, ...(rewrite && typed ? { rewrite: true } : {}) }, ctrl.signal);
-      if (ctrl.signal.aborted) return;
+      if (ctrl.signal.aborted) return null;
       if (!idea.trim()) {
         setError(t(photos.length === 1 ? "nothingInOne" : "nothingInMany"));
-        return;
+        return null;
       }
       setText((now) => {
         const base = ours && now.trim() === lastWritten() ? "" : now.trimEnd();
@@ -218,8 +219,10 @@ export function useIdeaPhotos({
         rememberWritten(after);
         return after;
       });
+      return idea.trim();
     } catch (err) {
       if (!ctrl.signal.aborted) setError(isApiError(err, "sign_in_required") ? t("photoSignInUse") : errorMessage(err));
+      return null;
     } finally {
       if (writeCtrl.current === ctrl) {
         writeCtrl.current = null;
@@ -375,7 +378,7 @@ export function useIdeaPhotos({
       </div>
     ) : null;
 
-  return { button, strip, busy: uploading.length > 0 || writing };
+  return { button, strip, busy: uploading.length > 0 || writing, write };
 }
 
 /** A pill in the idea box's bar, as tall as the mic. */

@@ -19,7 +19,7 @@ export interface Step {
  */
 const JOB_ORDER: readonly string[] = ["downloading", "waiting_for_gpu", "composing", "recording_voices", "splitting_parts", "converting_voice", "done"];
 
-/** The steps this song goes through (port of generationSteps in apps/mobile/lib/ui/screens/generating_screen.dart). */
+/** The steps this song goes through. */
 export function stepsFor(song: Song): Step[] {
   if (isCatalog(song))
     return [

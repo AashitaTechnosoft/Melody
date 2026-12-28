@@ -1,7 +1,0 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- DEV-ONLY: lets the sideloaded release APK talk to the local dev API over
-         plain http (e.g. http://192.168.1.8:8787 on the home Wi-Fi), the same as
-         the debug/profile manifests. Remove this file (and serve the API over
-         https) before shipping a real release build. -->
-    <application android:usesCleartextTraffic="true" />
-</manifest>

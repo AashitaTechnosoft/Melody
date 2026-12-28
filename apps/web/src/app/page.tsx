@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { StoryPage } from "@/components/story/StoryPage";
+import { HomePage } from "@/components/home/HomePage";
+import { latestBollywood } from "@/lib/trending";
 
 export const metadata: Metadata = {
   title: { absolute: "Melody by Aashita · Create a song using AI for the people you love" },
@@ -7,10 +8,9 @@ export const metadata: Metadata = {
 };
 
 /**
- * The site's front page: the founder's thinking as animation (design D), in Hindi first, with a language
- * picker beside Sign in that switches the whole page. All of it lives in components/story/StoryPage.
- * Follows the light/dark theme like the rest of the site.
+ * The site's front page: a box to say what song you want, and song cards under it (the visitor's own,
+ * or the latest Bollywood songs). The founder's story page is at /story.
  */
-export default function LandingPage() {
-  return <StoryPage />;
+export default async function LandingPage() {
+  return <HomePage trending={await latestBollywood()} />;
 }

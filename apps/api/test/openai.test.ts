@@ -3,6 +3,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { z } from 'zod';
 import { LiveAi } from '../src/ai/service.ts';
 import { openAiCaller } from '../src/ai/openai.ts';
 import { loadConfig } from '../src/config.ts';
@@ -95,6 +96,24 @@ test('openai: HTTP errors map to the same codes as Claude', async () => {
   const r2 = await makeApp({ ai: auth.ai }).call('POST', '/api/songs/draft', draftInput);
   assert.equal(r2.status, 502);
   assert.equal((r2.json as any).error.code, 'ai_auth');
+});
+
+test('openai: a 429 for an empty account says so, not "busy", and is not tried again', async () => {
+  const empty = { status: 429, json: { error: { code: 'credit_balance_exhausted', type: 'insufficient_quota', message: 'You have no credits remaining.' } } };
+  const draft = stubOpenAi([empty]);
+  const r = await makeApp({ ai: draft.ai }).call('POST', '/api/songs/draft', draftInput);
+  assert.equal(r.status, 503);
+  assert.equal((r.json as any).error.code, 'ai_no_credit');
+
+  // A `fast` call normally falls back to the main model; with no credit that would only fail twice.
+  const requests: unknown[] = [];
+  const fetch = async () => {
+    requests.push(1);
+    return new Response(JSON.stringify(empty.json), { status: 429 });
+  };
+  const call = openAiCaller({ apiKey: 'sk-test', model: 'gpt-test', fastModel: 'gpt-fast', fetch: fetch as typeof globalThis.fetch });
+  await assert.rejects(call({ label: 'x', system: 's', user: 'u', effort: 'low', fast: true, schema: z.object({ a: z.string() }) }), { code: 'ai_no_credit' });
+  assert.equal(requests.length, 1);
 });
 
 test('openai: a model the key may not use is named in the error', async () => {

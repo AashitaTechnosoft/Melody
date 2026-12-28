@@ -86,15 +86,16 @@ export function useThoughtReading({ text, enabled, has, onReading }: { text: str
 
   useEffect(() => () => asking.current?.ctrl.abort(), []);
 
-  /** The reading of the thought as it is now, waiting at most WAIT_MS; null without one. */
-  const readNow = useCallback(async (): Promise<ThoughtReading | null> => {
-    if (!thoughts) return null;
+  /** The reading of the thought as it is now (or of `other`, set a moment ago and not drawn yet), waiting at most WAIT_MS; null without one. */
+  const readNow = useCallback(async (other?: string): Promise<ThoughtReading | null> => {
+    const asked = other?.trim() ?? thoughts;
+    if (!asked) return null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<null>((resolve) => {
       timer = setTimeout(() => resolve(null), WAIT_MS);
     });
     try {
-      return await Promise.race([start(thoughts), late]);
+      return await Promise.race([start(asked), late]);
     } finally {
       clearTimeout(timer);
     }

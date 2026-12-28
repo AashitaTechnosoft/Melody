@@ -9,6 +9,8 @@ import pg from 'pg';
 import { createApp } from './app.ts';
 import { GoogleVerifier } from './google.ts';
 import { loadMailer } from './email-code.ts';
+import { loadSocialSignIn } from './social.ts';
+import { loadSmsSender } from './sms.ts';
 import { OffAi } from './ai/service.ts';
 import { JobRunner } from './jobs.ts';
 import { MockMusicProvider, mockAudioUrls } from './music/mock.ts';
@@ -54,6 +56,8 @@ export function createServerlessApp(opts: {
     google: process.env.GOOGLE_CLIENT_ID?.trim() ? new GoogleVerifier(process.env.GOOGLE_CLIENT_ID.trim()) : undefined,
     // A public site: codes only by a real mail service (SMTP_URL or RESEND_API_KEY), never to the log.
     mailer: loadMailer(process.env, { production: true }),
+    social: loadSocialSignIn(process.env),
+    sms: loadSmsSender(process.env, { production: true }),
     // The landing page in languages other than Hindi and English: only when the deployment has an OpenAI
     // key (each language is translated once and kept); without one those languages answer 503.
     storyTranslate: openAiKey ? openAiStoryTranslator(openAiCaller({ apiKey: openAiKey, model: process.env.OPENAI_MODEL?.trim() || undefined })) : undefined,

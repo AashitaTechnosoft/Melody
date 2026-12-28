@@ -83,6 +83,26 @@ const IMPORT_RANK: Record<Song["status"], number> = { ready: 2, generating: 1, d
 export const catalogSongFor = (songs: Song[] | undefined, videoId: string): Song | undefined =>
   songs?.filter((s) => s.source === "catalog" && s.catalog?.videoId === videoId).reduce<Song | undefined>((best, s) => (!best || IMPORT_RANK[s.status] > IMPORT_RANK[best.status] ? s : best), undefined);
 
+/**
+ * "Your songs", on the Sing page and the front page: made with AI here, and the ones picked from search.
+ * A song picked from search shows once (older servers made a library copy per import try).
+ */
+export function ownSongs(songs: Song[] | undefined): Song[] {
+  const seen = new Set<string>();
+  return (songs ?? []).flatMap((s) => {
+    if (!(s.source === "catalog" && s.catalog)) return [s];
+    if (seen.has(s.catalog.videoId)) return [];
+    seen.add(s.catalog.videoId);
+    return [catalogSongFor(songs, s.catalog.videoId)!];
+  });
+}
+
+/** `song`, and for a picked song the other copies `ownSongs` hides behind it: all of them go when it is deleted from the list. */
+export function songCopies(songs: Song[] | undefined, song: Song): Song[] {
+  const videoId = song.source === "catalog" ? song.catalog?.videoId : undefined;
+  return videoId ? (songs ?? []).filter((s) => s.source === "catalog" && s.catalog?.videoId === videoId) : [song];
+}
+
 /** Whether songs can be made in the user's own voice (a voice test recording is stored). */
 export function useHasVoiceRecording(): boolean {
   return !!useMe().data?.voiceProfile?.consentAudioUrl;
@@ -225,6 +245,12 @@ export function useToken(): string | null {
 /** The token while an account is signed in; null for this browser's guest. */
 export function useAccountToken(): string | null {
   return useSyncExternalStore(subscribeToken, accountToken, () => null);
+}
+
+/** After signing in any way: `guestKept` says this browser's guest is the account now. */
+export function acceptSignIn(auth: AuthResponse) {
+  if (auth.guestKept) setGuestToken(null);
+  signIn(auth, !!auth.guestKept);
 }
 
 /** `sameVisitor`: a guest made an account, so their unfinished song stays. */

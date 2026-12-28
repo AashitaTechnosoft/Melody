@@ -46,6 +46,7 @@ export const createScreen = defineArea({
     noVoiceTitle: 'Your voice is needed first',
     noVoiceBody: 'Take the voice test, or create it without.',
     takeVoiceTest: 'Take the voice test',
+    removeMyVoice: 'Don’t use my voice',
     noLines: "We couldn't find any lyric lines in that. Check the text, or switch to Idea.",
   },
   hi: {
@@ -90,6 +91,7 @@ export const createScreen = defineArea({
     noVoiceTitle: 'पहले आपकी आवाज़ चाहिए',
     noVoiceBody: 'आवाज़ टेस्ट दें, या इसके बिना बनाएँ।',
     takeVoiceTest: 'आवाज़ टेस्ट दें',
+    removeMyVoice: 'मेरी आवाज़ इस्तेमाल न करें',
     noLines: 'इसमें लिरिक्स की कोई लाइन नहीं मिली। टेक्स्ट जाँचें, या आइडिया पर जाएँ।',
   },
 });

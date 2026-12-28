@@ -66,6 +66,26 @@ const FIRST_SYLLABLE_MS = 300;
 /** A word with no consonants this close before a line's first heard word may be its first word. */
 const LEAD_GAP_MS = 1000;
 
+/**
+ * A line heard to less than this share of its sounds was left out by the singer. On a real song with a
+ * verse nobody sang (test/timing.test.ts), its lines came to 0.22 and under, and the lines sung to 0.7
+ * and more.
+ */
+export const LEFT_OUT_SHARE = 0.4;
+/** A line with fewer sounds than this ("ओ आओ") can't be told from noise: it is never counted as left out. */
+const JUDGED_SOUNDS = 3;
+
+/**
+ * The lines (indexes) not heard sung. Lines in a script consonants() can't read (Urdu, Bengali, Tamil,
+ * Telugu) are never counted. Undefined when no words were written down.
+ */
+export function linesLeftOut(texts: string[], words: HeardWord[]): number[] | undefined {
+  if (!words.length) return undefined;
+  const matches = matchWords(texts, words);
+  const sounds = (text: string) => text.split(/\s+/).reduce((n, w) => n + consonants(w).length, 0);
+  return texts.flatMap((text, i) => (sounds(text) >= JUDGED_SOUNDS && (matches[i]?.share ?? 0) < LEFT_OUT_SHARE ? [i] : []));
+}
+
 /** For each line, where its words were heard (in order); undefined when none were. */
 export function matchWords(texts: string[], words: HeardWord[]): (WordMatch | undefined)[] {
   const split = texts.map((text) => text.split(/\s+/).filter(Boolean));

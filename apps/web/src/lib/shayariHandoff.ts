@@ -1,5 +1,6 @@
-/** Song lyrics handed from Create to the shayari screen, which starts a fresh shayari from them. */
-import { SHAYARI_LIMITS, shayariLanguageFor, type ShayariLanguage } from "@songmate/shared";
+/** Words handed to the shayari screen (song lyrics from Create, or what was typed on home), which starts a fresh shayari from them. */
+import { useSyncExternalStore } from "react";
+import { SHAYARI_LIMITS, shayariLanguageFor, type Photo, type ShayariLanguage } from "@songmate/shared";
 import { newId } from "@/lib/ideas";
 import { tr } from "@/lib/words";
 
@@ -24,14 +25,22 @@ export interface ShayariHandoff {
   id: string;
   thoughts: string;
   language: ShayariLanguage;
+  /** False: the language goes on following the words as they are typed. */
+  picked: boolean;
+  /** Photos added with the words, as stored (checked by parsePhotos where they are used). */
+  photos: unknown;
+  backgroundPhotoId: string | null;
 }
 
-export function handToShayari(thoughts: string, language: ShayariLanguage): void {
+const listeners = new Set<() => void>();
+
+export function handToShayari(thoughts: string, language: ShayariLanguage, extra?: { picked?: boolean; photos?: Photo[]; backgroundPhotoId?: string | null }): void {
   try {
-    sessionStorage.setItem(KEY, JSON.stringify({ id: newId(), thoughts, language }));
+    sessionStorage.setItem(KEY, JSON.stringify({ id: newId(), thoughts, language, ...extra }));
   } catch {
     // Blocked storage: the shayari screen just opens as it was.
   }
+  listeners.forEach((tell) => tell());
 }
 
 let lastRaw: string | null = null;
@@ -51,12 +60,28 @@ export function shayariHandoff(): ShayariHandoff | null {
   last = null;
   try {
     const v = raw ? (JSON.parse(raw) as Partial<Record<keyof ShayariHandoff, unknown>>) : null;
-    if (v && typeof v.id === "string" && typeof v.thoughts === "string" && v.thoughts.trim()) {
+    const photos = Array.isArray(v?.photos) && v.photos.length > 0;
+    if (v && typeof v.id === "string" && typeof v.thoughts === "string" && (v.thoughts.trim() || photos)) {
       const language = (["hindi", "urdu", "roman", "english"] as const).find((l) => l === v.language) ?? "roman";
-      last = { id: v.id, thoughts: v.thoughts.slice(0, SHAYARI_LIMITS.thoughtsMax), language };
+      last = {
+        id: v.id,
+        thoughts: v.thoughts.slice(0, SHAYARI_LIMITS.thoughtsMax),
+        language,
+        picked: v.picked !== false,
+        photos: v.photos,
+        backgroundPhotoId: typeof v.backgroundPhotoId === "string" ? v.backgroundPhotoId : null,
+      };
     }
   } catch {
     // A broken hand-off is none.
   }
   return last;
 }
+
+const subscribe = (tell: () => void) => {
+  listeners.add(tell);
+  return () => void listeners.delete(tell);
+};
+
+/** The hand-off, for a screen that may be kept hidden while it is made: it is drawn again when shown. */
+export const useShayariHandoff = () => useSyncExternalStore(subscribe, shayariHandoff, () => null);

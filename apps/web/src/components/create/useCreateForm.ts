@@ -55,7 +55,7 @@ export interface Suggestion {
   generationId?: string | null;
 }
 
-/** Everything the Create flow collects (port of apps/mobile/lib/state/create_song_form.dart). */
+/** Everything the Create flow collects. */
 export interface CreateForm {
   step: CreateStep;
   /** The idea box: a thought, or the person's own lyrics (`readAs`). */

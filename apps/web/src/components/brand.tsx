@@ -6,12 +6,12 @@ import { cx } from "./ui";
 import { partColor } from "@/lib/theme";
 import { useT } from "@/lib/i18n";
 
-/** The Melody brand red, the same diagonal gradient as the app icon (mobile launcher icons and favicon). */
+/** The Melody brand red, the same diagonal gradient as the app icon. */
 const BRAND_TILE = "linear-gradient(135deg, #FF5A68, #D5283F)";
 
 /**
  * The Melody mark: the app icon's red rounded tile with a white "A" whose crossbar is a sound wave.
- * Drawn on the icon's own 1024 grid so it lines up with apps/web/src/app/icon.svg and the mobile icons.
+ * Drawn on the icon's own 1024 grid so it lines up with apps/web/src/app/icon.svg.
  * The wave drifts slowly sideways, always (the owner wants the mark moving, like the old equaliser bars):
  * a longer wave slides one period (132 units) inside a nested viewport whose edges sit under the legs,
  * so the still frame is the icon. SMIL keeps it free of ids and of the reduced-motion CSS rule.

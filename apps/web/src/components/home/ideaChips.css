@@ -1,0 +1,42 @@
+/*
+ * The home chips (ideas and occasions): one line that moves from right to left without a break. The line holds two copies of
+ * the chips and slides by exactly one of them. It waits under the pointer. With the keyboard, or for
+ * people who ask for reduced motion, it stands still and scrolls by hand.
+ */
+.ideas-view {
+  overflow: hidden;
+  mask-image: linear-gradient(to right, transparent, #000 5rem, #000 calc(100% - 5rem), transparent);
+}
+.ideas-track {
+  display: flex;
+  width: max-content;
+  animation: ideas-move var(--ideas-time, 50s) linear infinite;
+}
+.ideas-view:hover .ideas-track {
+  animation-play-state: paused;
+}
+.ideas-view:has(:focus-visible) {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ideas-view:has(:focus-visible) .ideas-track {
+  animation: none;
+}
+@keyframes ideas-move {
+  to {
+    transform: translateX(-50%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ideas-view {
+    overflow-x: auto;
+    scrollbar-width: none;
+    mask-image: none;
+  }
+  .ideas-track {
+    animation: none;
+  }
+  .ideas-copy {
+    display: none !important;
+  }
+}

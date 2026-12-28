@@ -1,16 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { AlertTriangle, ArrowLeftRight, Check, ChevronLeft, CloudUpload, Loader2, Plus, RefreshCw, X } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, Check, ChevronLeft, CloudUpload, Loader2, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { midiToName, type Part, type SectionKind, type SingChoice, type Song } from "@songmate/shared";
 import { api, errorMessage, isApiError } from "@/lib/api";
-import { cacheSong, keys, useVoiceProfile } from "@/lib/data";
+import { cacheSong, deleteSong, keys, useVoiceProfile } from "@/lib/data";
 import { invalidate } from "@/lib/query";
 import { formatShift, groupSections, isCatalog, keyAfter, languageLabel, melodyRange, nextPart, SECTION_LABEL, songHref, styleLabel, suggestedTranspose, voiceTypeLabel } from "@/lib/songs";
 import { useT } from "@/lib/i18n";
 import { WithSong } from "@/components/WithSong";
+import { DeleteSongDialog } from "@/components/songs/DeleteSongDialog";
 import { rememberJob } from "@/components/songs/generation";
 import { Button, Card, LinkButton, Notice, PageHeader, PartDot, PartTag, cx } from "@/components/ui";
 
@@ -65,11 +66,17 @@ function Editor({ song }: { song: Song }) {
   const [wordsLocked, setWordsLocked] = useState(!!song.lyricsLocked);
   const [unlocking, setUnlocking] = useState(false);
   const [addKind, setAddKind] = useState<SectionKind>("bridge");
+  const tSong = useT("songDetail");
+  const [askDelete, setAskDelete] = useState(false);
+  // Next keeps a page you leave, hidden: the popup must not still be open on it.
+  useLayoutEffect(() => () => setAskDelete(false), []);
 
   const latest = useRef(draft);
   const editVer = useRef(0);
   const savedVer = useRef(0);
   const inflight = useRef<Promise<boolean> | null>(null);
+  /** The song is being, or has been, deleted: nothing more is saved. */
+  const deleted = useRef(false);
 
   const update = (fn: (d: Draft) => Draft) => {
     const next = fn(latest.current);
@@ -83,6 +90,7 @@ function Editor({ song }: { song: Song }) {
   /** Save pending edits. Resolves true when the server has everything the user typed. */
   const flush = useCallback(async (): Promise<boolean> => {
     while (inflight.current) await inflight.current;
+    if (deleted.current) return false;
     const d = latest.current;
     const v = editVer.current;
     if (v === savedVer.current) return true;
@@ -197,6 +205,20 @@ function Editor({ song }: { song: Song }) {
     }
   };
 
+  const remove = async () => {
+    // A save that lands after the delete would put the song back in the lists.
+    deleted.current = true;
+    try {
+      await inflight.current;
+      await deleteSong(song.id);
+    } catch (err) {
+      deleted.current = false;
+      void flush();
+      throw err;
+    }
+    router.replace("/app/search");
+  };
+
   const groups = groupSections(lines);
   const firstOfKind = new Set(groups.map((g, gi) => (groups.findIndex((x) => x.section === g.section) === gi ? gi : -1)));
   const choices: SingChoice[] = song.isDuet ? ["male", "female"] : ["solo"];
@@ -208,12 +230,18 @@ function Editor({ song }: { song: Song }) {
 
   return (
     <div className="animate-fade-up">
-      <Link
-        href={song.status === "ready" ? `/app/songs/${song.id}` : "/app/search"}
-        className="mb-1 -ml-2 inline-flex h-11 items-center gap-0.5 rounded-xl pr-3 pl-1 text-[15px] font-medium text-accent hover:bg-fg/[0.04]"
-      >
-        <ChevronLeft className="size-5" /> {song.status === "ready" ? t("backToSong") : t("sing")}
-      </Link>
+      <div className="mb-1 flex items-center justify-between gap-3">
+        <Link
+          href={song.status === "ready" ? `/app/songs/${song.id}` : "/app/search"}
+          className="-ml-2 inline-flex h-11 items-center gap-0.5 rounded-xl pr-3 pl-1 text-[15px] font-medium text-accent hover:bg-fg/[0.04]"
+        >
+          <ChevronLeft className="size-5" /> {song.status === "ready" ? t("backToSong") : t("sing")}
+        </Link>
+        <Button variant="ghost" className="-mr-3 px-3! text-sm text-danger!" disabled={regen != null || starting} onClick={() => setAskDelete(true)}>
+          <Trash2 className="size-4" aria-hidden /> {tSong("deleteSong")}
+        </Button>
+      </div>
+      {askDelete && <DeleteSongDialog title={draft.title.trim() || song.title} onDelete={remove} onClose={() => setAskDelete(false)} />}
 
       <header className="mb-6">
         <input

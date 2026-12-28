@@ -1,4 +1,4 @@
-/** Design tokens shared by the web and mobile apps. */
+/** Design tokens. */
 export const colors = {
   bg: '#0B0B14',
   bgElevated: '#141423',

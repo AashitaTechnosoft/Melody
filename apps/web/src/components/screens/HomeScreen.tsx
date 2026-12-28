@@ -2,17 +2,20 @@
 
 import Link from "next/link";
 import { useSyncExternalStore, type ReactNode } from "react";
-import { ArrowRight, AudioLines, ChevronRight, Flame, Mic, PlusCircle, Text } from "lucide-react";
+import { AudioLines, ChevronDown, Flame, Text } from "lucide-react";
 import type { Shayari, Song } from "@songmate/shared";
 import { useAccount, useShayaris, useSongs } from "@/lib/data";
 import { useHydrated } from "@/lib/store";
 import { isCatalog, songSubtitle } from "@/lib/songs";
 import { ErrorState } from "@/components/ApiState";
-import { useSearchOff } from "@/components/catalog/session";
+import { MyVoiceCard } from "@/components/home/MyVoiceCard";
+import { HomeCreate } from "@/components/screens/HomeCreate";
 import { useGenerationProgress } from "@/components/songs/generation";
 import { relativeDate, songTarget } from "@/components/songs/songTarget";
-import { CreateArt, PitchLaneArt } from "@/components/site/art";
-import { FounderNote } from "@/components/story/FounderStory";
+import { storyFontVars, storySans } from "@/components/story/fonts";
+import { FounderThought } from "@/components/story/FounderStory";
+import { StoryForWhom } from "@/components/story/StoryForWhom";
+import { StoryHeroD } from "@/components/story/StoryHeroD";
 import { Skeleton, cx } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 
@@ -28,32 +31,10 @@ const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-
 export function HomeScreen() {
   const t = useT("homeScreen");
   const account = useAccount();
-  const searchOff = useSearchOff();
   const songsQ = useSongs();
   const shayarisQ = useShayaris();
   const hello = t(useSyncExternalStore<"lateNight" | "morning" | "afternoon" | "evening" | "hello">(noop, greeting, () => "hello"));
   const streak = account.user?.streakDays ?? 0;
-
-  // The two ways in: the landing-page animation on wider screens, an icon tile on phones.
-  const ways = [
-    {
-      href: "/app/search",
-      title: t("singTitle"),
-      sub: searchOff ? t("singSubOwn") : t("singSubAny"),
-      art: <PitchLaneArt />,
-      icon: <Mic className="size-[26px] text-accent" aria-hidden />,
-      tile: "bg-accent/15",
-    },
-    {
-      // "Create" rather than "Create a song": the create page makes a song or a shayari.
-      href: "/app/create",
-      title: t("createTitle"),
-      sub: t("createSub"),
-      art: <CreateArt />,
-      icon: <PlusCircle className="size-[26px] text-accent2" aria-hidden />,
-      tile: "bg-accent2/15",
-    },
-  ];
 
   // Songs being made, song drafts (catalog drafts are failed imports, not lyrics) and shayari drafts, newest first.
   const songs = (songsQ.data ?? []).filter((s) => s.status === "generating" || (s.status === "draft" && !isCatalog(s)));
@@ -69,55 +50,22 @@ export function HomeScreen() {
   }
 
   return (
-    <div className="animate-fade-up mx-auto max-w-4xl space-y-8 sm:space-y-10">
-      <header className="flex items-end justify-between gap-4">
-        <div className="min-w-0">
-          <p className="text-muted">{hello},</p>
-          <h1 className="truncate text-[2.125rem] leading-[1.12] font-bold tracking-[-0.03em]">
-            {account.loading ? <Skeleton className="inline-block h-9 w-40 align-middle" /> : account.name}
-          </h1>
+    <>
+    <div className="animate-fade-up mx-auto max-w-4xl space-y-12 sm:space-y-16">
+      <div>
+        <div className="relative z-10 mb-5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center text-sm text-muted">
+          <span>
+            {hello}, {account.loading ? <Skeleton className="inline-block h-4 w-24 align-middle" /> : <span className="font-semibold text-fg">{account.name}</span>}
+          </span>
+          {streak > 0 && (
+            <span className="flex items-center gap-1.5">
+              <Flame className="size-4 text-accent3" aria-hidden />
+              <span>{t.rich("streak", { count: <span className="font-semibold text-fg tabular-nums">{streak}</span> })}</span>
+            </span>
+          )}
         </div>
-        {streak > 0 && (
-          <p className="flex shrink-0 items-center gap-1.5 pb-1 text-sm text-muted">
-            <Flame className="size-4 text-accent3" aria-hidden />
-            <span>
-              {t.rich("streak", { count: <span className="font-semibold text-fg tabular-nums">{streak}</span> })}
-            </span>
-          </p>
-        )}
-      </header>
-
-      <div className="motion-always grid gap-3 sm:grid-cols-2 sm:gap-4">
-        {ways.map(({ href, title, sub, art, icon, tile }) => (
-          <Link
-            key={href}
-            href={href}
-            className={`group flex items-center gap-4 overflow-hidden rounded-[22px] bg-card p-5 transition-colors duration-150 hover:bg-card-hover sm:flex-col sm:items-stretch sm:gap-0 sm:rounded-[24px] sm:p-6 ${focusRing}`}
-          >
-            <span className={`grid size-14 shrink-0 place-items-center rounded-2xl sm:hidden ${tile}`} aria-hidden>
-              {icon}
-            </span>
-            <span className="hidden min-h-32 items-center sm:flex" aria-hidden>
-              <span className="w-full">{art}</span>
-            </span>
-            <span className="flex min-w-0 flex-1 items-center justify-between gap-3 sm:mt-4">
-              <span className="min-w-0">
-                <span className="block text-[21px] leading-tight font-bold tracking-[-0.02em] sm:text-2xl">{title}</span>
-                <span className="mt-0.5 block text-sm text-muted sm:mt-1 sm:text-[15px]">{sub}</span>
-              </span>
-              <ChevronRight className="size-5 shrink-0 text-faint sm:hidden" aria-hidden />
-              <span
-                className="hidden size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-ink transition-transform duration-150 group-hover:translate-x-0.5 sm:grid"
-                aria-hidden
-              >
-                <ArrowRight className="size-5" strokeWidth={2.25} />
-              </span>
-            </span>
-          </Link>
-        ))}
+        <HomeCreate />
       </div>
-
-      <FounderNote />
 
       {wip.length > 0 && (
         <section aria-labelledby="home-wip">
@@ -128,7 +76,29 @@ export function HomeScreen() {
           <p className="mt-3 hidden text-sm text-faint sm:block">{t("inProgressNote")}</p>
         </section>
       )}
+
+      {/* Why Melody exists: his line and photo, and his whole thought for who wants it. */}
+      <div>
+        <StoryHeroD inApp />
+        <details className="group mt-2">
+          <summary className={`mx-auto flex min-h-11 w-fit cursor-pointer list-none items-center gap-1.5 rounded-full px-3 text-sm font-semibold text-muted hover:text-fg [&::-webkit-details-marker]:hidden ${focusRing}`}>
+            {t("fullThought")}
+            <ChevronDown className="size-4 transition-transform duration-150 group-open:rotate-180" aria-hidden />
+          </summary>
+          <FounderThought className="mt-2 rounded-[24px] bg-card p-6 sm:px-7" />
+        </details>
+      </div>
+
+      <MyVoiceCard />
     </div>
+
+      {/* How Melody works, under his thought: the story page's moving sections, wider than the column above. */}
+      <div className={`${storyFontVars} mt-12 overflow-x-clip`} style={{ fontFamily: storySans }}>
+        <div className="overflow-hidden rounded-[32px]">
+          <StoryForWhom />
+        </div>
+      </div>
+    </>
   );
 }
 

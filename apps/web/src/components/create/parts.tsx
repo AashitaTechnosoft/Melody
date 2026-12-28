@@ -3,8 +3,9 @@
 import type { ReactNode, Ref } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, Feather, Gift, MicVocal, Music } from "lucide-react";
-import { Card, Chip, LinkButton, Segmented, cx } from "@/components/ui";
+import { Card, Chip, LinkButton, cx } from "@/components/ui";
 import { useT } from "@/lib/i18n";
+import { KindStaff, type CreateKind } from "./KindStaff";
 
 /** Step dots: the steps done and the current one are filled. */
 function StepDots({ step }: { step: 1 | 2 | 3 }) {
@@ -131,12 +132,15 @@ export function OwnVoiceTile({ value, available, loading, onChange }: { value: b
 }
 
 /** "Music | Shayari | For someone" at the top of Create: each is its own page. */
-export function CreateKindSwitch({ value }: { value: "music" | "shayari" | "forSomeone" }) {
+export function CreateKindSwitch({ value }: { value: CreateKind }) {
   const router = useRouter();
   const t = useT("createParts");
   return (
-    <div className="mb-6">
-      <Segmented
+    // The staff keeps room above its lines for the stems, so it starts a little higher than the page does.
+    // "For someone" has its big title straight under it, with no step dots between: it gets more space.
+    // Below 2xl it rises less: Tools and the avatar in the top right corner would lie on its last tab.
+    <div className={cx("max-sm:-mt-2 lg:-mt-2 2xl:-mt-8", value === "forSomeone" ? "mb-4" : "mb-2 max-sm:mb-0")}>
+      <KindStaff
         label={t("whatToCreate")}
         value={value}
         onChange={(v) => v !== value && router.push(v === "music" ? "/app/create" : v === "shayari" ? "/app/create/shayari" : "/app/create/for-someone")}

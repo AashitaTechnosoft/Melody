@@ -17,6 +17,7 @@ import { VoiceKeyboard } from "@/components/voice/VoiceKeyboard";
 import { Button, Card, LinkButton, Notice, Segmented, cx } from "@/components/ui";
 import { consentUpload } from "@/components/voice/consentUpload";
 import { SITE_WITHOUT_OWN_VOICE } from "@/components/catalog/available";
+import { setForm } from "@/components/create/useCreateForm";
 import { useVoiceMic } from "@/components/voice/useVoiceMic";
 import { useVoiceRecorder } from "@/components/voice/useVoiceRecorder";
 import { useT } from "@/lib/i18n";
@@ -221,12 +222,18 @@ export function VoiceTestScreen() {
       });
       setQueryData<MeResponse>(keys.me, (prev) => (prev ? { ...prev, voiceProfile: saved } : prev));
       invalidate(keys.plan, keys.progress);
-      if (consentVerified && clip && token === getToken()) void consentUpload.start(clip);
+      const sending = consentVerified && clip !== null && token === getToken();
+      if (sending) void consentUpload.start(clip);
       else {
         consentUpload.clear();
         invalidate(keys.me);
       }
-      if (mounted.current) router.push("/app/profile");
+      if (!mounted.current) return;
+      // Opened from the home page's "Make a song in my voice": on to the song, with "In my voice" on.
+      if (new URLSearchParams(window.location.search).get("then") === "create") {
+        if (sending || saved.consentAudioUrl) setForm((f) => ({ ...f, ownVoice: true }));
+        router.push("/app/create");
+      } else router.push("/app/profile");
     } catch (err) {
       setSaveError(err);
       setSaving(false);

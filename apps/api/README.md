@@ -19,7 +19,7 @@ Copy `.env.example` to `.env`. The server loads it on start.
 | Var | Default | Meaning |
 |---|---|---|
 | `PORT` | `8787` | Listen port |
-| `PUBLIC_BASE_URL` | `http://localhost:$PORT` | Base for the mock audio URLs. Use your LAN IP for phones and emulators, e.g. `http://192.168.1.20:8787` (Android emulator: `http://10.0.2.2:8787`). |
+| `PUBLIC_BASE_URL` | `http://localhost:$PORT` | Base for the mock audio URLs. Use your LAN IP to open it from a phone, e.g. `http://192.168.1.20:8787`. |
 | `AI_MODE` | `off` | `off`: lyric endpoints answer 503 `ai_not_configured`, coaching is rule-based. `live` uses the LLM picked by `AI_PROVIDER`. |
 | `AI_PROVIDER` | `anthropic` | `anthropic` = Claude (`claude-opus-5-5`); `openai` = OpenAI Responses API with strict JSON-schema output (`src/ai/openai.ts`). |
 | `ANTHROPIC_API_KEY` | – | Required for `live` with `anthropic`. Without credentials the server warns and AI stays off. |

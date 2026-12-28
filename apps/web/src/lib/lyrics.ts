@@ -1,4 +1,4 @@
-/** Lyrics the user picks, edits or types in the Create flow (port of apps/mobile/lib/state/create_song_form.dart). */
+/** Lyrics the user picks, edits or types in the Create flow. */
 import { lyricsChars, PASTE_LIMITS, STYLE_TEXT_MAX, type LyricDraftLine, type SongLyrics } from "@songmate/shared";
 import { tr } from "@/lib/words";
 

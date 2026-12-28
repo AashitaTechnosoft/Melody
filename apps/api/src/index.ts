@@ -43,6 +43,8 @@ import { setBillingEnabled } from './billing.ts';
 import { Accounts } from './accounts.ts';
 import { GoogleVerifier } from './google.ts';
 import { loadMailer } from './email-code.ts';
+import { loadSocialSignIn } from './social.ts';
+import { loadSmsSender } from './sms.ts';
 import { PhotoVideoMaker } from './photos/videos.ts';
 import { DedicationMixer } from './dedications/mix.ts';
 import { GeminiReciter, languageReciter, OpenAiReciter } from './dedications/recite.ts';
@@ -234,6 +236,12 @@ console.log(`[recite] ${reciter ? reciter.name : 'off (no GEMINI_API_KEY or OPEN
 const mailer = loadMailer(process.env, { production: config.publicServer || process.env.NODE_ENV === 'production' });
 console.log(`[mail] sign-in codes by email: ${mailer ? mailer.name : 'off (set SMTP_URL with EMAIL_FROM, or RESEND_API_KEY)'}`);
 
+// "Continue with Apple / Discord / Facebook / Microsoft / phone": each on when its keys are set
+// (deploy/README.md). On a local server phone codes are printed to this log, like email codes.
+const social = loadSocialSignIn(process.env);
+const sms = loadSmsSender(process.env, { production: config.publicServer || process.env.NODE_ENV === 'production' });
+console.log(`[sign-in] with: ${[config.googleClientId ? 'google' : '', ...Object.keys(social)].filter(Boolean).join(', ') || 'no providers set up'}; phone codes: ${sms ? sms.name : 'off'}`);
+
 const app = createApp({
   repo,
   ai,
@@ -255,12 +263,16 @@ const app = createApp({
   google: config.googleClientId ? new GoogleVerifier(config.googleClientId) : undefined,
   passkeyOrigins: config.passkeyOrigins,
   mailer,
+  social,
+  sms,
   // The landing page in other languages: always OpenAI, whichever provider writes lyrics.
   storyTranslate: config.aiMode === 'live' && config.openAiApiKey ? openAiStoryTranslator(openAiCaller({ apiKey: config.openAiApiKey, model: config.openAiModel })) : undefined,
-  storyWarm: true,
+  // Translated ahead of the first visitor only when a database keeps the words: in memory, every restart
+  // (under `tsx watch`, every saved file) would pay for all of them again, hundreds of AI calls each time.
+  storyWarm: Boolean(config.databaseUrl),
   // The rest of the app's words, the same way.
   appTranslate: config.aiMode === 'live' && config.openAiApiKey ? openAiAppTranslator(openAiCaller({ apiKey: config.openAiApiKey, model: config.openAiModel })) : undefined,
-  appWarm: true,
+  appWarm: Boolean(config.databaseUrl),
   // Same protections as the serverless app. X-Real-IP comes from the proxy (nginx overwrites it), and the
   // server must listen only where that proxy can reach it.
   ...(config.publicServer && {

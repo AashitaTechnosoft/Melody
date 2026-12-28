@@ -1,4 +1,4 @@
-/** The versions a song can be sung in (port of apps/mobile/lib/ui/widgets/version_picker.dart). */
+/** The versions a song can be sung in. */
 import type { Part, SingChoice, Song, VoiceProfile } from "@songmate/shared";
 import { tr } from "@/lib/words";
 

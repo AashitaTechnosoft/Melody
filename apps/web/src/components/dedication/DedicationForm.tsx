@@ -3,15 +3,18 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ImagePlus, Loader2, Sparkles, X } from "lucide-react";
-import { DEDICATION_INPUT_LIMITS, DEDICATION_OCCASIONS, LANGUAGES, PHOTO_LIMITS, type DedicationOccasion, type Language, type Photo, type Tribute } from "@songmate/shared";
+import { DEDICATION_INPUT_LIMITS, DEDICATION_OCCASIONS, LANGUAGES, PHOTO_LIMITS, readPersonWords, type DedicationOccasion, type Language, type Photo, type Tribute } from "@songmate/shared";
 import { api, ApiError, errorMessage } from "@/lib/api";
+import { takenByDedication, useDedicationStart, type DedicationStart } from "@/lib/dedicationHandoff";
 import { newId } from "@/lib/ideas";
 import { languageLabel } from "@/lib/songs";
 import { useT, type T } from "@/lib/i18n";
 import { Button, Card, Field, Notice, cx } from "@/components/ui";
 import { InlineError } from "@/components/ApiState";
+import { Advanced } from "@/components/create/Advanced";
 import { ActionBar, ChipRow, CreateKindSwitch } from "@/components/create/parts";
 import { photoError, uploadPhoto } from "@/components/create/IdeaPhotos";
+import { usePersonReading } from "./usePersonReading";
 
 /** The most photos a video takes (the form allows no more than that). */
 const MAX_PHOTOS = Math.min(PHOTO_LIMITS.videoMax, DEDICATION_INPUT_LIMITS.photos);
@@ -82,12 +85,22 @@ let nextKey = 0;
 export function DedicationForm() {
   const t = useT("dedication");
   const router = useRouter();
-  const [name, setName] = useState("");
-  const [relation, setRelation] = useState("");
-  const [occasion, setOccasion] = useState<DedicationOccasion>("birthday");
   const [details, setDetails] = useState("");
-  const [from, setFrom] = useState("");
-  const [language, setLanguage] = useState<Language>("hindi");
+  // Null: the person typed or picked nothing there, so it is read from what they wrote about them.
+  const [pickedName, setName] = useState<string | null>(null);
+  const [pickedRelation, setRelation] = useState<string | null>(null);
+  const [pickedOccasion, setOccasion] = useState<DedicationOccasion | null>(null);
+  const [pickedFrom, setFrom] = useState<string | null>(null);
+  const [pickedLanguage, setLanguage] = useState<Language | null>(null);
+  const { reading, busy, settled } = usePersonReading(details);
+  const name = pickedName ?? reading.name;
+  const relation = pickedRelation ?? reading.relation;
+  const occasion = pickedOccasion ?? reading.occasion ?? "justBecause";
+  const from = pickedFrom ?? reading.from;
+  const language = pickedLanguage ?? reading.language ?? "hindi";
+  // "Write" was pressed with no name: asked for even before the reading is done.
+  const [tried, setTried] = useState(false);
+  const nameInput = useRef<HTMLInputElement>(null);
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [uploading, setUploading] = useState<Uploading[]>([]);
   const [photoNote, setPhotoNote] = useState<string | null>(null);
@@ -99,6 +112,29 @@ export function DedicationForm() {
   const previews = useRef(new Set<string>());
   const ctrl = useRef<AbortController | null>(null);
 
+  // What was typed on the home page fills the form (also when this page was kept, hidden, since an earlier visit).
+  const handed = useDedicationStart();
+  const [applied, setApplied] = useState<DedicationStart | null>(null);
+  if (handed && handed !== applied) {
+    setApplied(handed);
+    setOccasion(handed.occasion);
+    // Who the new words are about: the name typed there, else the one they give.
+    const theirs = handed.name || readPersonWords(handed.details).name;
+    // Somebody else: the last person's name, relation, photos and shayari don't belong to them.
+    if (theirs && name.trim() && name.trim() !== theirs) {
+      setName(null);
+      setRelation(null);
+      setPhotos([]);
+      setTakes(null);
+    }
+    if (handed.name) setName(handed.name);
+    if (handed.details) setDetails(handed.details);
+    setError(null);
+  }
+  useEffect(() => {
+    if (applied) takenByDedication(applied);
+  }, [applied]);
+
   useEffect(() => {
     const all = previews.current;
     return () => {
@@ -109,7 +145,18 @@ export function DedicationForm() {
 
   const person = { name: name.trim(), relation: relation.trim(), occasion, details: details.trim(), from: from.trim(), language };
   const photoIds = photos.map((p) => p.id);
-  const ready = person.name !== "" && person.details.length >= DEDICATION_INPUT_LIMITS.detailsMin && photos.length >= PHOTO_LIMITS.videoMin && uploading.length === 0;
+  const enoughSaid = person.details.length >= DEDICATION_INPUT_LIMITS.detailsMin;
+  const readyButName = enoughSaid && photos.length >= PHOTO_LIMITS.videoMin && uploading.length === 0;
+  const ready = person.name !== "" && readyButName;
+  // Their words gave no name, so it is asked for.
+  const ask = !person.name && enoughSaid && (settled || tried);
+  const filled = [pickedName === null && reading.name, pickedRelation === null && reading.relation, pickedOccasion === null && reading.occasion, pickedFrom === null && reading.from].some(Boolean);
+
+  const askName = () => {
+    setTried(true);
+    nameInput.current?.focus({ preventScroll: true });
+    nameInput.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+  };
 
   const add = async (files: File[]) => {
     setPhotoNote(null);
@@ -185,13 +232,22 @@ export function DedicationForm() {
 
       <div className="space-y-6">
         <Field label={t("name")}>
-          <input dir="auto" value={name} maxLength={DEDICATION_INPUT_LIMITS.name} onChange={(e) => setName(e.target.value)} className={INPUT} />
-        </Field>
-        <Field label={t("relation")}>
-          <input dir="auto" value={relation} maxLength={DEDICATION_INPUT_LIMITS.relation} placeholder={t("relationHint")} onChange={(e) => setRelation(e.target.value)} className={INPUT} />
-        </Field>
-        <Field label={t("occasion")}>
-          <ChipRow label={t("occasion")} values={DEDICATION_OCCASIONS} value={occasion} text={(o) => t(`occasion_${o}`)} onChange={setOccasion} />
+          <input
+            ref={nameInput}
+            dir="auto"
+            value={name}
+            maxLength={DEDICATION_INPUT_LIMITS.name}
+            aria-label={t("name")}
+            aria-invalid={ask || undefined}
+            aria-describedby={ask ? "ask-name" : undefined}
+            onChange={(e) => setName(e.target.value)}
+            className={cx(INPUT, ask && "ring-2 ring-accent")}
+          />
+          {ask && (
+            <p id="ask-name" role="status" className="mt-2 text-[13px] font-medium text-accent">
+              {t("askName")}
+            </p>
+          )}
         </Field>
         <Field label={t("details")}>
           <textarea
@@ -203,12 +259,17 @@ export function DedicationForm() {
             onChange={(e) => setDetails(e.target.value)}
             className={cx(INPUT, "resize-y")}
           />
-        </Field>
-        <Field label={t("from")}>
-          <input dir="auto" value={from} maxLength={DEDICATION_INPUT_LIMITS.from} onChange={(e) => setFrom(e.target.value)} className={INPUT} />
-        </Field>
-        <Field label={t("language")}>
-          <ChipRow label={t("language")} values={LANGUAGES} value={language} text={languageLabel} onChange={setLanguage} />
+          <p aria-live="polite" className={cx("flex items-start gap-1.5 text-[13px] text-muted", (busy || filled) && "mt-2")}>
+            {busy ? (
+              <>
+                <Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin" aria-hidden /> {t("readingWords")}
+              </>
+            ) : filled ? (
+              <>
+                <Sparkles className="mt-0.5 size-3.5 shrink-0 text-accent" aria-hidden /> {t("filledFromWords")}
+              </>
+            ) : null}
+          </p>
         </Field>
         <Field label={t("photos")} hint={t("photoCount", { count: photos.length, max: MAX_PHOTOS })}>
           <ul className="flex flex-wrap gap-2.5">
@@ -268,6 +329,20 @@ export function DedicationForm() {
           )}
           {photos.length < PHOTO_LIMITS.videoMin && <p className="mt-2 text-[13px] text-muted">{t("photosNeed", { max: MAX_PHOTOS })}</p>}
         </Field>
+        <Advanced chosen={[t(`occasion_${occasion}`), languageLabel(language), relation.trim(), from.trim()]}>
+        <Field label={t("relation")}>
+          <input dir="auto" value={relation} maxLength={DEDICATION_INPUT_LIMITS.relation} placeholder={t("relationHint")} onChange={(e) => setRelation(e.target.value)} className={INPUT} />
+        </Field>
+        <Field label={t("occasion")}>
+          <ChipRow label={t("occasion")} values={DEDICATION_OCCASIONS} value={occasion} text={(o) => t(`occasion_${o}`)} onChange={setOccasion} />
+        </Field>
+        <Field label={t("from")}>
+          <input dir="auto" value={from} maxLength={DEDICATION_INPUT_LIMITS.from} onChange={(e) => setFrom(e.target.value)} className={INPUT} />
+        </Field>
+        <Field label={t("language")}>
+          <ChipRow label={t("language")} values={LANGUAGES} value={language} text={languageLabel} onChange={setLanguage} />
+        </Field>
+        </Advanced>
       </div>
 
       {error != null && <InlineError error={error} className="mt-6" />}
@@ -289,7 +364,7 @@ export function DedicationForm() {
 
       <ActionBar>
         {writing && <Notice>{t("writing")}</Notice>}
-        <Button size="lg" variant={takes ? "secondary" : "primary"} className="w-full" disabled={!ready || writing} onClick={() => void write()}>
+        <Button size="lg" variant={takes ? "secondary" : "primary"} className="w-full" disabled={!readyButName || writing} onClick={() => (person.name ? void write() : askName())}>
           {writing ? <Loader2 className="size-5 animate-spin" aria-hidden /> : <Sparkles className="size-5" aria-hidden />} {t("write")}
         </Button>
       </ActionBar>

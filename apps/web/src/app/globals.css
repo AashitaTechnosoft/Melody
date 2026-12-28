@@ -4,8 +4,7 @@
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
 /*
- * Colour tokens. The mobile app's palette (UiPalette in apps/mobile/lib/ui/theme.dart): white page, soft grey
- * cards, one coral-red accent. Dark (true black) is the default and applies under
+ * Colour tokens: white page, soft grey cards, one coral-red accent. Dark (true black) is the default and applies under
  * [data-theme=dark], on <html> or on any element that pins a subtree to dark; light under [data-theme=light].
  * lib/theme.ts exposes the same variables for inline styles and SVG.
  * Keep --sm-bg in sync with the theme-color values in ThemeToggle.tsx.
@@ -115,7 +114,7 @@
 
   --font-sans: var(--font-body), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-body), ui-sans-serif, system-ui, sans-serif;
-  /* Numbers are Inter with tabular figures (as on mobile), not a monospace face. */
+  /* Numbers are Inter with tabular figures, not a monospace face. */
   --font-mono: var(--font-body), ui-sans-serif, system-ui, sans-serif;
 
   --animate-eq: eq 1.1s ease-in-out infinite;

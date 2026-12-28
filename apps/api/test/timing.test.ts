@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PitchTrack } from '../src/catalog/analysis.ts';
 import { describeLines, describeWords, heardShare, placeLines, placeWords, SongTimer, squeezedUnsung, sungPhrases, syllablePace, unaligned, withWords, wordsHeardShare, wordsListener, WELL_SUNG_SHARE, type AlignedWord, type HeardLine, type Listener } from '../src/music/timing.ts';
-import { consonants, matchWords, type HeardWord } from '../src/music/heard-words.ts';
+import { consonants, linesLeftOut, matchWords, type HeardWord } from '../src/music/heard-words.ts';
 import type { LyricLine } from '../src/shared.ts';
 
 const HOP = 10;
@@ -421,6 +421,7 @@ test('whisper-1: lines go where their words were heard, the rest are not found a
     // The second verse nobody sang: not found, and may be left out.
     assert.ok(out.slice(12, 16).every((l) => l.score === 0 && l.unsung));
     assert.equal(out.wordsHeard, wordsHeardShare(SKIPPED.texts, SKIPPED.words));
+    assert.deepEqual(out.leftOut, linesLeftOut(SKIPPED.texts, SKIPPED.words));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -441,4 +442,14 @@ test('whisper-1: the lines are placed on the singing by the words heard', async 
 test('whisper-1: lines with no forced alignment are spread over the words heard, found nowhere', () => {
   assert.deepEqual(unaligned(['a', 'b'], said([['x', 1000, 1500], ['y', 4500, 5000]])), heard([[1000, 3000, 0], [3000, 5000, 0]]));
   assert.deepEqual(unaligned(['a', 'b'], []), heard([[0, 0, 0], [0, 0, 0]]));
+});
+
+test('lines left out: the ones nobody sang on a real song, never a sung one', () => {
+  // The second verse (13 to 16), which nobody sang, and lines 10 and 11 of the chorus before it, of which little was heard.
+  assert.deepEqual(linesLeftOut(SKIPPED.texts, SKIPPED.words), [9, 10, 12, 13, 14, 15]);
+});
+
+test('lines left out: not judged without words, on a line too short to tell, or in a script that can not be read', () => {
+  assert.equal(linesLeftOut(['लौट आ ओ मेरे यार'], []), undefined);
+  assert.deepEqual(linesLeftOut(['लौट आ ओ मेरे यार', 'ओ आओ', 'کوئی بات نہیں'], said([['लोट', 0, 400], ['आ', 400, 600], ['ओ', 600, 800], ['मेरे', 900, 1500], ['यार', 1500, 2000]])), []);
 });

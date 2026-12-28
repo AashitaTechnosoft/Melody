@@ -96,7 +96,7 @@ systemctl status melody-split --no-pager; curl -s 127.0.0.1:4262/health
 journalctl -u melody-split -n 50 --no-pager   # root; melody-ctl on dc1 knows only api and web
 ```
 
-## Sign-in (Google, passkeys)
+## Sign-in
 
 Everyone signs in before using the app (5 Dec 2026): with Google, a passkey (fingerprint, face or
 screen lock) or email and password. Guests can no longer get into the website; a guest from before
@@ -115,6 +115,29 @@ Passkeys need nothing on the server. Google needs a client id:
 ```sh
 ssh aashita-general-root 'echo "GOOGLE_CLIENT_ID=<id>.apps.googleusercontent.com" >> /etc/sites/melody.env && systemctl restart melody-api'
 ```
+
+### Apple, phone, Discord, Facebook, Microsoft
+
+The sign-in popup has these buttons too. Each works once its keys are in `/etc/sites/melody.env`
+(restart the API; until then the button says it is not set up). Where a provider asks for a return
+(redirect) address, give `https://melody.aashita.ai/auth/callback`, and for development
+`http://localhost:3000/auth/callback`.
+
+| Button | Env keys | Where to get them |
+|---|---|---|
+| Apple | `APPLE_CLIENT_ID` | Apple Developer account (paid): a **Services ID** with Sign in with Apple, domain `melody.aashita.ai`, the return address above. The id is not a secret. |
+| Phone | `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID` | MSG91, with a DLT-approved OTP template (needed for SMS in India). |
+| Phone (instead) | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` | Twilio. Used when all three are set. |
+| Discord | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | discord.com/developers → application → OAuth2 → Redirects. |
+| Facebook | `FACEBOOK_APP_ID`, `FACEBOOK_APP_SECRET` | developers.facebook.com → app with Facebook Login. Going live needs a privacy policy page. |
+| Microsoft | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` | Azure portal → App registrations: any organisation and personal accounts, platform Web. The secret expires: note the date. |
+
+Every SMS costs money: a number gets at most 3 codes an hour, and all numbers together 200 an hour
+(`SMS_HOURLY_LIMIT`). Without SMS keys a local server prints the code in the API's log; in
+production phone sign-in is off.
+
+An account is joined to an existing one by email only when the provider says the email is verified.
+Facebook never does, and Microsoft only for personal accounts (or a verified work domain).
 
 ## Logs and status
 

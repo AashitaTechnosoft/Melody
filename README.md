@@ -8,8 +8,7 @@ See [PLAN.md](PLAN.md) for the market research, feature list, architecture and m
 
 ```
 apps/web        Next.js 16 website + web app
-apps/mobile     Flutter app for iOS + Android
-apps/api        Backend API (Hono, Node) used by web + mobile
+apps/api        Backend API (Hono, Node) used by the web app
 packages/shared Types, design tokens, pitch detection (YIN), music maths, scoring, mock data
 ```
 
@@ -20,8 +19,6 @@ npm install            # once, from the repo root
 
 npm run web            # http://localhost:3000
 npm run api            # backend on http://localhost:8787
-cd apps/mobile && flutter run   # Flutter app (device/emulator/Chrome)
-npm run mobile:web               # Flutter web build served at http://127.0.0.1:3002
 
 npm test -w @songmate/shared   # unit tests for pitch detection, scoring, etc.
 ```
@@ -30,5 +27,5 @@ The microphone needs `localhost` or HTTPS in the browser. Use headphones in the 
 
 ## Status
 
-Day 1: all screens on web and mobile, running on mock data. Real in-browser pitch detection and scoring.
+Day 1: all screens on web, running on mock data. Real in-browser pitch detection and scoring.
 Next: Supabase (auth, DB, storage), an LLM lyrics API, and a music-generation provider. See PLAN.md §6.

@@ -1,0 +1,118 @@
+/*
+ * The lyric video of the landing page's step 3 (StoryVideo.tsx).
+ * Plain CSS with an sv- prefix: CSS modules don't work in this app (see next.config.ts).
+ */
+
+/* The photos, one over another: the one before stays under while this one fades in. */
+.sv-shot {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 700ms ease;
+}
+.sv-under {
+  z-index: 1;
+  opacity: 1;
+}
+.sv-on {
+  z-index: 2;
+  opacity: 1;
+}
+.sv-shot img {
+  transition: transform 120ms linear;
+}
+
+/* Each new line comes up gently. */
+.sv-line {
+  animation: sv-rise 450ms ease both;
+}
+@keyframes sv-rise {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+
+/* The thumbnails slide from shuffled places (--d places away) to their own, oldest first: each one (--i)
+   sets off a little after the one before it, so it reads as sorting. */
+.sv-thumbs {
+  --sv-gap: 0.375rem;
+  gap: var(--sv-gap);
+}
+@media (min-width: 640px) {
+  .sv-thumbs {
+    --sv-gap: 0.5rem;
+  }
+}
+.sv-thumb {
+  translate: calc(var(--d) * (100% + var(--sv-gap))) 0;
+  transition: translate 1000ms cubic-bezier(0.65, 0, 0.35, 1) calc(350ms + var(--i) * 90ms);
+}
+
+/* The bar to move through the clip: a thin line, filled up to --p; the dot shows on hover and focus. */
+.sv-seek {
+  appearance: none;
+  height: 24px;
+  background: transparent;
+  cursor: pointer;
+}
+.sv-seek::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--sm-text) var(--p), var(--sm-borderStrong) var(--p));
+}
+.sv-seek::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4.5px;
+  border-radius: 50%;
+  background: var(--sm-text);
+  opacity: 0;
+  transition: opacity 150ms;
+}
+.sv-seek::-moz-range-track {
+  height: 3px;
+  border-radius: 3px;
+  background: var(--sm-borderStrong);
+}
+.sv-seek::-moz-range-progress {
+  height: 3px;
+  border-radius: 3px;
+  background: var(--sm-text);
+}
+.sv-seek::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--sm-text);
+  opacity: 0;
+}
+.sv-seek:hover::-webkit-slider-thumb,
+.sv-seek:focus-visible::-webkit-slider-thumb {
+  opacity: 1;
+}
+.sv-seek:hover::-moz-range-thumb,
+.sv-seek:focus-visible::-moz-range-thumb {
+  opacity: 1;
+}
+.sv-seek:focus-visible {
+  outline: 2px solid var(--sm-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sv-shot,
+  .sv-shot img,
+  .sv-thumb {
+    transition: none;
+  }
+  .sv-shot img {
+    transform: none !important;
+  }
+  .sv-line {
+    animation: none;
+  }
+}

@@ -1,6 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+
+const REDUCE = "(prefers-reduced-motion: reduce)";
+const watchMotion = (changed: () => void) => {
+  const query = window.matchMedia(REDUCE);
+  query.addEventListener("change", changed);
+  return () => query.removeEventListener("change", changed);
+};
+
+/** Whether this person asked for less movement; false while the page is rendered on the server. */
+export function useReducedMotion(): boolean {
+  return useSyncExternalStore(watchMotion, () => window.matchMedia(REDUCE).matches, () => false);
+}
 
 /**
  * A beat for the landing page's moving parts: counts up every `ms` (400 in the design) while the page is

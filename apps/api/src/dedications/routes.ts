@@ -9,9 +9,9 @@ import type { AiService } from '../ai/service.ts';
 import { HttpError, notFound } from '../errors.ts';
 import { GUEST_USER_ID } from '../repo.ts';
 import type { Repo } from '../repo.ts';
-import { DedicationIdSchema, DedicationTributeBodySchema, DedicationVideoBodySchema, ReciteDedicationBodySchema, SaveDedicationBodySchema } from '../schemas.ts';
+import { DedicationIdSchema, DedicationTributeBodySchema, DedicationVideoBodySchema, ReadPersonBodySchema, ReciteDedicationBodySchema, SaveDedicationBodySchema } from '../schemas.ts';
 import { creditLines, PHOTO_LIMITS, tributeKey } from '../shared.ts';
-import type { Dedication, MakePhotoVideoInput, PhotoVideo, RecitedPart, Recitation } from '../shared.ts';
+import type { Dedication, MakePhotoVideoInput, PhotoVideo, ReadPersonResult, RecitedPart, Recitation } from '../shared.ts';
 import type { AudioStorage } from '../storage/storage.ts';
 import { joinRecitation, reciteAll, spokenLanguage } from './recite.ts';
 import type { Reciter } from './recite.ts';
@@ -70,6 +70,12 @@ export function dedicationRoutes(deps: DedicationRoutesDeps) {
       await storage.delete(key).catch((err) => console.warn(`[dedication] could not delete ${key}:`, err instanceof Error ? err.message : err));
     }
   };
+
+  // Who it is about, read from what was written about them: the form fills itself from it. Nothing is kept.
+  r.post('/read', async (c) => {
+    const { details } = ReadPersonBodySchema.parse(await jsonOrEmpty(c));
+    return c.json({ reading: await ai.readPerson(details) } satisfies ReadPersonResult);
+  });
 
   r.post('/tribute', async (c) => {
     const input = DedicationTributeBodySchema.parse(await jsonOrEmpty(c));

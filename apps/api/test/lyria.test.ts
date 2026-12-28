@@ -8,6 +8,7 @@ import {
   isOutOfCredits,
   LyriaClient,
   LyriaMusicProvider,
+  LYRIA_MAX_TAKES,
   LYRIA_URL,
   lyriaPrompt,
   lyricWords,
@@ -367,6 +368,51 @@ test('LyriaMusicProvider times the lines by Whisper while splitting, and by Lyri
   const withTimes = { compose: async () => ({ audio: new Uint8Array([7]), mimeType: 'audio/mpeg', text: SUNG }) };
   const again = await new LyriaMusicProvider(withTimes, fakeSplitter([]), new MemoryStorage('http://t/api/media'), undefined, ffmpeg, deaf).generate(song(), () => {});
   assert.equal(again.lines?.[0].startMs, 15_700, 'Lyria’s own times');
+});
+
+/** Lyria singing take after take: take n's MP3 is the one byte n. `heard[n - 1]` is what Whisper writes down of it. */
+function takes(heard: (HeardWord[] | Error)[]) {
+  const calls: string[] = [];
+  let composed = 0;
+  const lyria = {
+    compose: async () => {
+      const n = ++composed;
+      if (heard[n - 1] instanceof Error) throw heard[n - 1];
+      return { audio: new Uint8Array([n]), mimeType: 'audio/mpeg', text: SUNG };
+    },
+  };
+  const ffmpeg = async (args: string[]) => {
+    const { writeFile } = await import('node:fs/promises');
+    await writeFile(args.at(-1)!, new Uint8Array([1]));
+  };
+  const storage = new MemoryStorage('http://t/api/media');
+  const made = new LyriaMusicProvider(lyria, fakeSplitter(calls), storage, undefined, ffmpeg, async (audio) => heard[audio[0] - 1] as HeardWord[]).generate(song(), () => {});
+  const full = async () => [...(await storage.get(storage.keyForUrl((await made).audio.full!)!))!.bytes];
+  return { made, full, composed: () => composed, splits: () => calls.filter((c) => c.startsWith('split')).length };
+}
+
+const ALL_SUNG = heardFrom(SUNG);
+/** The same song with its third line never sung. */
+const LINE_MISSED = heardFrom(SUNG.split('\n').filter((row) => !row.includes(VERSE1[2])).join('\n'));
+
+test('LyriaMusicProvider sings again when a line was left out, and keeps the take with every line', async () => {
+  const again = takes([LINE_MISSED, ALL_SUNG]);
+  assert.deepEqual(await again.full(), [2]);
+  assert.equal(again.composed(), 2);
+  assert.equal(again.splits(), 2, 'the kept take is the one split into parts');
+
+  const fine = takes([ALL_SUNG]);
+  await fine.made;
+  assert.equal(fine.composed(), 1);
+});
+
+test('LyriaMusicProvider keeps the first take when the second is no better or fails', async () => {
+  for (const second of [LINE_MISSED, new GeminiError(DEPLETED, 402)]) {
+    const kept = takes([LINE_MISSED, second]);
+    assert.deepEqual(await kept.full(), [1]);
+    assert.equal(kept.composed(), LYRIA_MAX_TAKES);
+    assert.equal(kept.splits(), 1);
+  }
 });
 
 test('LyriaMusicProvider gates a duet’s vocal at the sung times', async () => {

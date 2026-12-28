@@ -64,6 +64,10 @@ export interface StoryStrings {
   forSub: string;
   /** Nine relations, in his order: friend, love, relatives, siblings, parents, kids, boss, subordinate, PM. */
   rels: string[];
+  /** The tag above the cassettes, and the name handwritten on one: "<tapeBefore> <relation> <tapeAfter>" */
+  mixtape: string;
+  tapeBefore: string;
+  tapeAfter: string;
   /** Step 1 */
   s1: string;
   descTitle: string;
@@ -103,9 +107,6 @@ export interface StoryStrings {
   videoTitle: string;
   videoSub: string;
   phoneAria: string;
-  credit: string;
-  on: string;
-  off: string;
   f1: string;
   f1Sub: string;
   f2: string;
@@ -133,6 +134,7 @@ export const STORY_STRINGS: Record<'hi' | 'en', StoryStrings> = {
     photoAlt: 'पंकज, संस्थापक, Aashita', name: 'पंकज', role: 'संस्थापक, Aashita',
     forBefore: 'एक गीत, अपने', forAfter: 'के लिए', forSub: 'दोस्त से लेकर प्रधानमंत्री तक, किसी के लिए भी',
     rels: ['दोस्त', 'प्यार', 'रिश्तेदार', 'भाई-बहन', 'माँ-बाप', 'बच्चे', 'बॉस', 'सबऑर्डिनेट', 'प्रधानमंत्री'],
+    mixtape: 'मिक्सटेप', tapeBefore: '', tapeAfter: 'के लिए',
     s1: 'पहला कदम · आप बताइए',
     descTitle: 'बस एक छोटी सी डिस्क्रिप्शन दीजिए',
     descSub: 'चाहे वॉइस नोट से, चाहे लिखित में',
@@ -154,12 +156,11 @@ export const STORY_STRINGS: Record<'hi' | 'en', StoryStrings> = {
     s3: 'तीसरा कदम · फ़ोटो से वीडियो',
     videoTitle: 'और आपकी फ़ोटो से, एक लिरिक वीडियो',
     videoSub: 'फ़ोटो दीजिए, बाक़ी Melody करेगा',
-    phoneAria: '9:16 का लिरिक वीडियो: फ़ोटो धीरे-धीरे ज़ूम होती हैं, ऊपर गाने का नाम है और गाते ही बोल सफ़ेद से पीले होते हैं',
-    credit: 'क्रेडिट लाइन', on: 'चालू', off: 'बंद',
-    f1: 'फ़ोटो अपने-आप उम्र के क्रम में', f1Sub: 'बचपन वाली पहले, आज वाली आख़िर में',
-    f2: 'शब्द-दर-शब्द पीले बोल', f2Sub: 'सफ़ेद बोल, गाने की लय में पीले होते जाते हैं',
-    f3: 'काले बॉर्डर और स्क्रीनशॉट के बटन हटें', f3Sub: 'WhatsApp से आई फ़ोटो भी साफ़ दिखें',
-    f4: 'Reels और स्टेटस के लिए तैयार', f4Sub: 'किसी पर नाम या कैप्शन नहीं, जब तक आप न कहें',
+    phoneAria: 'लिरिक वीडियो: फ़ोटो पुरानी से नई के क्रम में धीरे-धीरे ज़ूम होती हैं और गाते ही बोल पीले होते हैं',
+    f1: 'सबसे पुरानी फ़ोटो पहले', f1Sub: 'उम्र के हिसाब से अपने-आप लग जाती हैं',
+    f2: 'गाते ही शब्द रोशन होते हैं', f2Sub: 'आपके गाने की लय के साथ',
+    f3: 'बिगड़े स्क्रीनशॉट साफ़ हो जाते हैं', f3Sub: 'काले बॉर्डर और बटन हट जाते हैं',
+    f4: 'स्टेटस और Reels के लिए तैयार', f4Sub: 'जब तक आप न कहें, किसी पर नाम नहीं',
     endQuote: '“एक छोटी सी कोशिश है और ये धीरे धीरे आगे बढ़ेगी।”',
     whoFor: 'किसके लिए गीत बनाएँगे?',
   },
@@ -176,6 +177,7 @@ export const STORY_STRINGS: Record<'hi' | 'en', StoryStrings> = {
     photoAlt: 'Pankaj, Founder, Aashita', name: 'Pankaj', role: 'Founder, Aashita',
     forBefore: 'A song for your', forAfter: '', forSub: 'For anyone, from a friend to the Prime Minister',
     rels: ['Friend', 'Love', 'Relatives', 'Siblings', 'Mom & Dad', 'Kids', 'Boss', 'Team', 'Prime Minister'],
+    mixtape: 'Mixtape', tapeBefore: 'For', tapeAfter: '',
     s1: 'Step 1 · You tell us',
     descTitle: 'Just give a short description',
     descSub: 'As a voice note or in writing',
@@ -197,12 +199,11 @@ export const STORY_STRINGS: Record<'hi' | 'en', StoryStrings> = {
     s3: 'Step 3 · Photos to video',
     videoTitle: 'And from your photos, a lyric video',
     videoSub: 'Add photos, Melody does the rest',
-    phoneAria: 'A 9:16 lyric video: photos zoom slowly, the title sits on top and the words turn from white to yellow as they are sung',
-    credit: 'Credit line', on: 'on', off: 'off',
-    f1: 'Photos line up by age on their own', f1Sub: 'Childhood first, today last',
-    f2: 'Lyrics turn yellow word by word', f2Sub: 'White words turn yellow in time with the singing',
-    f3: 'Black borders and screenshot buttons cut away', f3Sub: 'Even photos from WhatsApp look clean',
-    f4: 'Ready for Reels and Status', f4Sub: 'No names or captions on anyone unless you ask',
+    phoneAria: 'A lyric video: your photos play oldest first, each zooming slowly, while the words turn yellow as they are sung',
+    f1: 'Oldest photo first', f1Sub: 'They line up by age on their own',
+    f2: 'Words light up as they are sung', f2Sub: 'In time with your song',
+    f3: 'Messy screenshots are cleaned', f3Sub: 'Black borders and buttons are cut away',
+    f4: 'Made for Status and Reels', f4Sub: 'No names on anyone unless you ask',
     endQuote: '“It’s a small effort, and it will grow, step by step.”',
     whoFor: 'Who will you make a song for?',
   },

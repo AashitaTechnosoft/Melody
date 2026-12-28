@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { ChevronRight, Mic } from "lucide-react";
+import { ChevronRight, Mic, Trash2 } from "lucide-react";
 import type { Song, Take } from "@songmate/shared";
 import { useHydrated } from "@/lib/store";
 import { CHOICE_LABEL, scoreColor } from "@/lib/songs";
@@ -42,10 +42,12 @@ export function StatusBadge({ song }: { song: Song }) {
 const rowClass =
   "flex min-h-[72px] items-center gap-4 px-4 py-3 transition-colors duration-150 hover:bg-card-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
 
-export function SongRow({ song }: { song: Song }) {
+/** `onDelete` puts a delete button at the end of the row, where the arrow is otherwise. */
+export function SongRow({ song, onDelete }: { song: Song; onDelete?: () => void }) {
+  const t = useT("songDetail");
   return (
-    <li>
-      <Link href={songTarget(song)} className={rowClass}>
+    <li className={cx(!!onDelete && "flex items-center pe-1.5")}>
+      <Link href={songTarget(song)} className={cx(rowClass, !!onDelete && "min-w-0 flex-1 pe-2")}>
         <SongArt song={song} className="!size-14 !rounded-[14px]" />
         <span className="min-w-0 flex-1">
           <span className="block truncate font-semibold tracking-[-0.01em]">{song.title}</span>
@@ -57,8 +59,18 @@ export function SongRow({ song }: { song: Song }) {
             </span>
           )}
         </span>
-        <ChevronRight className="size-5 shrink-0 text-faint" aria-hidden />
+        {!onDelete && <ChevronRight className="size-5 shrink-0 text-faint" aria-hidden />}
       </Link>
+      {onDelete && (
+        <button
+          type="button"
+          onClick={onDelete}
+          aria-label={`${t("deleteSong")}: ${song.title}`}
+          className="grid size-11 shrink-0 place-items-center rounded-xl text-muted transition-colors duration-150 hover:bg-danger/[0.08] hover:text-danger focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          <Trash2 className="size-[18px]" aria-hidden />
+        </button>
+      )}
     </li>
   );
 }

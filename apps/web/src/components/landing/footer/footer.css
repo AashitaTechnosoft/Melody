@@ -1,0 +1,103 @@
+/* The site footer: what Tailwind's classes don't say. */
+
+/* Instrument Serif has an italic for Latin letters only: other scripts stay upright, just coloured. */
+.sf-say em {
+  font-style: italic;
+  color: #ff8a96;
+}
+html:not([lang="en"]) .sf-say em {
+  font-style: normal;
+}
+
+/* Column headings are spaced out in English; spacing would pull other scripts' letters apart. */
+.sf-head {
+  letter-spacing: 0.24em;
+}
+html:not([lang="en"]) .sf-head {
+  letter-spacing: 0;
+  font-size: 13px;
+}
+
+/* Footer links: a note slips in beside the one under the pointer. */
+.sf-link {
+  transition:
+    color 0.2s,
+    transform 0.2s;
+}
+.sf-link::before {
+  content: "♪";
+  display: inline-block;
+  width: 0;
+  overflow: hidden;
+  vertical-align: bottom;
+  color: #ff6b79;
+  transition:
+    width 0.2s,
+    margin 0.2s;
+}
+.sf-link:hover,
+.sf-link:focus-visible {
+  color: #fff;
+  transform: translateX(4px);
+}
+[dir="rtl"] .sf-link:hover,
+[dir="rtl"] .sf-link:focus-visible {
+  transform: translateX(-4px);
+}
+.sf-link:hover::before,
+.sf-link:focus-visible::before {
+  width: 12px;
+  margin-inline-end: 8px;
+}
+
+/* The player's track: the flame fills it up to --p. */
+.sf-range {
+  appearance: none;
+  height: 24px;
+  background: transparent;
+  cursor: pointer;
+}
+.sf-range::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 3px;
+  background:
+    linear-gradient(105deg, #e0407e, #ff4d5e 45%, #ee5a24) 0 0 / var(--p) 100% no-repeat,
+    rgb(255 255 255 / 0.12);
+}
+.sf-range::-moz-range-track {
+  height: 3px;
+  border-radius: 3px;
+  background:
+    linear-gradient(105deg, #e0407e, #ff4d5e 45%, #ee5a24) 0 0 / var(--p) 100% no-repeat,
+    rgb(255 255 255 / 0.12);
+}
+[dir="rtl"] .sf-range::-webkit-slider-runnable-track {
+  background-position: 100% 0;
+}
+[dir="rtl"] .sf-range::-moz-range-track {
+  background-position: 100% 0;
+}
+.sf-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 5px rgb(255 77 94 / 0.25);
+}
+.sf-range::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 5px rgb(255 77 94 / 0.25);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sf-link,
+  .sf-link::before {
+    transition: none;
+  }
+}

@@ -15,6 +15,8 @@ const nextConfig: NextConfig = {
           { key: "Content-Security-Policy", value: "default-src 'self'; script-src 'self'" },
         ],
       },
+      // "Sign in with Google" asks for this when tried on http://localhost (Google's setup guide). Development only.
+      ...(process.env.NODE_ENV === "development" ? [{ source: "/:path*", headers: [{ key: "Referrer-Policy", value: "no-referrer-when-downgrade" }] }] : []),
     ];
   },
   // Library is part of Sing now, and each page keeps its own history. Old links still land somewhere useful.

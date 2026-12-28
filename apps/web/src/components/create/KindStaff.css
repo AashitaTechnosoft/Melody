@@ -1,0 +1,240 @@
+/*
+ * Create's "Music | Shayari | For someone", written as three notes on a staff (KindStaff.tsx).
+ * Plain CSS with a kstaff- prefix: CSS modules don't work in this app (see next.config.ts).
+ */
+.kstaff {
+  --kstaff-c: var(--sm-accent);
+  --kstaff-grad: linear-gradient(105deg, #e0407e, #ff4d5e 40%, #ee5a24);
+  --kstaff-ink: color-mix(in srgb, var(--sm-textFaint) 65%, var(--sm-bg));
+  --kstaff-gap: 14px; /* between two lines of the staff */
+  --kstaff-top: 40px; /* where the first line is: room above it for the stems */
+  --kstaff-stem: 54px;
+  --kstaff-head: 44px;
+  position: relative;
+  direction: ltr; /* music is read from the left in every language */
+}
+.kstaff[data-kind="shayari"] {
+  --kstaff-c: var(--sm-accent2);
+  --kstaff-grad: linear-gradient(105deg, #3d3aa8, #5856d6 45%, #8467e8);
+}
+.kstaff[data-kind="forSomeone"] {
+  --kstaff-c: #cf6a14;
+  --kstaff-grad: linear-gradient(105deg, #c2456a, #e06b2c 52%, #e79a2f);
+}
+[data-theme="dark"] .kstaff[data-kind="forSomeone"] {
+  --kstaff-c: #f59a45;
+}
+/* Phones: a smaller staff, so that the page under it stays in view. */
+@media (max-width: 639px) {
+  .kstaff {
+    --kstaff-gap: 11px;
+    --kstaff-top: 28px;
+    --kstaff-stem: 40px;
+    --kstaff-head: 36px;
+  }
+}
+
+/* Five lines, then the double bar that ends a piece. */
+.kstaff-lines {
+  position: absolute;
+  inset: var(--kstaff-top) 0 auto;
+  height: calc(4 * var(--kstaff-gap) + 1px);
+  background: repeating-linear-gradient(to bottom, var(--sm-borderStrong) 0 1px, transparent 1px var(--kstaff-gap));
+  border-right: 4px solid var(--sm-borderStrong);
+}
+.kstaff-lines::after {
+  content: "";
+  position: absolute;
+  inset: 0 4px 0 auto;
+  width: 1px;
+  background: var(--sm-borderStrong);
+}
+
+/* A clef is about 7.6 spaces tall, and its curl sits on the second line from the bottom. */
+.kstaff-clef {
+  --kstaff-tall: calc(7.6 * var(--kstaff-gap));
+  position: absolute;
+  top: calc(var(--kstaff-top) + 3 * var(--kstaff-gap) - 0.632 * var(--kstaff-tall));
+  left: 4px;
+  width: calc(0.353 * var(--kstaff-tall));
+  height: var(--kstaff-tall);
+  color: var(--kstaff-c);
+  pointer-events: none;
+}
+
+.kstaff-notes {
+  position: relative;
+  display: flex;
+  padding: 0 16px 0 56px;
+}
+@media (max-width: 639px) {
+  .kstaff-notes {
+    padding: 0 6px 0 46px;
+  }
+}
+
+/* One note with its name under it: all of it is the button. */
+.kstaff-note {
+  --kstaff-own: var(--sm-accent);
+  /* The note head's line: Music on the fourth line from the top, the next two half a line higher each. */
+  --kstaff-y: calc(var(--kstaff-top) + (3 - var(--kstaff-step) / 2) * var(--kstaff-gap));
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  padding: calc(var(--kstaff-top) + 4 * var(--kstaff-gap) + 10px) 2px 4px;
+  border-radius: 16px;
+  text-align: center;
+  cursor: pointer;
+}
+.kstaff-note[data-kind="shayari"] {
+  --kstaff-own: var(--sm-accent2);
+}
+.kstaff-note[data-kind="forSomeone"] {
+  --kstaff-own: #cf6a14;
+}
+[data-theme="dark"] .kstaff-note[data-kind="forSomeone"] {
+  --kstaff-own: #f59a45;
+}
+.kstaff-note:focus-visible {
+  outline: 2px solid var(--kstaff-own);
+  outline-offset: 2px;
+}
+
+.kstaff-head {
+  position: absolute;
+  top: calc(var(--kstaff-y) - 0.385 * var(--kstaff-head));
+  left: calc(50% - 0.5 * var(--kstaff-head));
+  display: grid;
+  place-items: center;
+  width: var(--kstaff-head);
+  height: calc(0.77 * var(--kstaff-head));
+  border: 3px solid var(--kstaff-ink);
+  border-radius: 50%;
+  background: var(--sm-bg);
+  color: var(--sm-textMuted);
+  transform: rotate(-20deg);
+  transition:
+    border-color 0.2s,
+    color 0.2s;
+}
+.kstaff-head > svg {
+  transform: rotate(20deg);
+}
+.kstaff-stem {
+  position: absolute;
+  top: calc(var(--kstaff-y) - var(--kstaff-stem) - 4px);
+  left: calc(50% + 0.5 * var(--kstaff-head) - 4px);
+  width: 3px;
+  height: var(--kstaff-stem);
+  border-radius: 2px;
+  background: var(--kstaff-ink);
+  transition: background-color 0.2s;
+}
+.kstaff-flag {
+  position: absolute;
+  top: calc(var(--kstaff-y) - var(--kstaff-stem) - 6px);
+  left: calc(50% + 0.5 * var(--kstaff-head) - 2px);
+  width: 18px;
+  height: 36px;
+  color: var(--kstaff-c);
+  opacity: 0;
+  pointer-events: none;
+}
+.kstaff-ripple {
+  position: absolute;
+  top: calc(var(--kstaff-y) - 0.545 * var(--kstaff-head));
+  left: calc(50% - 0.66 * var(--kstaff-head));
+  width: calc(1.32 * var(--kstaff-head));
+  height: calc(1.09 * var(--kstaff-head));
+  border: 2px solid var(--kstaff-c);
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.kstaff-name {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--sm-textMuted);
+}
+.kstaff-caption {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--sm-textMuted);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+/* Not chosen: the pointer shows the note in its own colour, with a small hop. */
+.kstaff-note:hover .kstaff-name {
+  color: var(--sm-text);
+}
+.kstaff-note[aria-pressed="false"]:hover .kstaff-head {
+  border-color: var(--kstaff-own);
+  color: var(--kstaff-own);
+  animation: kstaff-hop 0.45s ease-out;
+}
+.kstaff-note[aria-pressed="false"]:hover .kstaff-stem {
+  background: var(--kstaff-own);
+}
+
+/* Chosen: the note is filled in, has its flag, and a ring goes out from it. */
+.kstaff-note[aria-pressed="true"] .kstaff-head {
+  border-color: transparent;
+  background: var(--kstaff-grad) border-box;
+  color: #fff;
+  box-shadow: 0 10px 20px -8px var(--kstaff-c);
+  animation: kstaff-pop 0.35s ease-out;
+}
+.kstaff-note[aria-pressed="true"] .kstaff-stem {
+  background: var(--kstaff-c);
+}
+.kstaff-note[aria-pressed="true"] .kstaff-flag {
+  opacity: 1;
+}
+.kstaff-note[aria-pressed="true"] .kstaff-ripple {
+  animation: kstaff-ripple 1.8s ease-out infinite;
+}
+.kstaff-note[aria-pressed="true"] .kstaff-name {
+  font-weight: 700;
+  color: var(--sm-text);
+}
+
+/* translate and scale, not transform, which holds the tilt of the note head. */
+@keyframes kstaff-hop {
+  40% {
+    translate: 0 -6px;
+  }
+}
+@keyframes kstaff-pop {
+  from {
+    scale: 0.8;
+  }
+  60% {
+    scale: 1.08;
+  }
+}
+@keyframes kstaff-ripple {
+  0% {
+    opacity: 0.7;
+    scale: 0.8;
+  }
+  80%,
+  100% {
+    opacity: 0;
+    scale: 1.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kstaff .kstaff-note .kstaff-head,
+  .kstaff .kstaff-note .kstaff-stem,
+  .kstaff .kstaff-note .kstaff-ripple {
+    animation: none;
+    transition: none;
+  }
+}

@@ -4,7 +4,7 @@ import type { Job } from '../jobs.ts';
 import { ActiveJobError, checkIdeaSave, EmailTakenError, GUEST_USER_ID, JobFinishedError, MAX_PUSH_SUBSCRIPTIONS, practiceDay, sessionExpiry, streakOf, withShayariDefaults } from '../repo.ts';
 import { countUse } from './usage.ts';
 import { sameHash } from '../auth.ts';
-import type { AuthChallenge, DraftSongResult, GenerationQuery, NewAccount, Passkey, PushSubscriptionRecord, Repo, SaveIdeaResult, StoredPhotoVideo, StoredTake, StoredToolRun, StoredTune, User, UserWithSecret } from '../repo.ts';
+import type { AuthChallenge, DraftSongResult, GenerationQuery, Identity, NewAccount, Passkey, PushSubscriptionRecord, Repo, SaveIdeaResult, StoredPhotoVideo, StoredTake, StoredToolRun, StoredTune, User, UserWithSecret } from '../repo.ts';
 import { effectiveCredits, OutOfCreditsError, songCost } from '../billing.ts';
 
 // Return `date` columns as 'YYYY-MM-DD' strings instead of local-midnight Date objects.
@@ -15,6 +15,7 @@ type Db = pg.Pool | pg.PoolClient;
 
 const iso = (v: Date | string) => (v instanceof Date ? v.toISOString() : v);
 /** Photo ids are uuids: anything else can't be one (and would make Postgres refuse the query). */
+const INSERT_IDENTITY = 'insert into user_identities (provider, subject, user_id) values ($1, $2, $3)';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function toUser(r: Row): UserWithSecret {
@@ -260,13 +261,17 @@ export class PgRepo implements Repo {
 
   async createUser(input: NewAccount) {
     try {
-      const { rows } = await this.pool.query('insert into users (email, password_hash, display_name, google_sub) values ($1, $2, $3, $4) returning *', [
-        input.email ?? null,
-        input.passwordHash,
-        input.displayName,
-        input.googleSub ?? null,
-      ]);
-      const { passwordHash: _, ...user } = toUser(rows[0]);
+      const row = await this.tx(async (c) => {
+        const { rows } = await c.query('insert into users (email, password_hash, display_name, google_sub) values ($1, $2, $3, $4) returning *', [
+          input.email ?? null,
+          input.passwordHash,
+          input.displayName,
+          input.googleSub ?? null,
+        ]);
+        if (input.identity) await c.query(INSERT_IDENTITY, [input.identity.provider, input.identity.subject, rows[0].id]);
+        return rows[0];
+      });
+      const { passwordHash: _, ...user } = toUser(row);
       return user;
     } catch (err) {
       if ((err as { code?: string }).code === '23505') throw new EmailTakenError();
@@ -288,6 +293,7 @@ export class PgRepo implements Repo {
           [userId, GUEST_USER_ID, input.email ?? null, input.passwordHash, input.displayName, input.googleSub ?? null],
         );
         if (!rowCount) return false;
+        if (input.identity) await c.query(INSERT_IDENTITY, [input.identity.provider, input.identity.subject, userId]);
         await c.query('delete from sessions where user_id = $1', [userId]);
         return true;
       });
@@ -305,6 +311,20 @@ export class PgRepo implements Repo {
 
   async linkGoogle(userId: string, sub: string) {
     await this.pool.query('update users set google_sub = $2 where id = $1', [userId, sub]);
+  }
+
+  async getUserByIdentity({ provider, subject }: Identity) {
+    const { rows } = await this.pool.query('select user_id from user_identities where provider = $1 and subject = $2', [provider, subject]);
+    return rows[0] ? this.getUser(rows[0].user_id) : undefined;
+  }
+
+  async linkIdentity(userId: string, { provider, subject }: Identity) {
+    await this.pool.query(`${INSERT_IDENTITY} on conflict (provider, subject) do nothing`, [provider, subject, userId]);
+  }
+
+  async hasIdentity(userId: string) {
+    const { rowCount } = await this.pool.query('select 1 from user_identities where user_id = $1 limit 1', [userId]);
+    return !!rowCount;
   }
 
   async dropPassword(userId: string) {

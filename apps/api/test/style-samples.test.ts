@@ -63,18 +63,11 @@ test('GET /api/style-samples lists the samples and their media plays', async () 
   assert.equal(await clip.text(), 'mp3 bytes');
 });
 
-test('the 36 styles agree: groups, database and the mobile app', async () => {
+test('the 36 styles agree: groups and database', async () => {
   assert.equal(GENRES.length, 36);
   assert.equal(new Set(GENRES).size, 36);
   assert.deepEqual([...GENRE_GROUPS.flatMap((g) => g.genres)].sort(), [...GENRES].sort());
 
   const sql = await readFile(new URL('../db/migrations/0006_music_styles.sql', import.meta.url), 'utf8');
   for (const g of GENRES) assert.ok(sql.includes(`'${g}'`), `migration 0006 has no ${g}`);
-
-  const dart = await readFile(new URL('../../mobile/lib/core/types.dart', import.meta.url), 'utf8');
-  const names = /enum Genre \{([^;]*);/.exec(dart.replace(/\/\/.*/g, ''))?.[1]?.match(/\w+/g) ?? [];
-  assert.deepEqual([...names].sort(), [...GENRES].sort());
-  const mock = await readFile(new URL('../../mobile/lib/core/mock.dart', import.meta.url), 'utf8');
-  const groups = /const genreGroups = [^;]*;/.exec(mock)?.[0] ?? '';
-  assert.deepEqual([...groups.matchAll(/\('([^']+)', \[([^\]]*)\]\)/g)].map((m) => [m[1], [...m[2].matchAll(/Genre\.(\w+)/g)].map((x) => x[1])]), GENRE_GROUPS.map((g) => [g.label, [...g.genres]]));
 });

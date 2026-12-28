@@ -441,7 +441,7 @@ function fakeTakes(failTake?: string) {
  * A timer that hears `heard[take]` of the lines of each take's vocal (and `words[take]` of its words)
  * and moves them by 700 ms per take.
  */
-function judgingTimer(heard: Record<string, number | undefined>, words: Record<string, number> = {}) {
+function judgingTimer(heard: Record<string, number | undefined>, words: Record<string, number> = {}, leftOut: Record<string, number[]> = {}) {
   const timed: string[] = [];
   const timer: LineTimer = {
     time: async () => assert.fail('timeTake is used when there is one'),
@@ -450,13 +450,14 @@ function judgingTimer(heard: Record<string, number | undefined>, words: Record<s
       timed.push(take);
       const k = Number(take.slice(1));
       const said = words[take] === undefined ? {} : { words: words[take] };
-      return { lines: song.lines.map((l) => ({ ...l, startMs: l.startMs + 700 * k, endMs: l.endMs + 700 * k, notes: [] })), heard: heard[take], ...said };
+      const missed = leftOut[take] === undefined ? {} : { leftOut: leftOut[take] };
+      return { lines: song.lines.map((l) => ({ ...l, startMs: l.startMs + 700 * k, endMs: l.endMs + 700 * k, notes: [] })), heard: heard[take], ...said, ...missed };
     },
   };
   return { timer, timed };
 }
 
-test('provider: one take by default, however poorly sung, so a song is made in under 2 minutes', async () => {
+test('provider: one take by default when no line was left out, so a song is made in under 2 minutes', async () => {
   assert.equal(DEFAULT_TAKES, 1);
   const gpu = fakeTakes();
   const { timer, timed } = judgingTimer({ g1: 0.1, g2: 1 }, { g1: 0.2, g2: 1 });
@@ -596,6 +597,35 @@ test('provider: a duet sung again is cut into parts from the kept take', async (
   assert.equal(await text(storage, audio.femaleVocal), 'g2/female2');
   assert.equal(await text(storage, audio.full), 'g2/full');
   assert.deepEqual(lines!.map((l) => l.startMs), duet.lines.map((l) => l.startMs + 1400));
+});
+
+test('provider: a take that left a line out is sung again by default, until every line is sung', async () => {
+  const solo = { ...mockSongs.find((s) => !s.isDuet)!, audio: undefined };
+  const gpu = fakeTakes();
+  // The second take hears fewer words but every line: it is the one to keep.
+  const { provider, storage } = makeProvider(gpu.f, undefined, judgingTimer({ g1: 0.9, g2: 1 }, { g1: 0.95, g2: 0.8 }, { g1: [2], g2: [] }).timer);
+  const { audio, lines } = await provider.generate(solo, () => {});
+  assert.equal(gpu.releases.length, 2);
+  assert.equal(await text(storage, audio.full), 'g2/full');
+  assert.deepEqual(lines!.map((l) => l.startMs), solo.lines.map((l) => l.startMs + 1400));
+});
+
+test('provider: when every take leaves lines out, MAX_TAKES are sung and the one with fewest left out is kept', async () => {
+  const solo = { ...mockSongs.find((s) => !s.isDuet)!, audio: undefined };
+  const gpu = fakeTakes();
+  const { provider, storage } = makeProvider(gpu.f, undefined, judgingTimer({ g1: 1, g2: 1, g3: 1 }, {}, { g1: [1, 2], g2: [1], g3: [0, 1, 2] }).timer);
+  const { audio } = await provider.generate(solo, () => {});
+  assert.equal(gpu.releases.length, MAX_TAKES);
+  assert.equal(await text(storage, audio.full), 'g2/full');
+
+  // A take nobody could check does not replace one; a set number of takes is a limit.
+  const blind = fakeTakes();
+  const kept = makeProvider(blind.f, undefined, judgingTimer({ g1: 1 }, {}, { g1: [1] }).timer);
+  assert.equal(await text(kept.storage, (await kept.provider.generate(solo, () => {})).audio.full), 'g1/full');
+  const one = fakeTakes();
+  await makeProvider(one.f, undefined, judgingTimer({ g1: 1 }, {}, { g1: [1] }).timer, 1).provider.generate(solo, () => {});
+  assert.equal(one.releases.length, 1);
+  assert.equal(wellSung({ words: 1, leftOut: [0] }, 'english'), false);
 });
 
 test('provider: split failure fails the generation', async () => {
