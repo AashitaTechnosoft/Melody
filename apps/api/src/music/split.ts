@@ -3,9 +3,41 @@
  * splits an ACE-Step mix into backing + vocals and returns MP3s, the vocal optionally gated per
  * duet part. The service reads the mix from ACE-Step itself, so only the small MP3s cross the network.
  */
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import type { PartGates } from '../duet.ts';
 
 type Fetch = typeof fetch;
+
+/**
+ * `fetch` for an answer that comes only when the work is done. Node's own fetch gives up when no answer
+ * has begun after 300 s, and a split on a CPU, or one queued behind others, can take longer. Here only
+ * the request's `signal` limits the wait. Fails as `fetch` does, so a dropped connection is still retried.
+ */
+export async function patientFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+  const req = new Request(input, init);
+  const body = req.body ? Buffer.from(await req.arrayBuffer()) : undefined;
+  const headers: Record<string, string> = Object.fromEntries(req.headers);
+  if (body) headers['content-length'] = String(body.length);
+  const send = req.url.startsWith('https:') ? httpsRequest : httpRequest;
+  const signal = init?.signal ?? undefined;
+  return new Promise((resolve, reject) => {
+    const failed = (cause: unknown) => reject(signal?.aborted ? signal.reason : new TypeError('fetch failed', { cause }));
+    const out = send(req.url, { method: req.method, headers, signal }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('error', failed);
+      res.on('close', () => res.complete || failed(new Error('The connection closed before the whole answer came.')));
+      res.on('end', () => {
+        const status = res.statusCode ?? 502;
+        const answered = Object.entries(res.headersDistinct).flatMap(([name, values]) => (values ?? []).map((v): [string, string] => [name, v]));
+        resolve(new Response([204, 205, 304].includes(status) ? null : (Buffer.concat(chunks) as Uint8Array<ArrayBuffer>), { status, headers: answered }));
+      });
+    });
+    out.on('error', failed);
+    out.end(body);
+  });
+}
 
 /** A 4-minute stem takes ~20 s with Rubber Band's fast engine; leave room for queueing. */
 const SHIFT_TIMEOUT_MS = 180_000;
@@ -40,6 +72,8 @@ export interface ConvertResult {
 
 /** Split / gate can queue behind other GPU work; a 5-minute song takes ~30 s on the GPU. */
 const SPLIT_TIMEOUT_MS = 600_000;
+/** A sent-up recording can also be split on a CPU (local testing), which takes longer than the song itself. */
+const SPLIT_AUDIO_TIMEOUT_MS = 1_800_000;
 /** A stem MP3 is a few MB; over Tailscale that is seconds, so a minute means the link is gone. */
 const DOWNLOAD_TIMEOUT_MS = 60_000;
 /** A YouTube download on the GPU box. */
@@ -64,10 +98,13 @@ export interface StemSplitClientOptions {
 export class StemSplitClient {
   readonly baseUrl: string;
   private fetch: Fetch;
+  /** For the calls that may answer only after more than 300 s. */
+  private slowFetch: Fetch;
 
   constructor(private opts: StemSplitClientOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, '');
     this.fetch = opts.fetch ?? globalThis.fetch;
+    this.slowFetch = opts.fetch ?? patientFetch;
     this.retryDelayMs = opts.retryDelayMs ?? 3000;
   }
 
@@ -100,7 +137,7 @@ export class StemSplitClient {
   async split(acestepPath: string, gates?: Pick<PartGates, 'male' | 'female'>): Promise<SplitResult> {
     const strip = (gs: PartGates['male']) => gs.map(({ startMs, endMs, fadeInMs, fadeOutMs }) => ({ startMs, endMs, fadeInMs, fadeOutMs }));
     const { res, text } = await this.once('split', async () => {
-      const res = await this.fetch(`${this.baseUrl}/split`, {
+      const res = await this.slowFetch(`${this.baseUrl}/split`, {
         method: 'POST',
         headers: this.headers(true),
         body: JSON.stringify({ acestep_path: acestepPath, gates: gates ? { male: strip(gates.male), female: strip(gates.female) } : null }),
@@ -165,11 +202,11 @@ export class StemSplitClient {
    */
   async splitAudio(audio: Uint8Array, contentType: 'audio/wav' | 'audio/flac', opts: { f0?: boolean; four?: boolean } = {}): Promise<SplitAudioResult> {
     const q = [opts.f0 && 'f0=1', opts.four && 'four=1'].filter(Boolean).join('&');
-    const res = await this.fetch(`${this.baseUrl}/split-audio${q ? `?${q}` : ''}`, {
+    const res = await this.slowFetch(`${this.baseUrl}/split-audio${q ? `?${q}` : ''}`, {
       method: 'POST',
       headers: { ...this.headers(false), 'content-type': contentType },
       body: audio as Uint8Array<ArrayBuffer>,
-      signal: AbortSignal.timeout(SPLIT_TIMEOUT_MS),
+      signal: AbortSignal.timeout(SPLIT_AUDIO_TIMEOUT_MS),
     });
     return this.json<SplitAudioResult>(res, 'Stem split', (b) => !!b.id && !!b.tracks);
   }
@@ -188,7 +225,7 @@ export class StemSplitClient {
   async gate(id: string, gates: Pick<PartGates, 'male' | 'female'>): Promise<{ tracks: { male: string; female: string } }> {
     const strip = (gs: PartGates['male']) => gs.map(({ startMs, endMs, fadeInMs, fadeOutMs }) => ({ startMs, endMs, fadeInMs, fadeOutMs }));
     const res = await this.once('gate', async () => {
-      const r = await this.fetch(`${this.baseUrl}/gate/${encodeURIComponent(id)}`, {
+      const r = await this.slowFetch(`${this.baseUrl}/gate/${encodeURIComponent(id)}`, {
         method: 'POST',
         headers: this.headers(true),
         body: JSON.stringify({ male: strip(gates.male), female: strip(gates.female) }),
@@ -210,7 +247,7 @@ export class StemSplitClient {
     form.set('stemId', stemId);
     form.set('semitones', String(opts.semitones ?? 0));
     form.set('reference', new Blob([reference as Uint8Array<ArrayBuffer>], { type: 'audio/wav' }), 'reference.wav');
-    const res = await this.fetch(`${this.baseUrl}/convert`, {
+    const res = await this.slowFetch(`${this.baseUrl}/convert`, {
       method: 'POST',
       headers: this.headers(false),
       body: form,
@@ -233,7 +270,7 @@ export class StemSplitClient {
 
   /** The video's best audio stream, downloaded on the GPU box, as it came (m4a, webm, ...). */
   async youtubeAudio(videoId: string): Promise<{ bytes: Uint8Array; ext: string }> {
-    const res = await this.fetch(`${this.baseUrl}/youtube/${encodeURIComponent(videoId)}/audio`, {
+    const res = await this.slowFetch(`${this.baseUrl}/youtube/${encodeURIComponent(videoId)}/audio`, {
       headers: this.headers(false),
       // A little over the GPU box's own yt-dlp limit (YTDLP_TIMEOUT_S, 300 s), so another source can take over.
       signal: AbortSignal.timeout(YOUTUBE_TIMEOUT_MS),

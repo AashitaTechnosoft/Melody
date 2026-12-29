@@ -41,7 +41,7 @@ function useLegalLinks(): FooterLink[] {
 
 const onLink = (l: FooterLink) => (l.next ? (e: MouseEvent) => signInFirst(e, l.next!) : undefined);
 
-/** The languages shown before "+8" is pressed. */
+/** The languages shown before "+…" is pressed. */
 const FEATURED: StoryLang[] = ["hi", "en", "ta", "bn"];
 const chip = "h-8 rounded-full border px-3 text-[13px] whitespace-nowrap transition-colors";
 

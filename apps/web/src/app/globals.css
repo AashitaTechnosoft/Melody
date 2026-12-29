@@ -4,7 +4,7 @@
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
 /*
- * Colour tokens: white page, soft grey cards, one coral-red accent. Dark (true black) is the default and applies under
+ * Colour tokens: white page, soft grey cards, one coral-red accent. Light is the default; dark (true black) applies under
  * [data-theme=dark], on <html> or on any element that pins a subtree to dark; light under [data-theme=light].
  * lib/theme.ts exposes the same variables for inline styles and SVG.
  * Keep --sm-bg in sync with the theme-color values in ThemeToggle.tsx.
@@ -346,4 +346,12 @@ input[type="range"].sm-range::-moz-range-thumb {
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;
   }
+}
+
+/*
+ * Telugu, Kannada and Malayalam letters reach far above and below the line, so a heading's lines need more
+ * room than Latin ones. Headings with a font of their own (the story's quotes) already have it.
+ */
+html:is([lang="te"], [lang="kn"], [lang="ml"]) :is(h1, h2, h3):not([style*="font-family"]) {
+  line-height: 1.35;
 }

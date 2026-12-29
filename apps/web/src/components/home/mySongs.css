@@ -1,0 +1,234 @@
+/*
+ * "Your songs, on record" (MySongs.tsx), on the signed-in home: the home page's colours (rang.css), and
+ * each song as a vinyl record in a sleeve of the song's own colours (--a, --b).
+ * Plain CSS with a rec- prefix: CSS modules don't work in this app (see next.config.ts).
+ */
+.rec {
+  overflow: hidden;
+  padding: 1.75rem 1rem 1.5rem;
+  border: 1px solid var(--sm-border);
+  border-radius: 2rem;
+  background:
+    radial-gradient(90% 55% at 50% 0%, color-mix(in srgb, var(--sm-accent) 11%, transparent), transparent 70%),
+    radial-gradient(55% 45% at 100% 100%, color-mix(in srgb, var(--sm-accent2) 11%, transparent), transparent 70%),
+    var(--sm-bg);
+  transition: border-color 0.2s;
+}
+.rec:hover {
+  border-color: color-mix(in srgb, var(--sm-accent) 45%, var(--sm-border));
+}
+@media (min-width: 640px) {
+  .rec {
+    padding: 2.25rem 2rem 2rem;
+  }
+}
+
+.rec-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.5rem 0.75rem;
+  width: 100%;
+  margin-top: 1.75rem;
+  text-align: left;
+}
+@media (min-width: 640px) {
+  .rec-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1.75rem 1.125rem;
+  }
+}
+.rec-item {
+  min-width: 0;
+  width: 100%;
+  max-width: 11.75rem;
+  justify-self: center;
+}
+/* No songs yet: the one blank record, in the middle, with its words under it. */
+.rec-grid-one {
+  display: flex;
+  justify-content: center;
+}
+.rec-grid-one .rec-blank {
+  left: 10.65%; /* half of what a record would take on the right: (100 - 78.7) / 2 */
+}
+.rec-grid-one .rec-add {
+  text-align: center;
+}
+
+/* A sleeve with its record looking out of it, drawn on a 188 × 150 box. */
+.rec-art {
+  position: relative;
+  display: block;
+  aspect-ratio: 188 / 150;
+  container-type: inline-size;
+}
+.rec-disc {
+  position: absolute;
+  left: 27.66%;
+  top: 4.7%;
+  width: 72.34%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle, #18181b 0 2px, #2e2e34 2px 3px);
+  box-shadow: 0 8px 18px rgb(0 0 0 / 0.24);
+  /* Paused, not stopped: a record keeps the turn it was at. */
+  animation: rec-spin 3.6s linear infinite paused;
+}
+.rec-disc[data-spin] {
+  animation-play-state: running;
+}
+/* The label, with a stripe so the turning shows. */
+.rec-disc::before {
+  content: "";
+  position: absolute;
+  inset: 32.4%;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--a) 50%, #fff 50% 56%, var(--a) 56%);
+}
+.rec-sleeve,
+.rec-blank,
+.rec-loading {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 78.7%;
+  height: 100%;
+  border-radius: 12px;
+}
+.rec-sleeve {
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 6.4cqw;
+  overflow: hidden;
+  background: linear-gradient(140deg, color-mix(in oklab, var(--a) 86%, #1b1916), color-mix(in oklab, var(--b) 78%, #1b1916));
+  box-shadow: 0 12px 24px rgb(0 0 0 / 0.16);
+  color: #fff;
+  transition: translate 0.2s;
+}
+a.rec-sleeve:hover {
+  translate: 0 -3px;
+}
+/* A ring pressed into the card. */
+.rec-sleeve::after {
+  content: "";
+  position: absolute;
+  top: -18cqw;
+  right: -18cqw;
+  width: 51cqw;
+  height: 51cqw;
+  border: 7.4cqw solid rgb(255 255 255 / 0.16);
+  border-radius: 50%;
+}
+.rec-side {
+  font-size: max(9px, 5.3cqw);
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  opacity: 0.85;
+}
+/* Spacing between letters breaks the line that joins Devanagari. */
+.rec-side:lang(hi) {
+  letter-spacing: 0;
+}
+.rec-name {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  font-size: 11cqw;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  text-shadow: 0 1px 8px rgb(0 0 0 / 0.3);
+}
+
+.rec-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.875rem;
+}
+.rec-play {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 50%;
+  background: var(--sm-card);
+  transition: background-color 0.15s;
+}
+.rec-play:hover {
+  background: var(--sm-cardHover);
+}
+.rec-play[data-on] {
+  background: var(--rang-grad);
+  box-shadow: 0 8px 18px color-mix(in srgb, var(--sm-accent) 30%, transparent);
+  color: #fff;
+}
+/* Three bars beside the name of the one playing. */
+.rec-eq {
+  display: inline-flex;
+  flex: none;
+  align-items: flex-end;
+  gap: 2px;
+  height: 0.75rem;
+}
+.rec-eq i {
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--sm-accent);
+  transform-origin: bottom;
+  animation: rec-eq 0.9s ease-in-out infinite;
+}
+.rec-eq i:nth-child(2) {
+  animation-delay: -0.3s;
+}
+.rec-eq i:nth-child(3) {
+  animation-delay: -0.6s;
+}
+
+/* The blank record that starts a new song. */
+.rec-add {
+  display: block;
+  width: 100%;
+  border-radius: 12px;
+  text-align: left;
+}
+.rec-blank {
+  display: grid;
+  place-items: center;
+  border: 2px dashed color-mix(in srgb, var(--sm-accent) 40%, transparent);
+  background: color-mix(in srgb, var(--sm-accent) 4%, transparent);
+  color: var(--sm-accent);
+  transition: background-color 0.15s;
+}
+.rec-add:hover .rec-blank {
+  background: color-mix(in srgb, var(--sm-accent) 11%, transparent);
+}
+
+@keyframes rec-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@keyframes rec-eq {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rec-disc,
+  .rec-eq i {
+    animation: none;
+  }
+  .rec-sleeve {
+    transition: none;
+  }
+}

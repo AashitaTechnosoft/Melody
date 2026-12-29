@@ -1,7 +1,7 @@
 /**
  * Every word on the landing page (design D: the founder's thinking in motion), per language. Hindi and
- * English are written by hand; every other language is translated from these by OpenAI on the API
- * (GET /api/i18n/story?lang=xx) and kept there, one copy per language.
+ * English are written by hand here; every other language is in the API's language packs
+ * (apps/api/src/i18n-packs), served by GET /api/i18n/story?lang=xx.
  *
  * The founder's quote is kept in three parts (heart, mind, far sight): the hero lights the matching
  * tile while the karaoke reaches each part. Joined with spaces, the Hindi parts are his words exactly.
@@ -21,11 +21,19 @@ export const STORY_LANGS = [
   { code: 'pa', native: 'ਪੰਜਾਬੀ', english: 'Punjabi', dir: 'ltr' },
   { code: 'or', native: 'ଓଡ଼ିଆ', english: 'Odia', dir: 'ltr' },
   { code: 'ur', native: 'اردو', english: 'Urdu', dir: 'rtl' },
+  { code: 'bho', native: 'भोजपुरी', english: 'Bhojpuri', dir: 'ltr' },
+  { code: 'raj', native: 'राजस्थानी', english: 'Rajasthani', dir: 'ltr' },
+  { code: 'hne', native: 'छत्तीसगढ़ी', english: 'Chhattisgarhi', dir: 'ltr' },
+  { code: 'as', native: 'অসমীয়া', english: 'Assamese', dir: 'ltr' },
+  { code: 'mai', native: 'मैथिली', english: 'Maithili', dir: 'ltr' },
+  { code: 'bgc', native: 'हरियाणवी', english: 'Haryanvi', dir: 'ltr' },
+  { code: 'ne', native: 'नेपाली', english: 'Nepali', dir: 'ltr' },
+  { code: 'kok', native: 'कोंकणी', english: 'Konkani', dir: 'ltr' },
 ] as const;
 
 export type StoryLang = (typeof STORY_LANGS)[number]['code'];
 
-/** Languages with hand-written strings; the rest come from the API. */
+/** Languages written by hand here; the rest come from the API (its language packs). */
 export const STORY_BUILTIN_LANGS = ['hi', 'en'] as const;
 
 export function isStoryLang(code: string | null | undefined): code is StoryLang {

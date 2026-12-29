@@ -2,7 +2,7 @@
 
 /** Data hooks and session helpers on top of the API client + query cache. */
 import { useSyncExternalStore } from "react";
-import type { CreateSongInput, Exercise, ProgressPoint, SaveShayariInput, Shayari, Song, Take, VoiceProfile } from "@songmate/shared";
+import { mockSongs, type CreateSongInput, type Exercise, type ProgressPoint, type SaveShayariInput, type Shayari, type Song, type Take, type VoiceProfile } from "@songmate/shared";
 import {
   accountToken,
   api,
@@ -82,6 +82,9 @@ const IMPORT_RANK: Record<Song["status"], number> = { ready: 2, generating: 1, d
 /** The library song imported from this video: the most usable copy (ready, then importing, then failed). */
 export const catalogSongFor = (songs: Song[] | undefined, videoId: string): Song | undefined =>
   songs?.filter((s) => s.source === "catalog" && s.catalog?.videoId === videoId).reduce<Song | undefined>((best, s) => (!best || IMPORT_RANK[s.status] > IMPORT_RANK[best.status] ? s : best), undefined);
+
+/** New accounts start with copies of the demo songs: they aren't songs of the person's own. */
+export const isDemoSong = (song: Pick<Song, "title" | "createdAt">) => mockSongs.some((m) => m.title === song.title && m.createdAt === song.createdAt);
 
 /**
  * "Your songs", on the Sing page and the front page: made with AI here, and the ones picked from search.

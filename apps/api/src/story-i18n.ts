@@ -1,7 +1,8 @@
 /**
  * GET /api/i18n/story?lang=xx: the landing page's words (StoryStrings) in one of STORY_LANGS.
- * Hindi and English are written by hand (STORY_STRINGS); every other language is translated from them
- * once by OpenAI and kept in app_settings, keyed by a hash of the source so editing it re-translates.
+ * Hindi and English are written by hand (STORY_STRINGS). Every other language comes from the app's
+ * language packs (i18n-packs), with a copy kept in app_settings. A translator that is not local (OpenAI)
+ * translates once and keeps the result there, keyed by a hash of the source so editing it re-translates.
  */
 import { createHash } from 'node:crypto';
 import { Hono } from 'hono';
@@ -13,8 +14,25 @@ import type { Repo } from './repo.ts';
 import { isStoryLang, STORY_BUILTIN_LANGS, STORY_LANGS, STORY_STRING_KEYS, STORY_STRINGS, storyLangInfo } from './shared.ts';
 import type { StoryLang, StoryStrings } from './shared.ts';
 
-/** Translates the landing page's words into one language. */
-export type StoryTranslator = (lang: StoryLang) => Promise<StoryStrings>;
+/**
+ * Translates the landing page's words into one language. `local`: read from the app's own language packs,
+ * so it costs nothing: it comes before any copy kept in the database, and a copy is kept there too.
+ * `standsIn`: some words are not translated yet (Hindi or English stands in); those are not copied.
+ */
+export type StoryTranslator = ((lang: StoryLang) => Promise<StoryStrings>) & { local?: boolean; standsIn?: (lang: StoryLang) => boolean };
+
+/** Keeps a copy of words read from the packs in the database, once while the server runs; a failure never holds them back. */
+export function databaseCopy(repo: Repo) {
+  const copied = new Set<string>();
+  return (name: string, words: unknown) => {
+    if (copied.has(name)) return;
+    copied.add(name);
+    repo.initSetting(name, words).catch((err) => {
+      copied.delete(name);
+      console.warn(`[i18n] ${name}: not copied to the database (${(err as Error).message})`);
+    });
+  };
+}
 
 /** The structured-output caller `openAiCaller` returns. */
 type Caller = <S extends z.ZodType>(call: StructuredCall<S>) => Promise<z.infer<S>>;
@@ -95,9 +113,15 @@ function complete(s: StoryStrings | undefined): s is StoryStrings {
 export function storyTranslations(deps: { repo: Repo; translate?: StoryTranslator; warm?: boolean }) {
   const { repo, translate } = deps;
   const inFlight = new Map<StoryLang, Promise<StoryStrings>>();
+  const copy = databaseCopy(repo);
 
   const translated = async (lang: StoryLang): Promise<StoryStrings> => {
     const name = `story-i18n:${lang}:${SOURCE_HASH}`;
+    if (translate?.local) {
+      const strings = await translate(lang);
+      if (!translate.standsIn?.(lang)) copy(name, strings);
+      return strings;
+    }
     const saved = (await repo.getSetting(name)) as StoryStrings | undefined;
     if (complete(saved)) return saved;
     if (!translate) throw new HttpError(503, 'translate_off', 'Translation is not available on this server.');

@@ -3,7 +3,7 @@ import { defineArea } from '../define.ts';
 /** A song found by search (/app/catalog/:videoId): getting it ready, picking the part to sing, and who sings which line. */
 export const catalogSong = defineArea({
   about:
-    'The page of an existing song the person found by search in Melody, a singing app. First Melody gets the song ready (it downloads it and separates the voice from the music); then the person picks which part to sing (for a duet: the man\'s part, the woman\'s part or both) and starts singing along with the lyrics. They can also check "who sings which line" of a duet and fix it. "Melody" is the app\'s name: keep it. Keep buttons short.',
+    'The page of an existing song the person found by search in Melody, a singing app. First Melody gets the song ready (it downloads it and separates the voice from the music); then the person picks which part to sing (for a duet: the man\'s part, the woman\'s part or both) and starts singing along with the lyrics. While the song is still getting ready they can already open the singing screen, which waits for it. They can also check "who sings which line" of a duet and fix it. "Melody" is the app\'s name: keep it. Keep buttons short.',
   en: {
     importFailed: 'We couldn’t get this song ready. Please try again.',
     gone: 'This song is no longer in your songs. Retry to get it again.',
@@ -31,6 +31,11 @@ export const catalogSong = defineArea({
     maleSinger: 'Male singer',
     femaleSinger: 'Female singer',
     checked: 'Checked',
+    karaokeComing: 'Karaoke is getting ready · {pct}%',
+    originalVersion: 'Original version',
+    originalCaption: 'Original key, as it is sung',
+    checkLater: 'You can check this once the karaoke is ready.',
+    waitNote: 'The karaoke takes a few minutes the first time. It joins the studio by itself.',
   },
   hi: {
     importFailed: 'यह गाना तैयार नहीं हो सका। फिर कोशिश करें।',
@@ -59,5 +64,10 @@ export const catalogSong = defineArea({
     maleSinger: 'पुरुष गायक',
     femaleSinger: 'महिला गायिका',
     checked: 'जाँचा हुआ',
+    karaokeComing: 'कराओके तैयार हो रहा है · {pct}%',
+    originalVersion: 'असली वर्शन',
+    originalCaption: 'असली स्केल, जैसा गाया गया है',
+    checkLater: 'कराओके तैयार होने के बाद आप इसे जाँच सकेंगे।',
+    waitNote: 'पहली बार कराओके बनने में कुछ मिनट लगते हैं। तैयार होते ही स्टूडियो में अपने आप आ जाएगा।',
   },
 });

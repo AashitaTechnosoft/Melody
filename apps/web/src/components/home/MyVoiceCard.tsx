@@ -4,7 +4,7 @@ import { useId, type CSSProperties } from "react";
 import { useRouter } from "next/navigation";
 import { MicVocal } from "lucide-react";
 import { SITE_WITHOUT_OWN_VOICE } from "@/components/catalog/available";
-import { rangSection } from "@/components/home/RangTitle";
+import { lineFont, rangSection } from "@/components/home/RangTitle";
 import { cx } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 import "./myVoiceCard.css";
@@ -20,9 +20,6 @@ const NOTES = [
   { x: 64, y: 5 },
   { x: 82, y: 10.5 },
 ];
-
-/** The second line's letters, as on the home headline (rang.css). */
-const lineFont = (line: string) => (/\p{Script=Devanagari}/u.test(line) ? "rang-line-deva" : /\p{Script=Latin}/u.test(line) ? "rang-line-latin" : "");
 
 function Note({ flag }: { flag: boolean }) {
   return (

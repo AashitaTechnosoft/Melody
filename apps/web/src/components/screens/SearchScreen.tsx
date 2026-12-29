@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
-import { CircleX, History, Search, X } from "lucide-react";
+import { ChevronRight, CircleX, ExternalLink, History, Search, X } from "lucide-react";
 import type { CatalogHit, Song } from "@songmate/shared";
 import { isApiError } from "@/lib/api";
 import { catalogSongFor, deleteSong, ownSongs, songCopies, useSongs } from "@/lib/data";
@@ -13,8 +13,10 @@ import { CatalogList, CatalogListSkeleton } from "@/components/catalog/CatalogLi
 import { checkSearch, rememberQuery, searchCatalog, useSearchState } from "@/components/catalog/session";
 import { DeleteSongDialog } from "@/components/songs/DeleteSongDialog";
 import { ListGroup, ListSkeleton, SongRow } from "@/components/songs/SongRows";
-import { PageHeader, cx } from "@/components/ui";
+import { CatalogThumb } from "@/components/catalog/CatalogThumb";
+import { Card, PageHeader, cx } from "@/components/ui";
 import { useT } from "@/lib/i18n";
+import type { TrendingSong } from "@/lib/trending";
 
 const PATH = "/app/search";
 const DEBOUNCE_MS = 400;
@@ -28,24 +30,24 @@ function toQuery(text: string) {
 }
 
 /**
- * The Sing tab: one search over all songs in any language. Before typing it shows only the recent
- * searches. Where the server has no song search, it looks through the user's own songs instead.
+ * The Sing tab: one search over all songs in any language. Before typing it shows the recent searches
+ * and the latest Bollywood songs, each of which searches for itself. Where the server has no song search, it looks through the user's own songs instead.
  * Opening a song leads to picking a part, then the studio.
  */
-export function SearchScreen() {
+export function SearchScreen({ trending }: { trending: TrendingSong[] }) {
   const t = useT("searchScreen");
   return (
     <div className="mx-auto max-w-2xl">
       <PageHeader title={t("title")} sub={t("sub")} />
       {/* useSearchParams isn't known while prerendering. */}
       <Suspense fallback={<SearchField text="" disabled />}>
-        <SearchBody />
+        <SearchBody trending={trending} />
       </Suspense>
     </div>
   );
 }
 
-function SearchBody() {
+function SearchBody({ trending }: { trending: TrendingSong[] }) {
   const t = useT("searchScreen");
   const urlQ = useSearchParams().get("q") ?? "";
   const pathname = usePathname();
@@ -171,7 +173,19 @@ function SearchBody() {
             )}
           </>
         ) : (
-          <RecentSearches onPick={pickRecent} />
+          <>
+            <RecentSearches onPick={pickRecent} />
+            {!searchOff && (
+              <LatestSongs
+                songs={trending}
+                onPick={(q) => {
+                  setText(q);
+                  commit(q);
+                  window.scrollTo({ top: 0 });
+                }}
+              />
+            )}
+          </>
         )}
       </div>
 
@@ -234,6 +248,41 @@ function RecentSearches({ onPick }: { onPick: (q: string) => void }) {
           </li>
         ))}
       </ul>
+    </Section>
+  );
+}
+
+/** Songs to start from before anything is typed. Picking one searches for it, so its versions can be chosen from. */
+function LatestSongs({ songs, onPick }: { songs: TrendingSong[]; onPick: (q: string) => void }) {
+  const t = useT("front");
+  if (!songs.length) return null;
+  return (
+    <Section title={t("bollywood")}>
+      <Card className="overflow-hidden">
+        <ul className="divide-y divide-line">
+          {songs.map((s) => (
+            <li key={s.id} className="flex items-center transition-colors duration-150 hover:bg-card-hover">
+              <button
+                type="button"
+                // The title and first singer: a soundtrack's full credit list finds nothing.
+                onClick={() => onPick(`${s.title.replace(/\s*[([].*$/, "")} ${s.artist.split(/[,&]/)[0]}`.trim())}
+                className="flex min-w-0 flex-1 items-center gap-3.5 p-3 text-left focus-visible:-outline-offset-2"
+              >
+                <CatalogThumb url={s.art} className="[&>img]:!scale-100" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-semibold tracking-[-0.01em]">{s.title}</span>
+                  <span className="mt-0.5 block truncate text-sm text-muted">{s.artist}</span>
+                </span>
+                <ChevronRight className="size-5 shrink-0 text-faint" strokeWidth={1.75} aria-hidden />
+              </button>
+              {/* Apple's artwork is there to point people to the song, so each row links to it. */}
+              <a href={s.link} target="_blank" rel="noopener noreferrer" aria-label={t("onApple", { title: s.title })} className="mr-2 grid size-11 shrink-0 place-items-center rounded-full text-faint hover:text-fg">
+                <ExternalLink className="size-4" aria-hidden />
+              </a>
+            </li>
+          ))}
+        </ul>
+      </Card>
     </Section>
   );
 }

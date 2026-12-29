@@ -188,14 +188,15 @@ export function EmptyState({ icon, title, body, action }: { icon: ReactNode; tit
   );
 }
 
-export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+export function Toggle({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
       onClick={() => onChange(!checked)}
-      className="inline-flex min-h-11 items-center gap-2.5 text-sm text-muted transition-colors duration-150 hover:text-fg"
+      disabled={disabled}
+      className="inline-flex min-h-11 items-center gap-2.5 text-sm text-muted transition-colors duration-150 hover:text-fg disabled:pointer-events-none disabled:opacity-40"
     >
       <span className={cx("relative h-5 w-9 rounded-full transition-colors duration-150", checked ? "bg-accent" : "bg-line-strong")}>
         <span className={cx("absolute top-0.5 size-4 rounded-full bg-card shadow-card transition-all duration-150", checked ? "left-[18px]" : "left-0.5")} />

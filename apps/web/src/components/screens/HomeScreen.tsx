@@ -8,6 +8,7 @@ import { useAccount, useShayaris, useSongs } from "@/lib/data";
 import { useHydrated } from "@/lib/store";
 import { isCatalog, songSubtitle } from "@/lib/songs";
 import { ErrorState } from "@/components/ApiState";
+import { MySongs } from "@/components/home/MySongs";
 import { MyVoiceCard } from "@/components/home/MyVoiceCard";
 import { HomeCreate } from "@/components/screens/HomeCreate";
 import { useGenerationProgress } from "@/components/songs/generation";
@@ -90,6 +91,8 @@ export function HomeScreen() {
       </div>
 
       <MyVoiceCard />
+
+      <MySongs />
     </div>
 
       {/* How Melody works, under his thought: the story page's moving sections, wider than the column above. */}

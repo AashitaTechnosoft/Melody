@@ -2,8 +2,9 @@
  * GET /api/i18n/app?lang=xx: every word of the web app (all APP_AREAS) and of the landing page
  * (StoryStrings) in one of STORY_LANGS, in one answer.
  *
- * Hindi and English are written by hand (packages/shared/src/i18n); every other language is translated
- * from them by OpenAI, one call per area, and kept in app_settings keyed by a hash of that area's words:
+ * Hindi and English are written by hand (packages/shared/src/i18n). Every other language comes from the
+ * app's language packs (i18n-packs), with a copy kept in app_settings. A translator that is not local
+ * (OpenAI) translates one call per area and keeps the result there, keyed by a hash of that area's words:
  * editing one area re-translates only that area. The landing page's words come from storyTranslations.
  */
 import { createHash } from 'node:crypto';
@@ -13,13 +14,20 @@ import type { Env } from './app.ts';
 import type { StructuredCall } from './ai/claude.ts';
 import { HttpError } from './errors.ts';
 import type { Repo } from './repo.ts';
+import { databaseCopy } from './story-i18n.ts';
 import { APP_AREA_NAMES, APP_AREAS, APP_TRANSLATION_VERSION, builtinAppStrings, isAppBuiltinLang, isStoryLang, placeholders, STORY_LANGS, storyLangInfo } from './shared.ts';
 import type { AppArea, AppStrings, StoryLang, StoryStrings } from './shared.ts';
 
 type Words = Record<string, string>;
 
-/** Translates one area's words into one language. */
-export type AppTranslator = (lang: StoryLang, area: AppArea) => Promise<Words>;
+/**
+ * Translates one area's words into one language. `local` and `standsIn`: as in StoryTranslator; with no
+ * area, `standsIn` asks about the whole language, the landing page's words too.
+ */
+export type AppTranslator = ((lang: StoryLang, area: AppArea) => Promise<Words>) & {
+  local?: boolean;
+  standsIn?: (lang: StoryLang, area?: AppArea) => boolean;
+};
 
 type Caller = <S extends z.ZodType>(call: StructuredCall<S>) => Promise<z.infer<S>>;
 
@@ -129,9 +137,15 @@ export function appI18nRoutes(deps: {
   const waitMs = deps.waitMs ?? WAIT_MS;
   const inFlight = new Map<string, Promise<Words>>();
   const limit = limiter(MAX_AT_ONCE);
+  const copy = databaseCopy(repo);
 
   const translated = async (lang: StoryLang, area: AppArea, first = false): Promise<Words> => {
     const name = settingName(area, lang, HASHES[area]);
+    if (translate?.local) {
+      const words = await translate(lang, area);
+      if (!translate.standsIn?.(lang, area)) copy(name, words);
+      return words;
+    }
     const saved = await repo.getSetting(name);
     if (complete(area, saved)) return saved;
     if (!translate) throw new HttpError(503, 'translate_off', 'Translation is not available on this server.');
@@ -218,10 +232,12 @@ export function appI18nRoutes(deps: {
     const lang = c.req.query('lang');
     if (!isStoryLang(lang)) throw new HttpError(400, 'bad_lang', `Unknown language "${lang ?? ''}".`);
     const { areas, story: storyWords, missing } = await everything(lang);
+    // A language pack without some of the newest words: they come in Hindi or English, `partial`.
+    const partial = !isAppBuiltinLang(lang) && !!translate?.standsIn?.(lang);
     // The client adds ?v=<hash of its words>, so a browser never keeps an hour-old answer for words that
-    // changed. An answer with English stand-ins is never kept: the next one may have them translated.
-    c.header('Cache-Control', missing.length ? 'no-store' : 'public, max-age=3600');
-    return c.json({ lang, areas, story: storyWords, ...(missing.length ? { missing } : {}) });
+    // changed. An answer with stand-ins is never kept: the next one may have them translated.
+    c.header('Cache-Control', missing.length || partial ? 'no-store' : 'public, max-age=3600');
+    return c.json({ lang, areas, story: storyWords, ...(missing.length ? { missing } : {}), ...(partial ? { partial } : {}) });
   });
   return api;
 }

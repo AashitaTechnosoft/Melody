@@ -3,7 +3,7 @@
 import { useEffect, useId, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, BadgeCheck, Loader2, Mic, User } from "lucide-react";
+import { ArrowLeft, BadgeCheck, Loader2, Mic } from "lucide-react";
 import type { CatalogVoices, Song } from "@songmate/shared";
 import { api, ApiError, errorMessage, type JobView } from "@/lib/api";
 import { cacheSong, catalogSongFor, keys, useSongs, useVoiceProfile } from "@/lib/data";
@@ -13,12 +13,13 @@ import { defaultVersion, singVersions, soloSinger, type SingVersion } from "@/li
 import { ErrorState } from "@/components/ApiState";
 import { CatalogThumb } from "@/components/catalog/CatalogThumb";
 import { Retime } from "@/components/catalog/Retime";
+import { earlyVersion } from "@/components/catalog/earlySong";
 import { PartsEditor } from "@/components/catalog/PartsEditor";
 import { VersionPicker } from "@/components/catalog/VersionPicker";
 import { forgetJob, hitFor, importOnce, isSearchOff, jobFor, searchHref, useSearchOff } from "@/components/catalog/session";
 import { EmptyCard } from "@/components/songs/EmptyCard";
 import { MusicScene } from "@/components/site/MusicScene";
-import { Button, LinkButton, Notice, Skeleton, cx } from "@/components/ui";
+import { Button, LinkButton, Notice, Skeleton } from "@/components/ui";
 import { useT } from "@/lib/i18n";
 import { tr } from "@/lib/words";
 
@@ -28,8 +29,8 @@ const SONG_POLL_MS = 2000;
 const importFailed = () => tr("catalogSong", "importFailed");
 
 /**
- * An existing song from search: imports it when needed (with progress), then offers the versions to
- * sing and opens the studio. Opening it afresh starts over; Back shows it as it was left.
+ * An existing song from search: imports it when needed and offers the versions to sing and the studio
+ * once it is ready. Until then the studio can be opened and waits for it. Opening it afresh starts over; Back shows it as it was left.
  */
 export function CatalogSongScreen({ videoId }: { videoId: string }) {
   const { bfcacheId } = useRouter();
@@ -74,6 +75,21 @@ function CatalogSong({ videoId }: { videoId: string }) {
   };
 
   const hit = hitFor(videoId);
+  const title = song?.title ?? hit?.title;
+  const artist = song ? song.catalog?.artist : hit?.artist;
+  const originalTitle = song ? song.catalog?.originalTitle : hit?.originalTitle;
+  const notReady = (
+    <NotReady
+      videoId={videoId}
+      song={song}
+      title={title}
+      artist={artist}
+      originalTitle={originalTitle}
+      canStart={!!song || libraryKnown}
+      job={status === "generating" ? job : null}
+      onFail={setFailure}
+    />
+  );
   const body = () => {
     if (song && status === "ready") return <Ready song={song} />;
     if (songs.error) return <ErrorState error={songs.error} onRetry={songs.reload} title={t("songsFailed")} />;
@@ -110,7 +126,7 @@ function CatalogSong({ videoId }: { videoId: string }) {
     if (status === "generating")
       return (
         <>
-          <Preparing job={job} artist={song?.catalog?.artist ?? hit?.artist} />
+          {notReady}
           {netError != null && (
             <Notice tone="warn" className="mt-5">
               {t("stillTrying", { error: errorMessage(netError) })}
@@ -118,11 +134,9 @@ function CatalogSong({ videoId }: { videoId: string }) {
           )}
         </>
       );
-    return <Preparing job={null} artist={hit?.artist} />;
+    return notReady;
   };
 
-  const title = song?.title ?? hit?.title;
-  const artist = song ? song.catalog?.artist : hit?.artist;
   return (
     <div className="animate-fade-up">
       <Link href={searchHref()} className="-ml-2 inline-flex h-11 items-center gap-1.5 rounded-full px-2 text-sm font-medium text-muted transition-colors duration-150 hover:text-fg">
@@ -148,50 +162,98 @@ function CatalogSong({ videoId }: { videoId: string }) {
 }
 
 /**
- * The wait for a new song, laid out like the screen that follows it: the part to sing and the Start
- * singing button are already in place, the button off and filling up as the song gets ready.
+ * A song that isn't ready yet: the same page as a ready one, with what there is already. Start singing opens
+ * the studio right away; it waits for the karaoke there.
  */
-function Preparing({ job, artist }: { job: JobView | null; artist?: string }) {
+function NotReady({
+  videoId,
+  song,
+  title,
+  artist,
+  originalTitle,
+  canStart,
+  job,
+  onFail,
+}: {
+  videoId: string;
+  song?: Song;
+  title?: string;
+  artist?: string;
+  originalTitle?: string;
+  /** The library is known, so starting an import can't make a second copy. */
+  canStart: boolean;
+  job: JobView | null;
+  onFail: (err: unknown) => void;
+}) {
   const t = useT("catalogSong");
-  const parts = useT("catalogParts");
-  const pct = job ? Math.max(3, Math.min(100, Math.round(job.progress))) : undefined;
-  const step = !job || job.step === "downloading" ? parts("stepGetting") : parts("stepSeparating");
+  const router = useRouter();
+  const [starting, setStarting] = useState(false);
+  const heading = useId();
+  if (!title)
+    return (
+      <div aria-hidden className="space-y-4">
+        <Skeleton className="h-6 w-40" />
+        <Skeleton className="h-24 w-full rounded-[24px]" />
+        <Skeleton className="h-14 w-full rounded-full" />
+      </div>
+    );
+  const { kind, version } = earlyVersion(originalTitle ?? title, artist ?? "");
+  const label = (
+    <>
+      {starting ? <Loader2 className="size-5 animate-spin" /> : <Mic className="size-5" />} {t("startSinging")}
+    </>
+  );
+  // Pressed before the song is in the library: take it there first (the same request the page has made).
+  const start = () => {
+    setStarting(true);
+    importOnce(videoId).then(
+      (r) => router.push(singHref(r.song, "solo", 0)),
+      (err) => {
+        setStarting(false);
+        onFail(err);
+      },
+    );
+  };
   return (
     <section>
-      {artist && <p className="mb-5 text-[15px] font-semibold break-words">{artist}</p>}
-      <h2 className="mb-3 text-xl font-bold tracking-[-0.02em]">{t("whichPart")}</h2>
-      <div className="flex items-center gap-4 rounded-[24px] bg-accent/10 p-4">
-        <span aria-hidden className="grid size-11 shrink-0 place-items-center rounded-full bg-accent2/15 text-accent2">
-          <User className="size-5" />
-        </span>
-        <span role="status" className="min-w-0 flex-1">
-          <span className="block font-semibold break-words">{parts("readyTitle")}</span>
-          <span className="block text-[13px] break-words text-muted">{step}</span>
-        </span>
-        <Loader2 className="size-5 shrink-0 animate-spin text-accent" aria-hidden />
+      {artist && (
+        <p className="mb-5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px]">
+          <span className="font-semibold break-words">{artist}</span>
+          <span className="text-muted">· {t(kind === "duet" ? "duet" : "solo")}</span>
+        </p>
+      )}
+      <h2 id={heading} className="mb-3 text-xl font-bold tracking-[-0.02em]">
+        {t("whichPart")}
+      </h2>
+      <VersionPicker versions={[version]} value={version.id} onChange={() => {}} labelledBy={heading} />
+      {song ? (
+        <LinkButton href={singHref(song, "solo", 0)} size="lg" className="mt-5 w-full">
+          {label}
+        </LinkButton>
+      ) : (
+        <Button size="lg" className="mt-5 w-full" onClick={start} disabled={!canStart || starting}>
+          {label}
+        </Button>
+      )}
+      {job && <KaraokeProgress job={job} />}
+      <p className="mt-1 text-[13px] text-muted">{t("waitNote")}</p>
+      <div className="mt-8">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xl font-bold tracking-[-0.02em]">{t("whoSings")}</h2>
+          <Button variant="secondary" size="sm" disabled>
+            {t("checkLines")}
+          </Button>
+        </div>
+        <p className="text-sm text-muted">{t("checkLater")}</p>
       </div>
-
-      <div
-        role="progressbar"
-        aria-label={parts("progressLabel")}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={pct}
-        className="relative mt-5 flex min-h-14 items-center justify-center overflow-hidden rounded-full bg-accent/35"
-      >
-        <span
-          aria-hidden
-          className={cx("absolute inset-y-0 start-0 bg-accent transition-[width] duration-700", pct === undefined && "w-full animate-pulse opacity-40")}
-          style={pct === undefined ? undefined : { width: `${pct}%` }}
-        />
-        <span aria-hidden className="relative inline-flex items-center gap-2 text-[15px] font-bold text-white [text-shadow:0_1px_3px_rgb(0_0_0/0.35)]">
-          <Mic className="size-5" /> {t("startSinging")}
-          {pct !== undefined && <span className="tabular-nums">· {pct}%</span>}
-        </span>
-      </div>
-      <p className="mt-3 text-sm text-muted">{parts("minuteOrTwo")}</p>
     </section>
   );
+}
+
+function KaraokeProgress({ job }: { job: JobView }) {
+  const t = useT("catalogSong");
+  const pct = Math.max(3, Math.min(100, Math.round(job.progress)));
+  return <p className="mt-2 text-[13px] text-faint tabular-nums">{t("karaokeComing", { pct })}</p>;
 }
 
 /** Follows the import of a `generating` song: its job when started in this tab, else the song itself. */

@@ -3,7 +3,7 @@ import { defineArea } from '../define.ts';
 /** The app's home screen (/app): greeting, the box that starts a song, shayari or gift, the "In progress" list, the founder's thought and the card for a song in one's own voice. */
 export const homeScreen = defineArea({
   about:
-    'The home screen of Melody, a song-making and singing app: a greeting by time of day with the person\'s name, then a big two-line headline over the box where they start something new (shayariTitle1 and shayariTitle2 are its two lines for shayari, giftTitle1 and giftTitle2 for a gift made for one person: shayari and a song in one video). A song is made right there from that box: makeEmpty is the line shown when its button is pressed with nothing in the box, lyricsAsWritten the line shown when the box holds the person\'s own lyrics. Below is a list of songs and shayari still being made or waiting. "Shayari" is Urdu/Hindi short poetry: keep the word as it is (in the language\'s script). Below them, a card with the founder Pankaj\'s line, and behind the fullThought toggle his whole thought in Hindi, his own words: meaning1 to meaning4 are its meaning, shown behind the readMeaning toggle. Translate meaning1 to meaning4 faithfully, warm and plain. readMeaning must name the language you are translating into ("Read it in <that language>"), never English. Under that is a card that invites the person to make a song sung in their own voice: a two-line headline (voiceTitle1 and voiceTitle2), a picture of their voice (voiceYou) turning into their song (voiceSong), three short steps (voiceStep1 to voiceStep3: search for a song, pick the part to sing, sing along) and the button voiceMake, which opens the song search. "Melody" is the app\'s name: keep it as it is.',
+    'The home screen of Melody, a song-making and singing app: a greeting by time of day with the person\'s name, then a big two-line headline over the box where they start something new (shayariTitle1 and shayariTitle2 are its two lines for shayari, giftTitle1 and giftTitle2 for a gift made for one person: shayari and a song in one video). A song is made right there from that box: makeEmpty is the line shown when its button is pressed with nothing in the box, lyricsAsWritten the line shown when the box holds the person\'s own lyrics. Below is a list of songs and shayari still being made or waiting. "Shayari" is Urdu/Hindi short poetry: keep the word as it is (in the language\'s script). Below them, a card with the founder Pankaj\'s line, and behind the fullThought toggle his whole thought in Hindi, his own words: meaning1 to meaning4 are its meaning, shown behind the readMeaning toggle. Translate meaning1 to meaning4 faithfully, warm and plain. readMeaning must name the language you are translating into ("Read it in <that language>"), never English. Under that is a card that invites the person to make a song sung in their own voice: a two-line headline (voiceTitle1 and voiceTitle2), a picture of their voice (voiceYou) turning into their song (voiceSong), three short steps (voiceStep1 to voiceStep3: search for a song, pick the part to sing, sing along) and the button voiceMake, which opens the song search. Under that, the songs the person has made are shown as vinyl records: a two-line headline (recTitle1 and recTitle2) under the small label recEyebrow, then recSub, or recEmpty when they have none yet. recSide is printed on a record sleeve, as on side A of a record. A blank sleeve opens the page for singing a song (recNext on it, or recFirst when there are no records yet), and recAll and recLess show all of the songs or fewer. "Melody" is the app\'s name: keep it as it is.',
   en: {
     lateNight: 'Late night session',
     morning: 'Good morning',
@@ -47,6 +47,18 @@ export const homeScreen = defineArea({
     voiceStep2: 'Pick your part',
     voiceStep3: 'Sing along',
     voiceMake: 'Make a song in my voice',
+    recEyebrow: 'Your collection',
+    recTitle1: 'Your songs,',
+    recTitle2: 'on record',
+    recSub: 'Everything you have made or sung, ready to play again and share.',
+    recMine: 'In your voice',
+    recEmpty: 'Make or sing your first song and it will sit here, ready to play again and share.',
+    recSide: 'Side A',
+    recFirst: 'Your first record',
+    recNext: 'Next record',
+    recAll: 'See all my songs',
+    recLess: 'Show fewer',
+    recCantPlay: 'This song can’t be played right now.',
   },
   hi: {
     lateNight: 'देर रात का सेशन',
@@ -91,5 +103,17 @@ export const homeScreen = defineArea({
     voiceStep2: 'अपना हिस्सा चुनिए',
     voiceStep3: 'साथ में गाइए',
     voiceMake: 'मेरी आवाज़ में गाना बनाएँ',
+    recEyebrow: 'आपका संग्रह',
+    recTitle1: 'आपके गाने,',
+    recTitle2: 'रिकॉर्ड पर',
+    recSub: 'आपके बनाए और गाए सारे गाने, दोबारा सुनने और भेजने के लिए तैयार।',
+    recMine: 'आपकी आवाज़ में',
+    recEmpty: 'अपना पहला गाना बनाइए या गाइए, वह यहाँ रहेगा: दोबारा सुनने और भेजने के लिए।',
+    recSide: 'साइड A',
+    recFirst: 'आपका पहला रिकॉर्ड',
+    recNext: 'अगला रिकॉर्ड',
+    recAll: 'मेरे सारे गाने देखें',
+    recLess: 'कम दिखाएँ',
+    recCantPlay: 'यह गाना अभी नहीं चल पा रहा।',
   },
 });

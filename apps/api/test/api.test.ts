@@ -302,6 +302,18 @@ test('POST /api/takes scores the take and stores it', async () => {
   assert.equal((await call('GET', '/api/takes')).json.length, 3);
 });
 
+test('POST /api/takes keeps a take of a song that is still being prepared, without a score', async () => {
+  const waiting: Song = { ...(await draft(makeApp().call)), id: 'song-waiting', source: 'catalog', status: 'generating', lines: [] };
+  const { call, repo } = makeApp({ songs: [waiting] });
+  await repo.saveVoiceProfile(GUEST_USER_ID, { ...profile, accuracy: 70 });
+  const r = await call('POST', '/api/takes', { songId: waiting.id, choice: 'solo', samples: [{ tMs: 100, hz: 220 }], durationMs: 5000 });
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  assert.equal(r.json.score, undefined);
+  assert.equal((await call('GET', `/api/takes/${r.json.id}`)).json.score, undefined);
+  // A take without a score says nothing about how well the person sings.
+  assert.equal((await repo.getVoiceProfile(GUEST_USER_ID))?.accuracy, 70);
+});
+
 test('POST /api/voice/analyze returns a range and a ready-to-use profile', async () => {
   const { call } = makeApp();
   const samples: PitchSample[] = [];

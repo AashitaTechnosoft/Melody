@@ -158,11 +158,11 @@ export interface AppDeps {
   painter?: Painter;
   /** Sends sign-in codes by email (email-code.ts loadMailer). Unset: no email codes, and their routes answer 404. */
   mailer?: Mailer;
-  /** Translates the landing page's words into the languages not written by hand (OpenAI). Unset: GET /api/i18n/story answers 503 for them. */
+  /** The landing page's words in the languages not written by hand (the language packs). Unset: GET /api/i18n/story answers 503 for them. */
   storyTranslate?: StoryTranslator;
   /** Translate every language missing for the current words as soon as the app starts (a long-running server), so no visitor waits for one. */
   storyWarm?: boolean;
-  /** Translates the web app's words (APP_AREAS) into the languages not written by hand (OpenAI). Unset: GET /api/i18n/app answers 503 for them. */
+  /** The web app's words (APP_AREAS) in the languages not written by hand (the language packs). Unset: GET /api/i18n/app answers 503 for them. */
   appTranslate?: AppTranslator;
   /** Like storyWarm, for the app's words. */
   appWarm?: boolean;
@@ -1780,10 +1780,12 @@ export function createApp(deps: AppDeps) {
       throw new HttpError(409, 'too_many_takes', `You have ${deps.maxPerUser.takes} takes, the most we can keep. Delete a song you no longer need to make room.`);
     }
     const voiceProfile = b.voiceProfile ?? (await repo.getVoiceProfile(uid(c)));
-    const score = scoreTake(song.lines, b.samples, b.choice, b.transpose);
+    // A song that is still being prepared has no notes to sing against: its take is kept without a
+    // score, rather than with a zero that would drag down the singer's accuracy.
+    const score = song.lines.some((l) => l.notes.length) ? scoreTake(song.lines, b.samples, b.choice, b.transpose) : undefined;
     try {
-      const tips = await ai.takeTips(song, { choice: b.choice, transpose: b.transpose }, score, voiceProfile);
-      if (tips) score.tips = tips;
+      const tips = score && (await ai.takeTips(song, { choice: b.choice, transpose: b.transpose }, score, voiceProfile));
+      if (score && tips) score.tips = tips;
     } catch (err) {
       // Coaching text is a bonus: keep the rule-based tips rather than losing the take.
       console.warn('[takes] AI tips failed, keeping rule-based tips:', err instanceof Error ? err.message : err);

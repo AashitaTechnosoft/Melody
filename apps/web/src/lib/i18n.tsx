@@ -7,10 +7,10 @@ import { builtinWords, DEFAULT_LANG, LANG_KEY, setCurrentWords, WAIT_CLASS, word
 
 /*
  * The whole app's language. Hindi and English are built in; any other language is fetched once from the
- * API (OpenAI translates it there, area by area, and keeps it), then kept in this browser too. The choice is
- * saved, so every page opens in it next time. Until a translation arrives the app stays in the language it
- * was in. While the API is still translating some areas it sends English (or an older translation) for
- * them, named in `missing`: shown, not kept, and asked for again every RETRY_MS until all are there.
+ * API (its language packs), then kept in this browser too. The choice is saved, so every page opens in it
+ * next time. Until a translation arrives the app stays in the language it was in. An answer in which some
+ * words are still Hindi or English is shown but not kept (`partial`); one with areas still being
+ * translated, named in `missing`, is also asked for again every RETRY_MS until all are there.
  */
 
 
@@ -101,11 +101,11 @@ export function LangProvider({ children }: { children: ReactNode }) {
         try {
           const res = await fetch(`${API_URL}/api/i18n/app?lang=${encodeURIComponent(next)}&v=${SOURCE_VERSION}`);
           if (!res.ok) throw new Error(String(res.status));
-          const body = (await res.json()) as { lang: string; missing?: string[] } & Words;
+          const body = (await res.json()) as { lang: string; missing?: string[]; partial?: boolean } & Words;
           const got: Words = { areas: body.areas, story: body.story };
           // Some areas came as stand-ins (still being translated, or their translation failed): shown, not kept.
           missing = !!body.missing?.length;
-          if (!missing) {
+          if (!missing && !body.partial) {
             try {
               localStorage.setItem(cacheKey(next), JSON.stringify(got));
             } catch {}

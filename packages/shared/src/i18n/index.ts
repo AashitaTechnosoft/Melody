@@ -1,7 +1,7 @@
 /**
- * Every area of the app's words. Add an area: write <area>.ts with defineArea and list it here; the API
- * translates it into the other languages the first time it is asked for (and again whenever its words
- * change), and `useT('<area>')` reads it in the web app.
+ * Every area of the app's words. Add an area: write <area>.ts with defineArea and list it here, and
+ * `useT('<area>')` reads it in the web app. The other languages are in the API's language packs
+ * (apps/api/src/i18n-packs); a word not there yet is shown in Hindi or English.
  */
 import type { StoryLang } from '../story-strings.ts';
 import { errors } from './errors.ts';
@@ -26,10 +26,10 @@ export type AppStrings = { [A in AppArea]: Record<AppKey<A>, string> };
 export const APP_AREA_NAMES = Object.keys(APP_AREAS) as AppArea[];
 
 /**
- * Raise when the API's translation prompt changes in a way that should re-translate every area in every
- * language. Browsers drop the translations they kept when it changes, too.
+ * Raise when a translation is corrected in the API's language packs (or its translation prompt changes):
+ * browsers keep the words of a language, and drop them when this changes.
  */
-export const APP_TRANSLATION_VERSION = 2;
+export const APP_TRANSLATION_VERSION = 3;
 
 /** Languages written by hand in this folder; the rest come from the API. */
 export const APP_BUILTIN_LANGS = ['hi', 'en'] as const satisfies readonly StoryLang[];

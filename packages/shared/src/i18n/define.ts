@@ -1,7 +1,7 @@
 /**
  * The app's words, area by area (sign-in, nav, create, ...). Each area is one file in this folder with
- * English and Hindi written by hand; every other language in STORY_LANGS is translated from them by
- * OpenAI on the API (GET /api/i18n/app?lang=xx), once per area per language, and kept there.
+ * English and Hindi written by hand; every other language in STORY_LANGS is in the API's language packs
+ * (apps/api/src/i18n-packs), served by GET /api/i18n/app?lang=xx.
  *
  * A value may hold `{name}` placeholders, filled in at run time (`fill`). Hindi must use the same
  * placeholders as English (app-i18n.test.ts checks every key and placeholder).

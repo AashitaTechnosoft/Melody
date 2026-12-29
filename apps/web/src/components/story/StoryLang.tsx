@@ -23,9 +23,11 @@ export function useStoryLang(): StoryCtx {
   return { lang, t: words.story, shown, loading, failed, setLang };
 }
 
+const DEVANAGARI: readonly StoryLang[] = ["hi", "mr", "bho", "raj", "hne", "mai", "bgc", "ne", "kok"];
+
 /** Font for headings and quotes in the shown language: a serif with the right script. */
 export function storySerif(lang: StoryLang): string {
-  if (lang === "hi" || lang === "mr") return "var(--font-serif-deva), 'Noto Serif Devanagari', serif";
+  if (DEVANAGARI.includes(lang)) return "var(--font-serif-deva), 'Noto Serif Devanagari', serif";
   if (lang === "en") return "var(--font-serif-latin), 'Noto Serif', Georgia, serif";
   return "inherit";
 }

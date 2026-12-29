@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, Headphones, Loader2, Mic, MicOff, Turtle, X } from "lucide-react";
@@ -13,10 +13,12 @@ import { recordings } from "@/lib/recordings";
 import { SongPlayer, type StemsStatus } from "@/lib/audio/synth";
 import { useMicPitch } from "@/lib/audio/useMicPitch";
 import type { PitchFrame } from "@/lib/audio/mic";
+import { ClockPlayer, type StudioPlayer } from "@/lib/audio/clockPlayer";
 import { defaultChoice, isCatalog, songHref, songSubtitle, suggestedTranspose } from "@/lib/songs";
 import { singVersions } from "@/lib/versions";
 import { WithSong } from "@/components/WithSong";
-import { Card, Notice, PageSkeleton, Segmented, cx } from "@/components/ui";
+import { Button, Card, Notice, PageSkeleton, Segmented, cx } from "@/components/ui";
+import { EarlyStudio, type Preparing } from "@/components/sing/EarlyStudio";
 import { choicesFor, isTimed, parseChoice, parseShift, songLength } from "@/components/sing/key";
 import { drawLane, laneSpan, pitchStatus, type LaneWord, type TracePoint, type TraceStatus } from "@/components/sing/pitchLane";
 import { StudioControls, StudioTransport } from "@/components/sing/StudioControls";
@@ -41,6 +43,12 @@ const STATUS_TEXT = { ok: tc.success, near: tc.warning, off: tc.danger } as cons
 const MESSAGE = "mb-3 shrink-0 max-lg:[@media(max-height:719px)]:mb-2 max-lg:[@media(max-height:719px)]:max-h-32 max-lg:[@media(max-height:719px)]:overflow-y-auto max-lg:[@media(max-height:719px)]:py-2";
 /** "Hear it again" in Fix timing starts this long before the line. */
 const REPLAY_LEAD_MS = 3000;
+/** Before the karaoke is made, the song starts this long before its first words. */
+const COUNT_IN_MS = 3000;
+/** Fewer voiced mic frames than this and nothing was sung. */
+const MIN_VOICED = 8;
+/** How tall the lyrics are. */
+const LYRICS_HEIGHT = "h-[clamp(11.5rem,calc(100dvh-40.5rem),30rem)] min-h-33 lg:h-[clamp(12rem,calc(100dvh-36.5rem),34rem)]";
 
 /** Why a timing fix wasn't saved, and whether trying again is any use. */
 function lineFixError(err: unknown): { text: string; final: boolean } {
@@ -56,27 +64,44 @@ export function SingStudioScreen({ id, part, line, tempo, transpose }: { id: str
   useLayoutEffect(() => () => setSession((n) => n + 1), []);
   return (
     <WithSong id={id}>
-      {(song) => {
-        const choice = parseChoice(song, part);
-        const shift = parseShift(transpose);
-        // The default part and key come from the voice profile, so wait for it unless the link names both.
-        if ((choice === undefined || shift === undefined) && me.loading) return <PageSkeleton />;
-        const profile = me.data?.voiceProfile ?? null;
-        const speed = Number(tempo);
-        return (
-          <Studio
-            // Another version of the same song is another session: its own key, part and recording.
-            key={[session, song.id, part, line, tempo, transpose].join("|")}
-            song={song}
-            initialChoice={choice ?? defaultChoice(song, profile)}
-            initialLoopLine={song.lines.some((l) => l.id === line && isTimed(l)) ? line : undefined}
-            initialTranspose={shift}
-            initialTempo={tempo && speed > 0 ? Math.max(0.75, Math.min(1.25, speed)) : undefined}
-          />
-        );
-      }}
+      {(song) => (
+        // Another version of the same song is another session: its own key, part and recording.
+        <UntilReady key={[session, song.id, part, line, tempo, transpose].join("|")} song={song}>
+          {() => {
+            const choice = parseChoice(song, part);
+            const shift = parseShift(transpose);
+            // The default part and key come from the voice profile, so wait for it unless the link names both.
+            if ((choice === undefined || shift === undefined) && me.loading) return <PageSkeleton />;
+            const profile = me.data?.voiceProfile ?? null;
+            const speed = Number(tempo);
+            return (
+              <Studio
+                song={song}
+                initialChoice={choice ?? defaultChoice(song, profile)}
+                initialLoopLine={song.lines.some((l) => l.id === line && isTimed(l)) ? line : undefined}
+                initialTranspose={shift}
+                initialTempo={tempo && speed > 0 ? Math.max(0.75, Math.min(1.25, speed)) : undefined}
+              />
+            );
+          }}
+        </UntilReady>
+      )}
     </WithSong>
   );
+}
+
+/**
+ * A searched song that isn't ready yet is sung in the studio that waits for its karaoke; `children` is the studio
+ * for every other song. Settled when the session starts, so a song getting ready doesn't take over mid-take.
+ */
+function UntilReady({ song, children }: { song: Song; children: () => ReactNode }) {
+  const [early, setEarly] = useState(() => isCatalog(song) && !!song.catalog && song.status !== "ready");
+  return early ? <EarlyStudio song={song} onReady={() => setEarly(false)} Studio={WaitingStudio} /> : children();
+}
+
+/** The studio before the karaoke is made: one part, in the song's own key. */
+function WaitingStudio({ song, preparing }: { song: Song; preparing: Preparing }) {
+  return <Studio song={song} preparing={preparing} initialChoice="solo" initialTranspose={0} />;
 }
 
 function Studio({
@@ -85,6 +110,7 @@ function Studio({
   initialLoopLine,
   initialTempo,
   initialTranspose,
+  preparing,
 }: {
   song: Song;
   initialChoice: SingChoice;
@@ -92,6 +118,8 @@ function Studio({
   initialTempo?: number;
   /** An explicit key (e.g. a catalog version): wins over the remembered and the suggested one. */
   initialTranspose?: number;
+  /** The karaoke is still being made: the same studio, with no music to play yet. */
+  preparing?: Preparing;
 }) {
   const router = useRouter();
   const t = useT("singScreen");
@@ -125,6 +153,8 @@ function Studio({
   const hasAudio = Boolean(song.audio?.instrumental);
   const duration = songLength(song);
   const timed = song.lines.some(isTimed);
+  // Before the karaoke is made there is no intro to hear, so the singer isn't made to wait it out in silence.
+  const startAt = preparing ? Math.max(0, (song.lines.find(isTimed)?.startMs ?? 0) - COUNT_IN_MS) : 0;
   const [stemsStatus, setStemsStatus] = useState<StemsStatus>("none");
   const bandStatus = hasAudio && useStems ? stemsStatus : "none";
   /**
@@ -133,7 +163,7 @@ function Studio({
    */
   const lyricShift = bandStatus === "ready" ? lyricsOffset : 0;
 
-  const playerRef = useRef<SongPlayer | null>(null);
+  const playerRef = useRef<StudioPlayer | null>(null);
   const posRef = useRef(pos);
   const samplesRef = useRef<PitchSample[]>([]);
   const traceRef = useRef<TracePoint[]>([]);
@@ -165,6 +195,14 @@ function Studio({
     [song.lines, choice],
   );
   const span = useMemo(() => laneSpan(userNotes.length ? userNotes : partnerNotes), [userNotes, partnerNotes]);
+  // No notes before the karaoke is made: bars across the middle still show when each word is sung. They are
+  // only drawn, so the voice isn't judged against them.
+  const noNotesYet = !!preparing;
+  const timingBars = useMemo(() => {
+    if (!noNotesYet) return null;
+    const midi = (span.lo + span.hi) / 2;
+    return words.map((w) => ({ midi, startMs: w.startMs, durMs: w.endMs - w.startMs, part: w.part }));
+  }, [noNotesYet, words, span]);
 
   const transposeRef = useRef(transpose);
   const tempoRef = useRef(tempo);
@@ -226,7 +264,7 @@ function Studio({
   /** The band failed to load and has not come back yet (a new try may be under way). */
   const [bandTrouble, setBandTrouble] = useState(false);
   const [bandNoteClosed, setBandNoteClosed] = useState(false);
-  const syncBand = (p: SongPlayer) => {
+  const syncBand = (p: StudioPlayer) => {
     if (playerRef.current !== p) return;
     // Once the original recording fails, the player gives up on the band and reports "none".
     const status = hasAudio && !p.hasStems ? "failed" : p.stemsStatus;
@@ -237,7 +275,11 @@ function Studio({
       setBandNoteClosed(false);
     }
   };
-  const newPlayer = (preferStems: boolean) => {
+  /** What being silenced from outside does: kept current for the player, which outlives renders. */
+  const silencedRef = useRef(() => {});
+  const newPlayer = (preferStems: boolean): StudioPlayer => {
+    // Nothing to play while the karaoke is made: only the song's clock, for the words and the recording.
+    if (preparing) return new ClockPlayer(duration, () => silencedRef.current());
     const p: SongPlayer = new SongPlayer(
       song,
       { choice, transpose, tempo, guideOwn, click, preferStems, lyricsOffsetMs: lyricsOffset },
@@ -260,6 +302,11 @@ function Studio({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // The words arrive after the studio opens: start there, unless something has been sung already.
+  useEffect(() => {
+    if (startAt && !maxPosRef.current) posRef.current = startAt;
+  }, [startAt]);
+
   // A new lyrics offset moves where the recording's vocal is turned down: tell the player once the taps stop.
   useEffect(() => {
     const id = setTimeout(() => void playerRef.current?.update({ lyricsOffsetMs: lyricsOffset }), 300);
@@ -271,9 +318,9 @@ function Studio({
     (t: number) => {
       const canvas = canvasRef.current;
       const loop: [number, number] | null = loopRange && [loopRange[0] - lyricShift, loopRange[1] - lyricShift];
-      if (canvas) drawLane(canvas, { t, transpose: transposeRef.current, span, userNotes, partnerNotes, words, loop, trace: traceRef.current });
+      if (canvas) drawLane(canvas, { t, transpose: transposeRef.current, span, userNotes: timingBars ?? userNotes, partnerNotes, words, loop, trace: traceRef.current });
     },
-    [span, userNotes, partnerNotes, words, loopRange, lyricShift],
+    [span, userNotes, timingBars, partnerNotes, words, loopRange, lyricShift],
   );
 
   // ---- animation loop: clock, loop wrap, auto-finish, redraw ----
@@ -375,7 +422,7 @@ function Studio({
     if (loopRange) {
       if (from < loopRange[0] || from >= loopRange[1]) from = loopRange[0];
       to = loopRange[1];
-    } else if (from >= duration - 100) from = 0;
+    } else if (from >= duration - 100) from = startAt;
     try {
       await p.play(from, to);
     } catch {
@@ -406,7 +453,7 @@ function Studio({
     heardRef.current = newHeard(MIC_STEP_MS * tempoRef.current);
     maxPosRef.current = 0;
     discardRecorder();
-    const start = loopRange ? loopRange[0] : 0;
+    const start = loopRange ? loopRange[0] : startAt;
     seek(start);
     if (playing) startRecorder();
   };
@@ -607,22 +654,23 @@ function Studio({
     setPlaying(false);
     const samples = samplesRef.current;
     const voiced = samples.filter((s) => s.hz != null).length;
-    if (voiced < 8) {
+    if (voiced < MIN_VOICED) {
       discardRecorder();
       setNotice(
         mic.error
-          ? t("noMicScore")
+          ? t(preparing ? "noMicRecord" : "noMicScore")
           : auto
             ? t("heardNothingEnd")
             : t("heardNothingYet"),
       );
-      if (auto) seek(loopRange ? loopRange[0] : 0);
+      if (auto) seek(loopRange ? loopRange[0] : startAt);
       return;
     }
     setFinishing(true);
     setNotice(null);
     if (recorderRef.current?.state === "recording") recorderRef.current.pause();
-    const durationMs = Math.round(Math.min(duration, maxPosRef.current));
+    // An intro skipped before the karaoke (startAt) is no part of the take's length.
+    const durationMs = Math.round(Math.min(duration, maxPosRef.current) - Math.min(startAt, samples[0]?.tMs ?? 0));
     let take;
     try {
       // Samples are on the song timeline (ms from song start, tempo already undone by the player).
@@ -663,6 +711,13 @@ function Studio({
   };
   useEffect(() => {
     finishRef.current = (auto) => void finish(auto);
+    silencedRef.current = pause;
+  });
+
+  // The karaoke got ready before anything was sung: the full studio takes over by itself, even if the words
+  // were running, as there is nothing to lose. With singing in it, the take stays until the banner is tapped.
+  useEffect(() => {
+    if (preparing?.onReady && !waiting && !finishing && samplesRef.current.filter((s) => s.hz != null).length < MIN_VOICED) preparing.onReady();
   });
 
   // Space toggles play; cleanup on unmount.
@@ -698,7 +753,8 @@ function Studio({
   const countdown = waitMs > 0 ? Math.ceil(waitMs / 1000 / tempo) : null;
   const choices = choicesFor(song);
   const shifted = transpose !== 0 || tempo !== 1;
-  const keyName = transposeKey(song.key, transpose);
+  // The key isn't known before the karaoke is made.
+  const keyName = preparing ? "–" : transposeKey(song.key, transpose);
   const bandNote =
     !bandTrouble || bandStatus === "none" || bandStatus === "ready"
       ? null
@@ -711,7 +767,7 @@ function Studio({
         : `${t(transpose !== 0 && tempo !== 1 ? "bandFailedKeySpeed" : transpose !== 0 ? "bandFailedKey" : tempo !== 1 ? "bandFailedSpeed" : "bandFailed")} ${
             transpose === 0 ? t("synthInstead") : keyName ? t("synthInsteadKey", { key: keyName }) : t("synthInsteadNewKey")
           }`;
-  const version = isCatalog(song) && !song.isDuet ? singVersions(song).find((v) => v.transpose === transpose)?.label : undefined;
+  const version = preparing ? preparing.version : isCatalog(song) && !song.isDuet ? singVersions(song).find((v) => v.transpose === transpose)?.label : undefined;
   const subtitle = [songSubtitle(song), version, loopLine && ts("looping")].filter(Boolean).join(" · ");
   // The photo behind the lyrics, dimmed: the stage is always dark.
   const background = backgroundOf(song);
@@ -738,6 +794,15 @@ function Studio({
           )}
         </div>
 
+        {/* Outside the one-message slot below: a message left from this take must not hide it. */}
+        {preparing?.onReady && (
+          <div role="status" className={cx("flex items-center justify-between gap-3 rounded-[24px] bg-accent/10 py-2 pr-2 pl-4 text-sm font-semibold", MESSAGE)}>
+            <span>{t("karaokeReady")}</span>
+            <Button size="sm" className="shrink-0" onClick={preparing.onReady}>
+              {t("useKaraoke")}
+            </Button>
+          </div>
+        )}
         {/* One message at a time, the most pressing first, so they can't push the lyrics off a small screen. */}
         {notice ? (
           <Notice tone="warn" className={MESSAGE}>
@@ -745,8 +810,15 @@ function Studio({
           </Notice>
         ) : mic.error ? (
           <Notice tone="error" className={MESSAGE}>
-            {mic.error} {t("micCantScore")}
+            {mic.error} {t(preparing ? "micCantRecord" : "micCantScore")}
           </Notice>
+        ) : preparing ? (
+          preparing.status && !preparing.onReady ? (
+            <div className="mb-3 flex shrink-0 items-center gap-2.5 text-[13px] text-muted max-lg:[@media(max-height:719px)]:mb-2 sm:text-sm">
+              <Loader2 className="size-4 shrink-0 animate-spin text-accent" />
+              <span className="flex-1">{preparing.status}</span>
+            </div>
+          ) : null
         ) : bandNote && !bandNoteClosed ? (
           <Notice tone="warn" className={MESSAGE}>
             <div className="flex items-start">
@@ -770,7 +842,7 @@ function Studio({
 
         {/* The stage is always dark: <canvas> draws with fixed colours */}
         <Card data-theme="dark" className="relative mb-3 flex min-h-62 flex-col overflow-hidden">
-          <div className="relative h-52 min-h-28 shrink-[100] border-b border-line sm:h-56">
+          <div className="relative h-52 min-h-28 shrink-[100] border-b border-line sm:h-56 lg:[@media(max-height:759px)]:h-40">
             <canvas ref={canvasRef} className="absolute inset-0 block size-full" aria-label={t("laneLabel")} role="img" />
             <div className="pointer-events-none absolute top-2.5 right-2.5 flex items-center gap-1.5 rounded-full bg-bg/80 px-3 py-1.5 text-sm font-semibold tabular-nums" style={{ color: liveColor }}>
               {mic.listening ? <Mic className="size-3.5" /> : <MicOff className="size-3.5 text-faint" />}
@@ -794,6 +866,7 @@ function Studio({
                 ) : null}
               </div>
             </div>
+            {preparing?.panel}
           </div>
           <div className="relative isolate">
             {background && (
@@ -803,6 +876,11 @@ function Studio({
                 <div className="absolute inset-0 bg-black/65" />
               </div>
             )}
+          {preparing?.findingWords ? (
+            <div role="status" className={cx("flex items-center justify-center gap-2 px-6 text-muted", LYRICS_HEIGHT)}>
+              <Loader2 className="size-4 animate-spin" /> {t("findingLyrics")}
+            </div>
+          ) : (
           <StudioLyrics
             song={song}
             choice={choice}
@@ -810,14 +888,16 @@ function Studio({
             clock={lyricTime}
             activeIdx={activeIdx}
             countdown={countdown}
+            from={startAt}
             loopLineId={loopLineId}
             onSeek={(l: LyricLine) => seek(Math.max(0, l.startMs + lyricShift - LEAD_IN_MS))}
             fixLineId={fixLine?.id ?? null}
             heard={mic.listening ? heardRef : undefined}
             // Only a recording can show the lines are off: the synth plays their own times.
             onFix={hasAudio && !finishing ? openFix : undefined}
-            className="h-[clamp(11.5rem,calc(100dvh-40.5rem),30rem)] min-h-33 lg:h-[clamp(12rem,calc(100dvh-36.5rem),34rem)]"
+            className={LYRICS_HEIGHT}
           />
+          )}
           </div>
           {fixLine && hasAudio && (
             <LineFixBar
@@ -839,8 +919,8 @@ function Studio({
             <div role="status" className="absolute inset-0 z-30 grid place-items-center bg-bg/85 text-center">
               <div>
                 <Loader2 className="mx-auto mb-3 size-7 animate-spin text-accent" />
-                <p className="text-lg font-semibold">{t("scoring")}</p>
-                <p className="mt-1 text-sm text-muted">{t("scoringSub")}</p>
+                <p className="text-lg font-semibold">{t(preparing ? "saving" : "scoring")}</p>
+                {!preparing && <p className="mt-1 text-sm text-muted">{t("scoringSub")}</p>}
               </div>
             </div>
           )}
@@ -848,6 +928,20 @@ function Studio({
       </div>
 
       <div className="flex flex-col gap-3">
+        {/* Before the settings, so that on wide screens Play is in view without scrolling; phones pin it to the bottom. */}
+        <StudioTransport
+          pos={pos}
+          duration={duration}
+          loop={loopRange}
+          playing={playing}
+          busy={waiting || mic.status === "starting" || !!preparing?.findingWords}
+          disabled={finishing || !!preparing?.stopped}
+          playRef={playRef}
+          onSeek={seek}
+          onRestart={restart}
+          onPlay={() => (playing ? pause() : void play())}
+          onFinish={() => void finish(false)}
+        />
         <StudioControls
           keyName={keyName}
           transpose={transpose}
@@ -876,19 +970,7 @@ function Studio({
           onLyricsOffset={hasAudio ? (ms) => localPrefs.setLyricsOffset(song.id, ms) : undefined}
           phonesDelay={headphonesDelayMs}
           onPhonesDelay={localPrefs.setHeadphonesDelay}
-        />
-        <StudioTransport
-          pos={pos}
-          duration={duration}
-          loop={loopRange}
-          playing={playing}
-          busy={waiting || mic.status === "starting"}
-          disabled={finishing}
-          playRef={playRef}
-          onSeek={seek}
-          onRestart={restart}
-          onPlay={() => (playing ? pause() : void play())}
-          onFinish={() => void finish(false)}
+          pending={!!preparing}
         />
       </div>
     </div>

@@ -81,6 +81,7 @@ export function CreateHero({ idea, onIdea, onStart }: { idea: string; onIdea: (i
         </div>
         <button
           type="submit"
+          data-hover-music
           className="mt-[11px] inline-flex h-[46px] items-center gap-2 rounded-full bg-[linear-gradient(105deg,#e0407e_0%,#ff4d5e_38%,#ee5a24_100%)] px-11 text-[15px] font-bold text-white shadow-[0_8px_32px_-8px_rgba(255,86,50,0.65)] transition-[filter] hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
         >
           <NoteSpark />

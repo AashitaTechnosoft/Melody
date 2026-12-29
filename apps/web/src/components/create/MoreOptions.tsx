@@ -35,13 +35,14 @@ export function MoreOptions({ form, onChange }: { form: CreateForm; onChange: (p
   const toggle = (i: Instrument) => onChange({ instruments: picked.includes(i) ? picked.filter((x) => x !== i) : full ? picked : [...picked, i] });
 
   return (
-    <details className="group border-t border-line pt-2">
+    // Its own group name: it sits inside Advanced, which is a group too and is open whenever this is seen.
+    <details className="group/more border-t border-line pt-2">
       <summary className="-mx-2 flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 rounded-2xl px-2 hover:bg-fg/[0.04] [&::-webkit-details-marker]:hidden">
         <span className="min-w-0">
           <span className="block text-[15px] font-semibold">{t("moreOptions")}</span>
-          <span className="block truncate text-[13px] text-muted">{summary(form)}</span>
+          <span className="line-clamp-2 text-[13px] break-words text-muted">{summary(form)}</span>
         </span>
-        <ChevronDown className="size-5 shrink-0 text-muted transition-transform duration-200 group-open:rotate-180" aria-hidden />
+        <ChevronDown className="size-5 shrink-0 text-muted transition-transform duration-200 group-open/more:rotate-180" aria-hidden />
       </summary>
       <div className="space-y-8 pt-5 pb-1">
         <Field label={t("rhythm")} hint={form.rhythm !== "auto" ? RHYTHM_LABEL[form.rhythm].beat : isGhazal(form.genre) ? t("autoGhazal") : t("autoStyle")}>

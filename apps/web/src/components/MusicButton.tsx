@@ -8,7 +8,7 @@ const GLYPHS = ["♪", "♫", "♩", "♬"];
 const COLORS = ["var(--sm-accent)", "var(--sm-accent2)", "#f59e0b", "#e0407e", "#ee5a24"];
 
 /** The front edge of a wave of colour: a sound wave running down it, four periods tall so it can roll. */
-const EDGE = `M0 0H9${[0, 20, 40, 60].map((y) => `C17 ${y + 3} 17 ${y + 7} 9 ${y + 10}S1 ${y + 17} 9 ${y + 20}`).join("")}H0Z`;
+export const EDGE = `M0 0H9${[0, 20, 40, 60].map((y) => `C17 ${y + 3} 17 ${y + 7} 9 ${y + 10}S1 ${y + 17} 9 ${y + 20}`).join("")}H0Z`;
 
 /** A note leaving the button: where it starts (% across) and how it flies. */
 type Note = { id: number; x: number; glyph: string; color: string; size: number; dx: number; dy: number; turn: number; wait: number };

@@ -3,6 +3,7 @@ import { Inter } from "next/font/google";
 import { themeScript } from "@/lib/theme";
 import { installCaptureScript } from "@/lib/installScript";
 import { PwaSetup } from "@/components/pwa/PwaSetup";
+import { ClickMusic } from "@/components/ClickMusic";
 import { SignInPopup } from "@/components/auth/SignInPopup";
 import { LangProvider } from "@/lib/i18n";
 import { langWaitScript } from "@/lib/words";
@@ -29,20 +30,20 @@ export const metadata: Metadata = {
 
 // Keep in sync with --sm-bg in globals.css and applyTheme() in ThemeToggle.tsx.
 export const viewport: Viewport = {
-  themeColor: "#000000",
-  colorScheme: "light dark",
+  themeColor: "#FFFFFF",
+  colorScheme: "light",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html
       lang="hi"
-      data-theme="dark"
+      data-theme="light"
       suppressHydrationWarning
       className={`${body.variable} h-full antialiased`}
     >
       <head>
-        {/* Applies a saved dark/light choice before first paint; dark is the default. */}
+        {/* Applies a saved dark/light choice before first paint; light is the default. */}
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
         {/* Keeps Chrome's install offer, which can come before the page is ready to show a button for it. */}
         <script dangerouslySetInnerHTML={{ __html: installCaptureScript }} />
@@ -54,6 +55,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           {children}
           <SignInPopup />
           <PwaSetup />
+          <ClickMusic />
         </LangProvider>
       </body>
     </html>

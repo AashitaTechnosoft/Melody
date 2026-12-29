@@ -393,7 +393,11 @@ export class SongPlayer {
     play(stems.instrumental, 0.8);
     const own = guideOwn ? 0.25 : 0;
     const partner = 0.9;
-    if (this.song.source === "catalog" && (choice === "male" || choice === "female")) {
+    // Only a duet has a partner to hear. On any other song the singer is silent all through, between lines too.
+    if (!this.song.isDuet) {
+      play(stems.male, own);
+      play(stems.female, own);
+    } else if (this.song.source === "catalog" && (choice === "male" || choice === "female")) {
       // One vocal with both singers on it (older imports: cut by part, so both play): guide level
       // during the user's lines, full elsewhere.
       const offset = this.opts.lyricsOffsetMs ?? 0;

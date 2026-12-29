@@ -160,7 +160,11 @@ export function HomeCreate() {
     } else if (!song.filled) {
       setNudged(true);
       document.getElementById(BOX_ID)?.focus();
-    } else void song.make();
+    } else {
+      // Not for the next, empty box.
+      setNudged(false);
+      void song.make();
+    }
   }
 
   if (song.making)
@@ -271,6 +275,7 @@ export function HomeCreate() {
 
       <button
         type="submit"
+        data-hover-music
         form={FORM_ID}
         disabled={dictating || box.photos?.busy || (isMusic && (outOfCredits || !!song.hint || (song.form.ownVoice && accountLoading)))}
         className="rang-start mt-3 inline-flex h-[46px] items-center gap-2 rounded-full px-11 text-[15px] font-bold text-white transition-[filter] hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-50"

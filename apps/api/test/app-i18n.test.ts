@@ -9,7 +9,7 @@ import { appI18nRoutes, appI18nSettingName, openAiAppTranslator } from '../src/a
 import { MemoryRepo } from '../src/repo.ts';
 import type { AppTranslator } from '../src/app-i18n.ts';
 import type { StoryTranslator } from '../src/story-i18n.ts';
-import { APP_AREA_NAMES, APP_AREAS, builtinAppStrings, mockSongs, STORY_LANGS, STORY_STRING_KEYS, STORY_STRINGS } from '../src/shared.ts';
+import { APP_AREA_NAMES, APP_AREAS, APP_TRANSLATION_VERSION, builtinAppStrings, mockSongs, STORY_LANGS, STORY_STRING_KEYS, STORY_STRINGS } from '../src/shared.ts';
 import type { AppArea, StoryLang, StoryStrings } from '../src/shared.ts';
 import { mockAudioUrls } from '../src/music/mock.ts';
 import { BASE, makeApp, sleep } from './helpers.ts';
@@ -186,7 +186,7 @@ test('i18n app: while the new prompt translates, the previous prompt\'s translat
   const translate: AppTranslator = () => new Promise(() => {});
   const { repo, get } = routes(translate, 10);
   const old = { ...fakeArea('old', 'signin') };
-  await repo.initSetting(appI18nSettingName('signin', 'ta', 1), old);
+  await repo.initSetting(appI18nSettingName('signin', 'ta', APP_TRANSLATION_VERSION - 1), old);
   const r = await get('ta');
   assert.equal(r.status, 200);
   assert.equal(r.json.areas.signin.title, 'old:Sign in to Melody');

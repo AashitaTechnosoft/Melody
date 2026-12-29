@@ -5,7 +5,7 @@
  * a stale copy of the app or of someone's songs is worse than an offline page. Served with
  * Cache-Control: no-cache (next.config.ts), so a new version is picked up on the next visit.
  */
-const CACHE = "songmate-offline-v1";
+const CACHE = "songmate-offline-v2"; // raise it when offline.html changes, or browsers keep the old copy
 const OFFLINE_URL = "/offline.html";
 const PRECACHE = [OFFLINE_URL, "/icons/icon-192.png"];
 

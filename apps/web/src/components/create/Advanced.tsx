@@ -16,7 +16,7 @@ export function Advanced({ chosen, children }: { chosen: (string | false | undef
         <SlidersHorizontal className="size-4 shrink-0 text-accent" aria-hidden />
         <span className="min-w-0 flex-1">
           <span className="block text-[15px] font-semibold">{t("moreOptions")}</span>
-          <span className="block truncate text-[13px] text-muted">{chosen.filter(Boolean).join(" · ")}</span>
+          <span className="line-clamp-2 text-[13px] break-words text-muted">{chosen.filter(Boolean).join(" · ")}</span>
         </span>
         <ChevronDown className="size-5 shrink-0 text-muted transition-transform duration-200 group-open:rotate-180" aria-hidden />
       </summary>

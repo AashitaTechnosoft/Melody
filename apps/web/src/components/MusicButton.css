@@ -182,3 +182,82 @@
     animation: none;
   }
 }
+
+/* The click play of every other button (ClickMusic.tsx). */
+[data-mclick] {
+  isolation: isolate;
+  overflow: hidden !important;
+  color: #fff !important;
+}
+/* Behind the button's words and icons, above its own background. */
+[data-mclick] > .mclick-tide {
+  --wave-a: #5856d6;
+  --wave-b: #e0407e;
+  --wave-c: #ee5a24;
+  position: absolute !important;
+  inset: 0 -18px !important;
+  z-index: -1;
+  display: flex !important;
+  direction: ltr;
+  margin: 0 !important;
+  pointer-events: none;
+  animation: mclick-wash 0.9s cubic-bezier(0.45, 0.05, 0.35, 1) both;
+}
+[data-mclick] > .mclick-soft {
+  --wave-a: #e0407e;
+  --wave-b: #ff4d5e;
+}
+.mclick-burst {
+  position: fixed;
+  z-index: 100;
+  pointer-events: none;
+}
+.mclick-ring {
+  position: absolute;
+  inset: 0;
+  border: 2px solid #e0407e;
+  animation: mbtn-ring 0.75s ease-out both;
+}
+/* Under the mouse the wave slides in and stays; on leaving it slides out. */
+[data-mclick] > .mclick-hold {
+  animation: mclick-in 0.45s cubic-bezier(0.22, 0.9, 0.24, 1) both;
+}
+[data-mclick] > .mclick-hold.mclick-out {
+  animation: mclick-away 0.4s ease-in both;
+}
+[data-mclick] .rang-dot {
+  background: #fff !important;
+}
+[data-mhover] {
+  translate: 0 -2px;
+  box-shadow: 0 14px 28px -12px rgb(224 64 126 / 0.75) !important;
+  transition: translate 0.28s cubic-bezier(0.3, 1.7, 0.5, 1), box-shadow 0.3s ease;
+}
+@keyframes mclick-in {
+  from {
+    transform: translateX(var(--from));
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+@keyframes mclick-away {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(var(--from));
+  }
+}
+@keyframes mclick-wash {
+  0% {
+    transform: translateX(var(--from));
+  }
+  45%,
+  60% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(calc(var(--from) * -1));
+  }
+}

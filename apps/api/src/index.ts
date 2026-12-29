@@ -19,8 +19,7 @@ import { JobRunner } from './jobs.ts';
 import { PushNotifier } from './push.ts';
 import { LiveAi, OffAi } from './ai/service.ts';
 import { openAiCaller } from './ai/openai.ts';
-import { openAiStoryTranslator } from './story-i18n.ts';
-import { openAiAppTranslator } from './app-i18n.ts';
+import { packAppTranslator, packStoryTranslator } from './i18n-packs/index.ts';
 import { openAiTranscriber } from './ai/transcribe.ts';
 import { openAiPainter } from './photos/pictures.ts';
 import { MockMusicProvider, mockAudioUrls } from './music/mock.ts';
@@ -265,13 +264,11 @@ const app = createApp({
   mailer,
   social,
   sms,
-  // The landing page in other languages: always OpenAI, whichever provider writes lyrics.
-  storyTranslate: config.aiMode === 'live' && config.openAiApiKey ? openAiStoryTranslator(openAiCaller({ apiKey: config.openAiApiKey, model: config.openAiModel })) : undefined,
-  // Translated ahead of the first visitor only when a database keeps the words: in memory, every restart
-  // (under `tsx watch`, every saved file) would pay for all of them again, hundreds of AI calls each time.
+  // The languages besides Hindi and English come from the packs in the code (i18n-packs), never from an AI.
+  // With a database, a copy of every language is put in it at start.
+  storyTranslate: packStoryTranslator,
   storyWarm: Boolean(config.databaseUrl),
-  // The rest of the app's words, the same way.
-  appTranslate: config.aiMode === 'live' && config.openAiApiKey ? openAiAppTranslator(openAiCaller({ apiKey: config.openAiApiKey, model: config.openAiModel })) : undefined,
+  appTranslate: packAppTranslator,
   appWarm: Boolean(config.databaseUrl),
   // Same protections as the serverless app. X-Real-IP comes from the proxy (nginx overwrites it), and the
   // server must listen only where that proxy can reach it.

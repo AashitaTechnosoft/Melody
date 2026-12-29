@@ -168,6 +168,14 @@
   text-wrap: balance;
   overflow-wrap: anywhere;
 }
+/* Tamil, Malayalam and Kannada letters are wide: their one-word names shrink to fit a third of a phone. */
+@media (max-width: 639px) {
+  .kstaff-name:lang(ta),
+  .kstaff-name:lang(ml),
+  .kstaff-name:lang(kn) {
+    font-size: min(13px, 3.3vw);
+  }
+}
 
 /* Not chosen: the pointer shows the note in its own colour, with a small hop. */
 .kstaff-note:hover .kstaff-name {

@@ -67,6 +67,7 @@ export function StudioControls({
   onLyricsOffset,
   phonesDelay,
   onPhonesDelay,
+  pending,
 }: {
   keyName: string;
   transpose: number;
@@ -93,6 +94,8 @@ export function StudioControls({
   /** This device's headphones delay, in ms. */
   phonesDelay: number;
   onPhonesDelay: (ms: number) => void;
+  /** The song's music isn't made yet: what needs it is shown, but off. */
+  pending?: boolean;
 }) {
   const t = useT("singStudio");
   const step = (d: number) => Math.round((tempo + d) * 100) / 100;
@@ -108,8 +111,8 @@ export function StudioControls({
           sub={transpose === 0 ? t("original") : t("keyShift", { shift: `${transpose > 0 ? "+" : "−"}${Math.abs(transpose)}` })}
           minus={t("lowerKey")}
           plus={t("higherKey")}
-          onMinus={transpose > -MAX_SHIFT ? () => onTranspose(transpose - 1) : undefined}
-          onPlus={transpose < MAX_SHIFT ? () => onTranspose(transpose + 1) : undefined}
+          onMinus={!pending && transpose > -MAX_SHIFT ? () => onTranspose(transpose - 1) : undefined}
+          onPlus={!pending && transpose < MAX_SHIFT ? () => onTranspose(transpose + 1) : undefined}
         />
         <Stepper
           label={t("tempo")}
@@ -120,20 +123,20 @@ export function StudioControls({
           onMinus={tempo > 0.751 ? () => onTempo(Math.max(0.75, step(-0.05))) : undefined}
           onPlus={tempo < 1.249 ? () => onTempo(Math.min(1.25, step(0.05))) : undefined}
         />
-        <ToggleTile icon={guide ? <Volume2 className="size-5 shrink-0" /> : <VolumeX className="size-5 shrink-0 text-muted" />} label={t("guide")} sub={guide ? t("on") : t("off")} active={guide} onClick={onGuide} />
+        <ToggleTile icon={guide ? <Volume2 className="size-5 shrink-0" /> : <VolumeX className="size-5 shrink-0 text-muted" />} label={t("guide")} sub={guide ? t("on") : t("off")} active={guide} onClick={onGuide} disabled={pending} />
         <ToggleTile icon={<Repeat className={cx("size-5 shrink-0", !looping && "text-muted")} />} label={t("loopLine")} sub={looping ? t("on") : t("off")} active={looping} onClick={() => onLoop?.()} disabled={!onLoop} />
       </div>
       {/* When the words and the singing don't line up: this song's lyrics, or this device's headphones. */}
-      <div className={cx("grid gap-px border-t border-line bg-line", onLyricsOffset ? "grid-cols-2" : "grid-cols-1")}>
-        {onLyricsOffset && (
+      <div className={cx("grid gap-px border-t border-line bg-line", onLyricsOffset || pending ? "grid-cols-2" : "grid-cols-1")}>
+        {(onLyricsOffset || pending) && (
           <Stepper
             label={t("lyricsTiming")}
             value={lyricsOffset === 0 ? t("onTime") : seconds(lyricsOffset)}
             sub={lyricsOffset > 0 ? t("lyricsLaterSub") : lyricsOffset < 0 ? t("lyricsEarlierSub") : t("lyricsSub")}
             minus={t("lyricsEarlier")}
             plus={t("lyricsLater")}
-            onMinus={lyricsOffset > -MAX_LYRICS_OFFSET_MS ? () => offsetBy(-LYRICS_OFFSET_STEP_MS) : undefined}
-            onPlus={lyricsOffset < MAX_LYRICS_OFFSET_MS ? () => offsetBy(LYRICS_OFFSET_STEP_MS) : undefined}
+            onMinus={onLyricsOffset && lyricsOffset > -MAX_LYRICS_OFFSET_MS ? () => offsetBy(-LYRICS_OFFSET_STEP_MS) : undefined}
+            onPlus={onLyricsOffset && lyricsOffset < MAX_LYRICS_OFFSET_MS ? () => offsetBy(LYRICS_OFFSET_STEP_MS) : undefined}
           />
         )}
         <Stepper
@@ -147,8 +150,8 @@ export function StudioControls({
         />
       </div>
       <div className="flex flex-wrap gap-x-6 border-t border-line px-4 [&>button]:min-h-12">
-        <Toggle checked={click} onChange={onClick} label={t("metronome")} />
-        {onRealBand && <Toggle checked={realBand} onChange={onRealBand} label={t("realBand")} />}
+        <Toggle checked={click} onChange={onClick} label={t("metronome")} disabled={pending} />
+        {(onRealBand || pending) && <Toggle checked={realBand} onChange={(v) => onRealBand?.(v)} label={t("realBand")} disabled={pending} />}
         {/* Bluetooth sound arrives about 200 ms late; the delay above fine-tunes it. */}
         <Toggle checked={phonesDelay >= BLUETOOTH_DELAY_MS / 2} onChange={(v) => onPhonesDelay(v ? BLUETOOTH_DELAY_MS : 0)} label={t("bluetooth")} />
       </div>
@@ -222,7 +225,7 @@ export function StudioTransport({
             onClick={onPlay}
             aria-label={playing ? t("pause") : t("play")}
             disabled={disabled || busy}
-            className="grid size-16 shrink-0 place-items-center rounded-full bg-accent text-accent-ink transition-colors duration-150 hover:bg-accent/90 active:scale-[0.98] lg:size-14"
+            className={cx("grid size-16 shrink-0 place-items-center rounded-full bg-accent text-accent-ink transition-colors duration-150 hover:bg-accent/90 active:scale-[0.98] lg:size-14", disabled && "opacity-40")}
           >
             {busy ? <Loader2 className="size-7 animate-spin" /> : playing ? <Pause className="size-7 fill-current" /> : <Play className="ml-0.5 size-7 fill-current" />}
           </button>

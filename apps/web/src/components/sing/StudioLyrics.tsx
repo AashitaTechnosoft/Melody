@@ -77,6 +77,7 @@ export function StudioLyrics({
   clock,
   activeIdx,
   countdown,
+  from = 0,
   loopLineId,
   onSeek,
   fixLineId = null,
@@ -94,6 +95,8 @@ export function StudioLyrics({
   activeIdx: number;
   /** Seconds until the active line starts, when it has not yet. */
   countdown: number | null;
+  /** Where the song starts this time: the wait for the first line counts from here. */
+  from?: number;
   loopLineId: string | null;
   onSeek: (line: LyricLine) => void;
   /** The line whose timing is being fixed. */
@@ -114,7 +117,7 @@ export function StudioLyrics({
 
   // The wait before the active line: from the end of the lines before it.
   const activeLine = timed && activeIdx >= 0 ? song.lines[activeIdx] : null;
-  let gapFrom = 0;
+  let gapFrom = from;
   for (const l of song.lines.slice(0, Math.max(0, activeIdx))) if (isTimed(l)) gapFrom = Math.max(gapFrom, l.endMs);
   const waiting = activeLine != null && isTimed(activeLine) && pos < activeLine.startMs;
   const gap = waiting ? activeLine.startMs - gapFrom : 0;

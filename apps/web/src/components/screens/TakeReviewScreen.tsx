@@ -101,7 +101,8 @@ function Review({ take, song }: { take: Take; song: Song }) {
     const line = lineById.get(lid);
     return line?.notes.length ? [{ line, ls: lines.find((x) => x.lineId === lid) }] : [];
   });
-  const [title, sub] = scored ? [headline(t, score.overall), null] : [t("noScore"), score ? t("noLines") : t("notScored")];
+  // A take sung with the original video, before the karaoke was ready, has nothing to be scored against.
+  const [title, sub] = scored ? [headline(t, score.overall), null] : [t("noScore"), score ? t("noLines") : t(song.status === "ready" ? "notScored" : "notReady")];
 
   return (
     <div className="animate-fade-up">
