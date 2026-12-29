@@ -8,7 +8,7 @@
 import { useSyncExternalStore, type MouseEvent } from "react";
 import { accountToken } from "@/lib/api";
 
-/** `create` is the short popup of the front page: Google, Apple and phone, with email one tap away. */
+/** `create` is the short popup of the front page: Google, with email or passkey one tap away. */
 export type SignInLook = "full" | "create";
 
 /** Null: closed. Else where to go once signed in, and which popup. */

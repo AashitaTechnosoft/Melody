@@ -10,6 +10,7 @@ import { afterTake, cacheSong, keys, useMe } from "@/lib/data";
 import { invalidate, peekQuery, setQueryData } from "@/lib/query";
 import { localPrefs, useLocalPrefs } from "@/lib/store";
 import { recordings } from "@/lib/recordings";
+import { recordParts, type TakeParts } from "@/lib/audio/takeMix";
 import { SongPlayer, type StemsStatus } from "@/lib/audio/synth";
 import { useMicPitch } from "@/lib/audio/useMicPitch";
 import type { PitchFrame } from "@/lib/audio/mic";
@@ -174,6 +175,8 @@ function Studio({
   const playRef = useRef<HTMLButtonElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  /** The same take with the voice and the music apart, for mixing it again after. */
+  const partsRef = useRef<Promise<TakeParts | null> | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const finishRef = useRef<(auto: boolean) => void>(() => {});
 
@@ -378,7 +381,11 @@ function Studio({
       return;
     }
     try {
-      const rec = new MediaRecorder(stream, { audioBitsPerSecond: 64_000 });
+      // The take is the voice together with the music it was sung to; the bare mic if they can't be mixed.
+      const mix = playerRef.current?.recordingMix(stream, syncRef.current.headphonesDelayMs) ?? null;
+      const rec = new MediaRecorder(mix?.stream ?? stream, { audioBitsPerSecond: 64_000 });
+      partsRef.current = mix ? recordParts(rec, stream, mix.music, mix.delaySec) : null;
+      if (mix) rec.addEventListener("stop", mix.close, { once: true });
       chunksRef.current = [];
       rec.ondataavailable = (e) => e.data.size && chunksRef.current.push(e.data);
       rec.start(1000);
@@ -691,6 +698,8 @@ function Studio({
     const url = await stopRecorder();
     if (url) {
       recordings.set(take.id, url);
+      const takeId = take.id;
+      void partsRef.current?.then((parts) => parts && recordings.setParts(takeId, parts));
       void recordings.upload(take.id).then((t) => t && afterTake(t));
     }
     mic.stop();

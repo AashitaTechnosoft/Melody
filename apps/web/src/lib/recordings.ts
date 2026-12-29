@@ -2,6 +2,7 @@
 
 import type { Take } from "@songmate/shared";
 import { api } from "./api";
+import type { TakeParts } from "./audio/takeMix";
 
 /**
  * Recorded takes (MediaRecorder). The blob URL plays back instantly in this tab; `upload`
@@ -12,6 +13,8 @@ import { api } from "./api";
 export type UploadState = "uploading" | "done" | "failed";
 
 const urls = new Map<string, string>();
+/** The voice and the music of a take sung in this tab, apart. */
+const apart = new Map<string, TakeParts>();
 const uploads = new Map<string, UploadState>();
 const listeners = new Set<() => void>();
 const emit = () => {
@@ -26,6 +29,11 @@ export const recordings = {
   get: (takeId: string) => urls.get(takeId),
   set: (takeId: string, url: string) => {
     urls.set(takeId, url);
+    emit();
+  },
+  parts: (takeId: string) => apart.get(takeId),
+  setParts: (takeId: string, parts: TakeParts) => {
+    apart.set(takeId, parts);
     emit();
   },
   uploadState: (takeId: string): UploadState | undefined => uploads.get(takeId),
@@ -54,6 +62,7 @@ export const recordings = {
   clear() {
     for (const u of urls.values()) URL.revokeObjectURL(u);
     urls.clear();
+    apart.clear();
     uploads.clear();
     emit();
   },

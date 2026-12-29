@@ -164,6 +164,12 @@ export interface LrcLibOptions {
 
 export const LRCLIB_USER_AGENT = 'SongMate/0.1 (private test)';
 
+/** What romanised lyrics are worth against ones in another script: as much as 15 s of length. */
+const ROMAN_BONUS = 0.25;
+
+/** Whether most of the letters are Latin. */
+const latinLetters = (text: string) => (text.match(/[A-Za-z]/g)?.length ?? 0) > 0.5 * text.replace(/[^\p{L}]/gu, '').length;
+
 export class LrcLib implements LyricsSource {
   private baseUrl: string;
   private fetch: Fetch;
@@ -236,7 +242,9 @@ export class LrcLib implements LyricsSource {
         const parsed = parseLrc(r.syncedLyrics);
         const good = parsed.entries.filter((e) => e.text).length;
         if (good < 4) return;
-        const score = base - parsed.malformed / Math.max(1, good);
+        // Romanised words are what the app shows, so they come before the same song in another script.
+        const roman = latinLetters(parsed.entries.map((e) => e.text).join('')) ? ROMAN_BONUS : 0;
+        const score = base + roman - parsed.malformed / Math.max(1, good);
         found.push({ id: r.id, trackName: r.trackName, artistName: r.artistName ?? '', durationMs: Math.round((r.duration ?? 0) * 1000), synced: r.syncedLyrics, score });
       },
       () => found.filter((c) => c.score > 1).length >= 3,

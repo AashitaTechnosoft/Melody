@@ -13,9 +13,10 @@ echo "== npm ci"
 npm ci --no-audit --no-fund --loglevel=error
 
 echo "== build website"
-# Only the public API address goes into the browser bundle, never the env file's secrets.
+# Only the public API address goes into the browser bundle, never the env file's secrets. It must not be
+# empty: the website would take its /api for the sample one and hide song search and the own-voice card.
 API_URL=$(grep -E '^NEXT_PUBLIC_API_URL=' "$ENV_FILE" | cut -d= -f2- || true)
-NEXT_PUBLIC_API_URL="$API_URL" NEXT_TELEMETRY_DISABLED=1 npm run build -w web
+NEXT_PUBLIC_API_URL="${API_URL:-https://melody.aashita.ai}" NEXT_TELEMETRY_DISABLED=1 npm run build -w web
 chown -R s-melody:s-melody "$REL/apps/web/.next"
 
 echo "== tools"

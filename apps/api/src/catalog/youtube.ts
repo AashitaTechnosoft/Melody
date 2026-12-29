@@ -150,6 +150,12 @@ export function hitFromEntry(e: YtEntry): CatalogHit | undefined {
   };
 }
 
+/**
+ * Longer videos are usually film clips or full-video uploads, with dialogue and repeats the lyrics'
+ * times don't have, so search lists them after the song-length ones.
+ */
+export const LONG_VIDEO_MS = 390_000;
+
 /** Biases a search to songs: adds "song" unless the query already says song/lyrics/audio. */
 export function searchQuery(q: string): string {
   const t = q.trim().replace(/\s+/g, ' ');
@@ -230,7 +236,8 @@ export class YtDlp {
       const hit = hitFromEntry(e);
       if (hit && !hits.some((h) => h.videoId === hit.videoId)) hits.push(hit);
     }
-    return hits.slice(0, 10);
+    // A stable sort: otherwise YouTube's order.
+    return hits.slice(0, 10).sort((a, b) => Number(a.durationMs > LONG_VIDEO_MS) - Number(b.durationMs > LONG_VIDEO_MS));
   }
 
   /** Title, duration and uploader of one video (no download). */

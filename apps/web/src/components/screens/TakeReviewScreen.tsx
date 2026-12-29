@@ -2,14 +2,15 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
-import { ChevronLeft, Mic, Repeat } from "lucide-react";
+import { ChevronLeft, Mic, Repeat, Share2 } from "lucide-react";
 import { formatMs, type LineScore, type SectionKind, type SingChoice, type Song, type Take } from "@songmate/shared";
 import { isApiError } from "@/lib/api";
 import { useSongQuery, useTake } from "@/lib/data";
 import { ErrorState } from "@/components/ApiState";
 import { recordings } from "@/lib/recordings";
+import { MixPanel } from "@/components/sing/MixPanel";
 import { formatDate, scoreColor, singHref, songHref, songSubtitle } from "@/lib/songs";
-import { Card, EmptyState, LinkButton, PageSkeleton, PartDot, PartTag, ScoreRing, SectionTitle, StatBar } from "@/components/ui";
+import { Button, Card, EmptyState, LinkButton, PageSkeleton, PartDot, PartTag, ScoreRing, SectionTitle, StatBar } from "@/components/ui";
 import { practiseQuery, shiftInRange } from "@/components/sing/key";
 import { verdictColor } from "@/lib/theme";
 import { useT, type T } from "@/lib/i18n";
@@ -139,7 +140,7 @@ function Review({ take, song }: { take: Take; song: Song }) {
               </div>
             )}
           </Card>
-          <Recording take={take} />
+          <Recording take={take} title={song.title} />
           <LinkButton href={again} size="lg" className="w-full">
             <Mic className="size-5" /> {t("singAgain")}
           </LinkButton>
@@ -230,8 +231,33 @@ function Rows({ children }: { children: ReactNode }) {
   return <ul className="divide-y divide-line overflow-hidden rounded-[24px] bg-card">{children}</ul>;
 }
 
-function Recording({ take }: { take: Take }) {
+/** The phone's share sheet with the recording itself; where there is none, the file is downloaded. Nothing is made public. */
+async function shareRecording(url: string, title: string) {
+  const blob = await fetch(url).then((r) => {
+    if (!r.ok) throw new Error(`Audio ${r.status}`);
+    return r.blob();
+  });
+  const ext = blob.type.includes("ogg") ? "ogg" : blob.type.includes("mp4") ? "m4a" : "webm";
+  const file = new File([blob], `${title.replace(/[\\/:*?"<>|]+/g, " ").trim() || "take"}.${ext}`, { type: blob.type });
+  if (navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title });
+    } catch (err) {
+      if ((err as Error).name !== "AbortError") throw err;
+    }
+    return;
+  }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  link.download = file.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+}
+
+function Recording({ take, title }: { take: Take; title: string }) {
   const t = useT("takeReview");
+  const parts = useSyncExternalStore(recordings.subscribe, () => recordings.parts(take.id), () => undefined);
+  const [shareFailed, setShareFailed] = useState(false);
   // The recording blob only lives in this tab's memory; read it on the client only.
   const audioUrl = useSyncExternalStore(
     recordings.subscribe,
@@ -263,6 +289,7 @@ function Recording({ take }: { take: Take }) {
   const length = known && known.url === audioUrl ? known.ms : take.durationMs;
   const playable = audioUrl && broken !== audioUrl;
   return (
+    <>
     <Card className="p-4">
       <div className="flex items-baseline justify-between gap-3">
         <h2 className="text-base font-bold tracking-[-0.01em]">{t("playTake")}</h2>
@@ -289,6 +316,17 @@ function Recording({ take }: { take: Take }) {
             className="mt-3 w-full"
           />
           {uploadFailed && <p className="mt-2 text-sm text-muted">{t("notUploaded")}</p>}
+          <Button
+            variant="secondary"
+            className="mt-3 w-full"
+            onClick={() => {
+              setShareFailed(false);
+              shareRecording(audioUrl, title).catch(() => setShareFailed(true));
+            }}
+          >
+            <Share2 className="size-4" /> {t("shareTake")}
+          </Button>
+          {shareFailed && <p className="mt-2 text-sm text-danger">{t("shareFailed")}</p>}
         </>
       ) : (
         <p className="mt-1 text-sm text-muted">
@@ -296,5 +334,7 @@ function Recording({ take }: { take: Take }) {
         </p>
       )}
     </Card>
+    {parts && <MixPanel takeId={take.id} parts={parts} />}
+    </>
   );
 }

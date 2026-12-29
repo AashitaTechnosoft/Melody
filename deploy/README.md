@@ -61,8 +61,9 @@ STEM_SPLIT_API_KEY=...         # the same value as SPLIT_API_KEY on the GPU PC
 NEXT_PUBLIC_API_URL=https://melody.aashita.ai
 ```
 
-`NEXT_PUBLIC_API_URL` shows the own-voice feature on the website, so it needs a redeploy
-(`bash deploy/deploy.sh`), not only a restart.
+The website is built with `NEXT_PUBLIC_API_URL`, or with `https://melody.aashita.ai` when the env
+file has none (`release.sh`), so song search and the own-voice card always show. A change to it
+needs a redeploy (`bash deploy/deploy.sh`), not only a restart.
 
 Existing-song search (YouTube catalog songs) is on by the owner's decision (4 Dec 2026), knowing
 that downloading from YouTube breaks its terms and the songs' copyright. YouTube blocks this

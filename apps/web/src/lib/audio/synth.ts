@@ -86,6 +86,8 @@ export async function playNote(midi: number, durSec = 1.4, gain = 0.22): Promise
 export type PlaybackSource = "stems" | "synth";
 
 interface Stems {
+  /** How much the music is raised (liftFor). */
+  lift: number;
   instrumental: AudioBuffer;
   male?: AudioBuffer;
   female?: AudioBuffer;
@@ -138,6 +140,29 @@ const MAJOR_TRIADS = {
   IV: [5, 9, 12],
   vi: [-3, 0, 4],
 };
+
+/** What a take takes of the music: every player's sound also goes here, one per audio context. */
+const musicTaps = new WeakMap<BaseAudioContext, GainNode>();
+function musicTap(ctx: BaseAudioContext): GainNode {
+  let tap = musicTaps.get(ctx);
+  if (!tap) musicTaps.set(ctx, (tap = ctx.createGain()));
+  return tap;
+}
+/** The music sits under the singer in a take; a microphone without clean-up is quiet next to it. */
+export const TAKE_MUSIC_GAIN = 0.45;
+export const TAKE_VOICE_GAIN = 1.5;
+
+/** Recordings differ a lot in loudness (old film songs are far quieter): quiet music is raised to this level. */
+const MUSIC_RMS = 0.18;
+const MAX_LIFT = 2.5;
+function liftFor(music: AudioBuffer): number {
+  const data = music.getChannelData(0);
+  let sum = 0;
+  let n = 0;
+  for (let i = 0; i < data.length; i += 97, n++) sum += data[i] * data[i];
+  const rms = Math.sqrt(sum / Math.max(1, n));
+  return rms > 0 ? Math.min(MAX_LIFT, Math.max(1, MUSIC_RMS / rms)) : 1;
+}
 
 export class SongPlayer {
   private ctx: AudioContext | null = null;
@@ -228,7 +253,7 @@ export class SongPlayer {
         const ctx = await getAudioContext();
         const decode = (b?: ArrayBuffer) => (b ? ctx.decodeAudioData(b).catch(() => undefined) : Promise.resolve(undefined));
         const [i, m, f] = await Promise.all([ctx.decodeAudioData(instrumental), decode(male), decode(female)]);
-        return { instrumental: i, male: m, female: f, tempo: original ? 1 : tempo };
+        return { instrumental: i, male: m, female: f, tempo: original ? 1 : tempo, lift: liftFor(i) };
       } catch {
         if (original) this.stemsFailed = true;
         return null;
@@ -290,8 +315,16 @@ export class SongPlayer {
     const bus = ctx.createGain();
     bus.gain.value = 0.9;
     const comp = ctx.createDynamicsCompressor();
+    // A recording is already mixed: only its peaks are held. The default settings squeeze and pump it.
+    if (stems && this.stemsUsable) {
+      comp.threshold.value = -3;
+      comp.knee.value = 0;
+      comp.ratio.value = 20;
+      comp.attack.value = 0.003;
+    }
     bus.connect(comp);
     comp.connect(ctx.destination);
+    comp.connect(musicTap(ctx));
     this.bus = bus;
     const t0 = ctx.currentTime + 0.06;
     this.ctxStart = t0;
@@ -305,6 +338,44 @@ export class SongPlayer {
       this.schedule(ctx, bus, fromMs, toMs, t0);
     }
     this.playing = true;
+  }
+
+  /**
+   * The microphone and the music playing, as one stream to record a take from. The voice reaches the recorder
+   * late (out to the ears, then back in through the mic), so the music is held back by as much. `extraDelayMs`:
+   * the headphones delay the user has set. Null before the first play(); `close` when the recording ends.
+   */
+  recordingMix(mic: MediaStream, extraDelayMs = 0): { stream: MediaStream; music: MediaStream; delaySec: number; close: () => void } | null {
+    const ctx = this.ctx;
+    if (!ctx?.createMediaStreamDestination) return null;
+    const out = ctx.createMediaStreamDestination();
+    const voice = ctx.createMediaStreamSource(mic);
+    const voiceGain = ctx.createGain();
+    voiceGain.gain.value = TAKE_VOICE_GAIN;
+    voice.connect(voiceGain).connect(out);
+    const micDelaySec = (mic.getAudioTracks()[0]?.getSettings() as { latency?: number } | undefined)?.latency ?? 0;
+    const delay = ctx.createDelay(2);
+    delay.delayTime.value = Math.min(2, outputDelaySec(ctx) + micDelaySec + extraDelayMs / 1000);
+    const music = ctx.createGain();
+    music.gain.value = TAKE_MUSIC_GAIN;
+    const tap = musicTap(ctx);
+    tap.connect(delay);
+    delay.connect(music).connect(out);
+    // The music on its own, so the take can be mixed again afterwards.
+    const alone = ctx.createMediaStreamDestination();
+    tap.connect(alone);
+    return {
+      stream: out.stream,
+      music: alone.stream,
+      delaySec: delay.delayTime.value,
+      close: () => {
+        tap.disconnect(delay);
+        tap.disconnect(alone);
+        delay.disconnect();
+        voice.disconnect();
+        voiceGain.disconnect();
+      },
+    };
   }
 
   pause() {
@@ -390,7 +461,7 @@ export class SongPlayer {
       src.start(t0, sec(from), Math.max(0, Math.min(buf.duration - sec(from), sec(to - from))));
       this.nodes.push(src);
     };
-    play(stems.instrumental, 0.8);
+    play(stems.instrumental, 0.8 * stems.lift);
     const own = guideOwn ? 0.25 : 0;
     const partner = 0.9;
     // Only a duet has a partner to hear. On any other song the singer is silent all through, between lines too.

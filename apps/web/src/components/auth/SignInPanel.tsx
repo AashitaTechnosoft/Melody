@@ -55,7 +55,7 @@ function Or({ label }: { label: string }) {
 /**
  * Every way to sign in, and the steps after picking one. The /signin page shows it whole; the popup
  * that opens over a public page ("dialog") starts with the providers only and keeps email and passkey
- * one tap away. The front page's "create" popup is shorter still: Google, Apple and phone.
+ * one tap away. The front page's "create" popup is shorter still: Google, then email or passkey.
  */
 export function SignInPanel({
   next,
@@ -130,8 +130,8 @@ export function SignInPanel({
 
   // Apple's script has to be there before the click, or the browser may block its popup.
   useEffect(() => {
-    if (options?.apple) loadApple().catch(() => {});
-  }, [options]);
+    if (!create && options?.apple) loadApple().catch(() => {});
+  }, [create, options]);
 
   const waitMs = sent ? Math.max(0, sent.at + RESEND_AFTER_MS - now) : 0;
   const waitSec = Math.ceil(waitMs / 1000);
@@ -433,22 +433,22 @@ export function SignInPanel({
         )}
         {errorAt("google")}
       </div>
-      <div>
-        <button type="button" className={wide} disabled={!options} onClick={withApple}>
-          {spinner("apple", <AppleIcon className="size-5 shrink-0" />)}
-          {t("continueWith", { provider: "Apple" })}
-        </button>
-        {errorAt("apple")}
-      </div>
-      <div>
-        <button type="button" className={wide} disabled={!options} onClick={withPhone}>
-          <Smartphone className="size-5 shrink-0" aria-hidden />
-          {t("continueWithPhone")}
-        </button>
-        {view === "providers" && errorAt("phone")}
-      </div>
       {!create && (
         <>
+          <div>
+            <button type="button" className={wide} disabled={!options} onClick={withApple}>
+              {spinner("apple", <AppleIcon className="size-5 shrink-0" />)}
+              {t("continueWith", { provider: "Apple" })}
+            </button>
+            {errorAt("apple")}
+          </div>
+          <div>
+            <button type="button" className={wide} disabled={!options} onClick={withPhone}>
+              <Smartphone className="size-5 shrink-0" aria-hidden />
+              {t("continueWithPhone")}
+            </button>
+            {view === "providers" && errorAt("phone")}
+          </div>
           <Or label={t("or")} />
           <div>
             <div className="grid grid-cols-3 gap-2.5">

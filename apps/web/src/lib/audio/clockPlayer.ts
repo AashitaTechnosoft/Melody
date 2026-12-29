@@ -2,7 +2,7 @@ import { onSilence } from "@/lib/audio/appSounds";
 import type { PlayerOptions, SongPlayer, StemsStatus } from "@/lib/audio/synth";
 
 /** The members of SongPlayer the studio uses, so a player without music can stand in for it. */
-export type StudioPlayer = Pick<SongPlayer, "playing" | "positionMs" | "endMs" | "play" | "pause" | "seek" | "update" | "preload" | "dispose" | "setLines" | "hasStems" | "stemsStatus">;
+export type StudioPlayer = Pick<SongPlayer, "playing" | "positionMs" | "endMs" | "play" | "pause" | "seek" | "update" | "preload" | "dispose" | "setLines" | "hasStems" | "stemsStatus" | "recordingMix">;
 
 /**
  * The studio's player while a song's karaoke is being made: no music, only the song's own clock, so the words
@@ -10,6 +10,8 @@ export type StudioPlayer = Pick<SongPlayer, "playing" | "positionMs" | "endMs" |
  */
 export class ClockPlayer implements StudioPlayer {
   playing = false;
+  /** No music to put under the voice: a take now is the bare mic. */
+  readonly recordingMix = () => null;
   readonly hasStems = false;
   readonly stemsStatus: StemsStatus = "none";
   private at = 0;
