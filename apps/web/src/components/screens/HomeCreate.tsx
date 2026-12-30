@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Feather, Gift, Music } from "lucide-react";
-import { DEDICATION_INPUT_LIMITS, DEDICATION_OCCASIONS, readPersonWords, SHAYARI_LIMITS, thoughtShayariLanguage, type DedicationOccasion } from "@songmate/shared";
+import { DEDICATION_INPUT_LIMITS, DEDICATION_OCCASIONS, SHAYARI_LIMITS, thoughtShayariLanguage, type DedicationOccasion } from "@songmate/shared";
 import { SITE_WITHOUT_OWN_VOICE } from "@/components/catalog/available";
 import { IdeaInput } from "@/components/create/IdeaInput";
 import { useIdeaPhotos, type IdeaPhotoState } from "@/components/create/IdeaPhotos";
@@ -69,9 +69,8 @@ export function HomeCreate() {
   const [shayari, setShayari] = useState(EMPTY_BOX);
   const [name, setName] = useState("");
   const [details, setDetails] = useState("");
-  // Null: none picked. The chip lit is then what the words name, and birthday before any are written.
+  // Null: no chip lit. One is lit only by pressing it, and pressing it again lets it go.
   const [occasion, setOccasion] = useState<DedicationOccasion | null>(null);
-  const shownOccasion = occasion ?? (details.trim() ? (readPersonWords(details).occasion ?? "justBecause") : "birthday");
   const [dictating, setDictating] = useState(false);
   /** Start was pressed with nothing to make a song from. */
   const [nudged, setNudged] = useState(false);
@@ -150,8 +149,8 @@ export function HomeCreate() {
       router.push("/app/create/shayari");
     } else if (kind === "forSomeone") {
       if (name.trim() || details.trim() || occasion) {
-        // With words and no chip pressed the form reads the occasion itself (its AI knows more than the words listed here).
-        handToDedication({ name: name.trim(), details: details.trim(), occasion: occasion ?? (details.trim() ? null : "birthday") });
+        // With no chip pressed the form reads the occasion from the words itself.
+        handToDedication({ name: name.trim(), details: details.trim(), occasion });
         setName("");
         setDetails("");
         setOccasion(null);
@@ -204,7 +203,7 @@ export function HomeCreate() {
         <ChipLine
           key="forSomeone"
           label={tGift("occasion")}
-          items={DEDICATION_OCCASIONS.map((o) => ({ key: o, label: tGift(`occasion_${o}`), active: o === shownOccasion, onClick: () => setOccasion(o) }))}
+          items={DEDICATION_OCCASIONS.map((o) => ({ key: o, label: tGift(`occasion_${o}`), active: o === occasion, onClick: () => setOccasion((now) => (now === o ? null : o)) }))}
         />
       )}
 

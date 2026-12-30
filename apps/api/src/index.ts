@@ -55,6 +55,9 @@ try {
   // no .env: use the process environment
 }
 
+// A cost test on this PC only: AI_COST_LOG names a module outside the repo that notes what each AI call used.
+if (process.env.AI_COST_LOG) await import(process.env.AI_COST_LOG).catch((err) => console.warn('[cost-log] not loaded:', (err as Error).message));
+
 const config = loadConfig();
 setBillingEnabled(config.billingEnabled);
 

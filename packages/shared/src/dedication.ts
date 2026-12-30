@@ -1,5 +1,6 @@
 import { shayariLanguageFor, type ShayariLanguage } from './shayari.ts';
 import type { CreateSongInput, Language, Mood } from './types.ts';
+import { PHOTO_LIMITS } from './photos.ts';
 
 /** "For someone": a spoken shayari for one person, then a song for them, in one video. */
 export const DEDICATION_OCCASIONS = ['birthday', 'anniversary', 'wedding', 'farewell', 'thanks', 'achievement', 'justBecause'] as const;
@@ -150,6 +151,7 @@ export function dedicationSongInput(p: DedicationPerson, t: Tribute, photoIds: s
     language: p.language,
     isDuet: false,
     tempo: 'medium',
-    photoIds,
+    // The video takes all of them (from the dedication); a song's idea takes only a few.
+    photoIds: photoIds.slice(0, PHOTO_LIMITS.perIdea),
   };
 }
