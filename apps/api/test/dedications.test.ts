@@ -191,7 +191,7 @@ test('tribute checks the person', async () => {
   const a = await ctx.signUp('a@example.test');
   const post = (body: Record<string, unknown>) => a.call('POST', '/api/dedications/tribute', { person, ...body });
   assert.equal((await post({ person: { ...person, name: 'x'.repeat(41) } })).status, 400);
-  assert.equal((await post({ person: { ...person, details: 'short' } })).status, 400);
+  assert.equal((await post({ person: { ...person, details: 'x'.repeat(1501) } })).status, 400);
   assert.equal((await post({ person: { ...person, occasion: 'xmas' } })).status, 400);
   const many = Array.from({ length: 21 }, () => crypto.randomUUID());
   assert.equal((await post({ photoIds: many })).status, 400);
@@ -231,7 +231,9 @@ test('recite stores two parts with timed lines; 409 without a tribute and 503 wi
   assert.equal(rec.voice, 'female');
   assert.equal(rec.tributeKey, tributeKey(tribute));
   assert.equal(rec.opening.lines.length, 4);
-  assert.deepEqual(rec.opening.lines[0], { text: 'one', startMs: 600, endMs: 1600 });
+  // The opening is paced towards 35 s: with lines this short its pauses double.
+  assert.deepEqual(rec.opening.lines[0], { text: 'one', startMs: 1200, endMs: 2200 });
+  assert.equal(rec.closing.lines[0].startMs, 600);
   assert.equal(rec.closing.lines.length, 2);
   const openingKey = ctx.storage.keyForUrl(rec.opening.url)!;
   assert.match(openingKey, new RegExp(`^dedications/${a.id}/${D1}/opening-\\w+\\.wav$`));
@@ -535,6 +537,13 @@ test('pickTribute skips takes the server would refuse, and keeps the name in the
   assert.equal(pickTribute([{ ...ok, headline: long }], { count: 1, person })[0].headline, long);
   assert.equal(pickTribute([{ ...ok, headline: '   ' }], { count: 1, person })[0].headline, 'जन्मदिन मुबारक हो Archana!');
   assert.equal(pickTribute([{ ...ok, headline: '' }], { count: 1, person: { ...person, language: 'english' } })[0].headline, 'Happy Birthday, Archana!');
+});
+
+test('pickTribute trims a shayari longer than the video has time for, keeping the greeting at the end', () => {
+  const long = take(['a1', 'b2', 'c3', 'd4', 'e5', 'f6', 'g7', 'h8'], { closing: ['x', 'y', 'z'] });
+  const [t] = pickTribute([long], { count: 1, person });
+  assert.deepEqual(t!.opening, ['a1', 'b2', 'c3', 'd4', 'g7', 'h8']);
+  assert.deepEqual(t!.closing, ['y', 'z']);
 });
 
 test('pickTribute cuts a line at a word, never mid-word or mid-character', () => {

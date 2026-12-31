@@ -1121,7 +1121,16 @@
    "errTributeMissing": "पहिली शायरी चुनव या लिखव।",
    "errTributeChanged": "रिकॉर्डिंग के बेरा शायरी बदल गे। फेर कोसिस करव।",
    "errReciteFailed": "अवाज ह शायरी नइ पढ़ पाइस। फेर कोसिस करव।",
-   "errReciteUnavailable": "ये सर्वर म शायरी के रिकॉर्डिंग अभी चालू नइ हे।"
+   "errReciteUnavailable": "ये सर्वर म शायरी के रिकॉर्डिंग अभी चालू नइ हे।",
+   "occasion_newYear": "नवा साल",
+   "occasionOwn": "अपन जोड़व",
+   "occasionOwnHint": "देवारी, होरी, प्रमोशन…",
+   "relationOptional": "ओमन तुँहर कोन आँय? (जरूरी नइ)",
+   "detailsOptional": "कुछु बताना चाहथव? (जरूरी नइ)",
+   "create": "बनावव",
+   "needName": "ओकर नाँव लिखव।",
+   "needOccasion": "चुनव के कोन मउका बर आय।",
+   "shayariReady": "तुंहर शायरी बन गे हे। अब गाना बनत हे।"
   },
   "lyricsEditor": {
    "cantEdit": "पहिली ले रहे गाना ला बदले नइ जा सकय।",

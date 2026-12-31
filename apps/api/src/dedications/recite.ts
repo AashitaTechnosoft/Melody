@@ -14,7 +14,13 @@ export interface Reciter {
 }
 
 /** Silences around the lines, in ms. After line i: `coupletMs` when i is odd (the end of a sher), else `lineMs`. */
-export const RECITE_GAPS = { leadMs: 600, lineMs: 500, coupletMs: 1000, tailMs: 1200 } as const;
+export interface ReciteGaps {
+  leadMs: number;
+  lineMs: number;
+  coupletMs: number;
+  tailMs: number;
+}
+export const RECITE_GAPS: Readonly<ReciteGaps> = { leadMs: 600, lineMs: 500, coupletMs: 1000, tailMs: 1200 };
 
 /** Both providers answer 24 kHz mono. */
 const TTS_RATE = 24000;
@@ -227,11 +233,26 @@ function resample(p: Pcm, rate: number): Int16Array {
   return out;
 }
 
+/** The pause after line `i` of `n`. */
+const gapAfter = (i: number, n: number, gaps: Readonly<ReciteGaps>) => (i === n - 1 ? gaps.tailMs : i % 2 === 1 ? gaps.coupletMs : gaps.lineMs);
+
+/**
+ * The usual pauses made longer or shorter (from half to twice as long) so that the lines, spoken, come to
+ * about `targetMs`: a slow voice gets shorter pauses, a quick one longer pauses.
+ */
+export function gapsToFit(clips: Pcm[], targetMs: number): ReciteGaps {
+  const spoken = clips.reduce((ms, c) => ms + (c.samples.length * 1000) / c.sampleRate, 0);
+  const silent = clips.reduce((ms, _, i) => ms + gapAfter(i, clips.length, RECITE_GAPS), RECITE_GAPS.leadMs);
+  const k = Math.min(2, Math.max(0.5, (targetMs - spoken) / silent));
+  const { leadMs, lineMs, coupletMs, tailMs } = RECITE_GAPS;
+  return { leadMs: leadMs * k, lineMs: lineMs * k, coupletMs: coupletMs * k, tailMs: tailMs * k };
+}
+
 /** Lays the clips out with the pauses and writes one 16-bit mono WAV, with each line's start and end. */
 export function joinRecitation(
   clips: Pcm[],
   texts: string[],
-  gaps: typeof RECITE_GAPS = RECITE_GAPS,
+  gaps: Readonly<ReciteGaps> = RECITE_GAPS,
 ): { wav: Uint8Array; durationMs: number; lines: { text: string; startMs: number; endMs: number }[] } {
   const rate = clips[0]?.sampleRate ?? TTS_RATE;
   const ms = (n: number) => Math.round((n * 1000) / rate);
@@ -245,7 +266,7 @@ export function joinRecitation(
     starts.push(cursor);
     lines.push({ text: texts[i] ?? '', startMs: ms(cursor), endMs: ms(cursor + p.length) });
     cursor += p.length;
-    cursor += at(i === parts.length - 1 ? gaps.tailMs : i % 2 === 1 ? gaps.coupletMs : gaps.lineMs);
+    cursor += at(gapAfter(i, parts.length, gaps));
   });
 
   const total = cursor;

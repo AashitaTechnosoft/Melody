@@ -10,6 +10,7 @@ import { invalidate } from "@/lib/query";
 import { useT } from "@/lib/i18n";
 import { Button, Card, Field, LinkButton, Notice, PageSkeleton, Toggle, cx } from "@/components/ui";
 import { ErrorState } from "@/components/ApiState";
+import { takeMakeOnOpen } from "@/lib/dedicationHandoff";
 import { dedicationError, INPUT, TributeEditor, tributeUsable } from "@/components/dedication/DedicationForm";
 
 const POLL_MS = 1500;
@@ -236,6 +237,13 @@ function Loaded({ first }: { first: Dedication }) {
     }
   };
 
+  // Create was pressed on the form: the video is made at once.
+  useEffect(() => {
+    if (takeMakeOnOpen(first.id)) queueMicrotask(() => void makeIt());
+    // Only on opening; makeIt reads what the screen holds then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [first.id]);
+
   // A video made earlier: shown again (or followed, if it is still being made).
   useEffect(() => {
     if (!first.videoId || !first.tribute || !first.recitation || first.recitation.tributeKey !== tributeKey(first.tribute)) return;
@@ -343,6 +351,9 @@ function Loaded({ first }: { first: Dedication }) {
           )}
         </section>
       )}
+
+      {/* The shayari is written before this screen opens: said here, so the wait for the song reads as the next step. */}
+      {running && steps.song === "doing" && <Notice>{t("shayariReady")}</Notice>}
 
       {showSteps && !finished && (
         <Card className="space-y-4 p-5">

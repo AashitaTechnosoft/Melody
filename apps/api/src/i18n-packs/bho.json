@@ -1121,7 +1121,16 @@
    "errTributeMissing": "पहिले शायरी चुनीं भा लिखीं।",
    "errTributeChanged": "रिकॉर्डिंग के बीचे में शायरी बदल गइल। फेर से कोशिश करीं।",
    "errReciteFailed": "आवाज शायरी ना पढ़ पावल। फेर से कोशिश करीं।",
-   "errReciteUnavailable": "एह सर्वर पर शायरी के रिकॉर्डिंग अबहीं चालू नइखे।"
+   "errReciteUnavailable": "एह सर्वर पर शायरी के रिकॉर्डिंग अबहीं चालू नइखे।",
+   "occasion_newYear": "नया साल",
+   "occasionOwn": "आपन जोड़ीं",
+   "occasionOwnHint": "दीवाली, होली, प्रमोशन…",
+   "relationOptional": "ऊ रउआ के का लागेलें? (जरूरी ना)",
+   "detailsOptional": "कुछ बतावे के चाहत बानी? (जरूरी ना)",
+   "create": "बनाईं",
+   "needName": "उनकर नाम लिखीं।",
+   "needOccasion": "चुनीं कि कवना मौका खातिर बा।",
+   "shayariReady": "राउर शायरी बन गइल। अब गाना बन रहल बा।"
   },
   "lyricsEditor": {
    "cantEdit": "पहिले से मौजूद गाना बदलल ना जा सकेला।",

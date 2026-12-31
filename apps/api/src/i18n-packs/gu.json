@@ -1121,7 +1121,16 @@
    "errTributeMissing": "પહેલાં શાયરી પસંદ કરો અથવા લખો.",
    "errTributeChanged": "રેકોર્ડિંગ દરમિયાન શાયરી બદલાઈ ગઈ. ફરી પ્રયાસ કરો.",
    "errReciteFailed": "અવાજ શાયરી બોલી ન શક્યો. ફરી પ્રયાસ કરો.",
-   "errReciteUnavailable": "આ સર્વર પર શાયરી રેકોર્ડિંગ હજી ચાલુ થયું નથી."
+   "errReciteUnavailable": "આ સર્વર પર શાયરી રેકોર્ડિંગ હજી ચાલુ થયું નથી.",
+   "occasion_newYear": "નવું વર્ષ",
+   "occasionOwn": "તમારો ઉમેરો",
+   "occasionOwnHint": "દિવાળી, હોળી, પ્રમોશન…",
+   "relationOptional": "તેઓ તમારા શું થાય? (વૈકલ્પિક)",
+   "detailsOptional": "કંઈ જણાવવું છે? (વૈકલ્પિક)",
+   "create": "બનાવો",
+   "needName": "તેમનું નામ લખો.",
+   "needOccasion": "કયા પ્રસંગ માટે છે તે પસંદ કરો.",
+   "shayariReady": "તમારી શાયરી તૈયાર છે. હવે ગીત બની રહ્યું છે."
   },
   "lyricsEditor": {
    "cantEdit": "પહેલેથી હાજર ગીતો એડિટ કરી શકાતાં નથી.",

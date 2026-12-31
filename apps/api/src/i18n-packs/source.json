@@ -1121,7 +1121,16 @@
    "errTributeMissing": "Choose or write the shayari first.",
    "errTributeChanged": "The shayari was changed while it was being recorded. Try again.",
    "errReciteFailed": "The voice could not speak the shayari. Try again.",
-   "errReciteUnavailable": "Recording the shayari is not set up on this server yet."
+   "errReciteUnavailable": "Recording the shayari is not set up on this server yet.",
+   "occasion_newYear": "New Year",
+   "occasionOwn": "Add your own",
+   "occasionOwnHint": "Diwali, Holi, promotion…",
+   "relationOptional": "Who are they to you? (optional)",
+   "detailsOptional": "Anything to tell us? (optional)",
+   "create": "Create",
+   "needName": "Write their name.",
+   "needOccasion": "Choose what it is for.",
+   "shayariReady": "Your shayari is ready. Now we’re making the song."
   },
   "lyricsEditor": {
    "cantEdit": "Existing songs can't be edited.",

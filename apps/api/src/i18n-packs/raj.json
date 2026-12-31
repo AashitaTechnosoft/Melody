@@ -1121,7 +1121,16 @@
    "errTributeMissing": "पैली शायरी चुणो कै लिखो।",
    "errTributeChanged": "रिकॉर्ड होवती बगत शायरी बदळगी। फेरूं कोशिश करो।",
    "errReciteFailed": "आवाज शायरी कोनी बांच सकी। फेरूं कोशिश करो।",
-   "errReciteUnavailable": "इण सर्वर माथै शायरी री रिकॉर्डिंग अजे चालू कोनी।"
+   "errReciteUnavailable": "इण सर्वर माथै शायरी री रिकॉर्डिंग अजे चालू कोनी।",
+   "occasion_newYear": "नुंवो साल",
+   "occasionOwn": "आपरो जोड़ो",
+   "occasionOwnHint": "दीवाळी, होळी, प्रमोशन…",
+   "relationOptional": "वै थांरा कांई लागै? (जरूरी कोनी)",
+   "detailsOptional": "कीं बतावणो चावो? (जरूरी कोनी)",
+   "create": "बणावो",
+   "needName": "वां रो नांव लिखो।",
+   "needOccasion": "चुणो के किण मौकै सारू है।",
+   "shayariReady": "आपरी शायरी बणगी है। अबै गाणो बण रियो है।"
   },
   "lyricsEditor": {
    "cantEdit": "पैली सूं बण्योड़ा गाणा कोनी बदळीज सकै।",

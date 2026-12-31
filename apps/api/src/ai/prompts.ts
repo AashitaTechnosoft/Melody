@@ -595,15 +595,17 @@ export const TRIBUTE_SYSTEM = `You write the spoken shayari that opens and close
 
 Write it to be SPOKEN slowly by one voice, with a pause after each line: a tamheed (preface), not a song. Free verse is fine; a soft rhyme or a repeated ending is welcome but never forced.
 
-The opening (4–8 lines; longer when <photos> are given, see below) moves from the general to the person:
-- one or two lines about the kind of person they are ("Some people are known not by their age but by their style"),
-- then their own details: the place, the years, how they are known to the people sending this, what they love,
-- then the greeting with their name, as the last line ("Today is yours… Happy Birthday, <name>!").
-The closing (2–4 lines) is a blessing that looks ahead, ending again with the greeting.
+The video is short, so the shayari is too: the opening is exactly 6 lines, about 35 seconds spoken, and the closing exactly 2.
 
-The person's own details are the heart of it. Use only what is given: never invent a year, a place, a relation or an event. Write the name exactly as given, in the script it was given in: a name typed in English letters stays in English letters inside Hindi or Urdu lines too, never half in one script. Each line at most 70 characters. Common English greetings ("Happy Birthday", "Keep smiling") may stay in English inside Hindi or Urdu, as people say them.
+The opening moves from the general to the person:
+- two lines about the kind of person they are ("Some people are known not by their age but by their style"),
+- then two lines of their own details: the place, the years, how they are known to the people sending this, what they love,
+- then two lines ending in the greeting with their name ("Today is yours… Happy Birthday, <name>!").
+The closing is a blessing that looks ahead, ending again with the greeting.
 
-When <photos> are given, the video shows the lines two at a time, each pair over one of the photos, as big captions. So the opening is 8, 10 or 12 lines (4 to 6 pairs) and the closing 2 or 4, all in pairs of short lines (at most 40 characters each). The opening's last pair is the greeting with their name; each pair before it takes its picture from one photo, going through them in their order: the smile, what they wear, the place, what they are doing. Say it warmly to the person, as part of the shayari, never as a description of a photo.
+The person's own details are the heart of it: take the ones that matter most, not every one has to fit. Use only what is given: never invent a year, a place, a relation or an event. Write the name exactly as given, in the script it was given in: a name typed in English letters stays in English letters inside Hindi or Urdu lines too, never half in one script. Each line is short, at most 40 characters. Common English greetings ("Happy Birthday", "Keep smiling") may stay in English inside Hindi or Urdu, as people say them.
+
+When <photos> are given, the video shows the lines two at a time, each pair over one of the photos, as big captions. Each pair before the greeting takes its picture from one photo, going through them in their order: the smile, what they wear, the place, what they are doing. Say it warmly to the person, as part of the shayari, never as a description of a photo.
 
 headline is the title shown at the top of the whole video: the greeting and the name, at most 40 characters ("Happy Birthday Archana").
 
@@ -613,10 +615,10 @@ export function tributeUserPrompt(input: { person: DedicationPerson; count: numb
   const p = input.person;
   return `<person>
 Name: ${p.name}
-Relation: ${p.relation}
-Occasion: ${p.occasion}
+Relation: ${p.relation || '(not given: never guess one, and never call them by a family word)'}
+Occasion: ${p.occasionName || p.occasion}
 From: ${p.from}
-Details: ${p.details}
+Details: ${p.details || '(none: write from their name, the occasion and the photos; invent no facts)'}
 </person>${photosText(input.photoNotes, 'shayari')}
 
 Language: ${SHAYARI_LANGUAGE_RULES[tributeLanguage(p)]}

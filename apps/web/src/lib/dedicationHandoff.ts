@@ -40,3 +40,17 @@ export const useDedicationStart = () =>
     () => waiting,
     () => null,
   );
+
+/** The dedication whose video is to be made as soon as its screen opens (Create was pressed on the form). */
+let toMake: string | null = null;
+
+export function makeOnOpen(id: string): void {
+  toMake = id;
+}
+
+/** True once for that dedication: a later visit or a reload does not start it again. */
+export function takeMakeOnOpen(id: string): boolean {
+  if (toMake !== id) return false;
+  toMake = null;
+  return true;
+}

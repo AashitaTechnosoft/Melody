@@ -1121,7 +1121,16 @@
    "errTributeMissing": "پہلے شاعری چنیں یا لکھیں۔",
    "errTributeChanged": "ریکارڈنگ کے دوران شاعری بدل گئی۔ دوبارہ کوشش کریں۔",
    "errReciteFailed": "آواز شاعری نہیں پڑھ سکی۔ دوبارہ کوشش کریں۔",
-   "errReciteUnavailable": "اس سرور پر شاعری کی ریکارڈنگ ابھی چالو نہیں ہے۔"
+   "errReciteUnavailable": "اس سرور پر شاعری کی ریکارڈنگ ابھی چالو نہیں ہے۔",
+   "occasion_newYear": "نیا سال",
+   "occasionOwn": "اپنا لکھیں",
+   "occasionOwnHint": "دیوالی، ہولی، ترقی…",
+   "relationOptional": "وہ آپ کے کیا لگتے ہیں؟ (ضروری نہیں)",
+   "detailsOptional": "کچھ بتانا چاہیں؟ (ضروری نہیں)",
+   "create": "بنائیں",
+   "needName": "ان کا نام لکھیں۔",
+   "needOccasion": "چنیں کہ کس موقعے کے لیے ہے۔",
+   "shayariReady": "آپ کی شاعری تیار ہے۔ اب گانا بن رہا ہے۔"
   },
   "lyricsEditor": {
    "cantEdit": "پہلے سے موجود گانوں میں ترمیم نہیں ہو سکتی۔",

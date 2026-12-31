@@ -10,10 +10,10 @@ import { HttpError, notFound } from '../errors.ts';
 import { GUEST_USER_ID } from '../repo.ts';
 import type { Repo } from '../repo.ts';
 import { DedicationIdSchema, DedicationTributeBodySchema, DedicationVideoBodySchema, ReadPersonBodySchema, ReciteDedicationBodySchema, SaveDedicationBodySchema } from '../schemas.ts';
-import { creditLines, PHOTO_LIMITS, tributeKey } from '../shared.ts';
+import { creditLines, OPENING_SPOKEN_MS, PHOTO_LIMITS, tributeKey } from '../shared.ts';
 import type { Dedication, MakePhotoVideoInput, PhotoVideo, ReadPersonResult, RecitedPart, Recitation } from '../shared.ts';
 import type { AudioStorage } from '../storage/storage.ts';
-import { joinRecitation, reciteAll, spokenLanguage } from './recite.ts';
+import { gapsToFit, joinRecitation, reciteAll, spokenLanguage } from './recite.ts';
 import type { Reciter } from './recite.ts';
 
 export interface DedicationRoutesDeps {
@@ -127,15 +127,17 @@ export function dedicationRoutes(deps: DedicationRoutesDeps) {
     const { reciter } = deps;
     const tribute = d.tribute;
     // Both are spoken before anything is stored, so a failure leaves nothing half-saved.
-    const spoken = async (lines: string[]) => {
+    // `targetMs`: the pauses are fitted to it (the shayari before the song), else they are the usual ones.
+    const spoken = async (lines: string[], targetMs?: number) => {
       try {
-        return joinRecitation(await reciteAll(reciter, lines, { voice, language: spokenLanguage([...tribute.opening, ...tribute.closing], d.person.language) }), lines);
+        const clips = await reciteAll(reciter, lines, { voice, language: spokenLanguage([...tribute.opening, ...tribute.closing], d.person.language) });
+        return joinRecitation(clips, lines, targetMs ? gapsToFit(clips, targetMs) : undefined);
       } catch (err) {
         if (err instanceof HttpError) throw err;
         throw new HttpError(502, 'recite_failed', 'The voice could not speak the shayari. Please try again.');
       }
     };
-    const [opening, closing] = await Promise.all([spoken(tribute.opening), tribute.closing.length ? spoken(tribute.closing) : Promise.resolve(null)]);
+    const [opening, closing] = await Promise.all([spoken(tribute.opening, OPENING_SPOKEN_MS), tribute.closing.length ? spoken(tribute.closing) : Promise.resolve(null)]);
     const spokenKey = tributeKey(tribute);
     // A fresh key per recitation: the files are served with an immutable cache, so a re-recite must not reuse a key.
     const stamp = Date.now().toString(36);

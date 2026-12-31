@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { GENRES, MOODS, PHOTO_LIMITS, SHAYARI_STYLES, SHAYARI_THEMES, SPEAKER_GENDERS, THOUGHT_ASKS, THOUGHT_READING_LIMITS, THOUGHT_TEMPOS } from '../shared.ts';
-import { DEDICATION_INPUT_LIMITS, DEDICATION_LIMITS, DEDICATION_OCCASIONS, LANGUAGES, occasionGreeting } from '../shared.ts';
+import { DEDICATION_INPUT_LIMITS, DEDICATION_LIMITS, DEDICATION_OCCASIONS, LANGUAGES, occasionGreeting, TRIBUTE_LINES } from '../shared.ts';
 import type { AlreadyWritten, CreateSongInput, DedicationPerson, Exercise, PersonReading, WriteFromPhotosInput, LyricLine, Part, SectionKind, ShayariText, Song, SongLyrics, SuggestLyricsInput, SuggestShayariInput, Take, TakeScore, ThoughtReading, Tribute, VoiceKind, VoiceProfile } from '../shared.ts';
 import { HttpError } from '../errors.ts';
 import { PartSchema, SectionKindSchema } from '../schemas.ts';
@@ -308,8 +308,8 @@ const TributeSchema = z.object({
     z.object({
       angle: z.string().describe('A few words naming the angle this take uses.'),
       headline: z.string().describe('The title for the whole video: the greeting and the name, at most 40 characters.'),
-      opening: z.array(z.string()).describe('4–8 lines (8–12 when photos are given) spoken before the song, one line per entry, the last being the greeting with the name.'),
-      closing: z.array(z.string()).describe('2–4 lines spoken after the song, one line per entry, ending with the greeting.'),
+      opening: z.array(z.string()).describe('Exactly 6 short lines spoken before the song, one line per entry, the last being the greeting with the name.'),
+      closing: z.array(z.string()).describe('Exactly 2 short lines spoken after the song, one line per entry, ending with the greeting.'),
     }),
   ),
 });
@@ -874,9 +874,11 @@ export function pickTribute(raw: { headline: string; opening: string[]; closing:
       .filter(Boolean);
   const takes: Tribute[] = [];
   for (const t of raw) {
-    const opening = clean(t.opening).slice(0, L.openingMax);
+    // Longer than asked would not fit the video: the middle goes, and the greeting at the end stays.
+    let opening = clean(t.opening);
+    if (opening.length > TRIBUTE_LINES.opening) opening = [...opening.slice(0, TRIBUTE_LINES.opening - 2), ...opening.slice(-2)];
     if (opening.length < L.openingMin) continue;
-    const closing = clean(t.closing).slice(0, L.closingMax);
+    const closing = clean(t.closing).slice(-TRIBUTE_LINES.closing);
     if (closing.length < L.closingMin) continue;
     const headline = cutLine(cleanText(t.headline), DEDICATION_LIMITS.message) || occasionGreeting(input.person.occasion, input.person.name.trim(), input.person.language);
     takes.push({ headline, opening, closing });

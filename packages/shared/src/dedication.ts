@@ -3,7 +3,7 @@ import type { CreateSongInput, Language, Mood } from './types.ts';
 import { PHOTO_LIMITS } from './photos.ts';
 
 /** "For someone": a spoken shayari for one person, then a song for them, in one video. */
-export const DEDICATION_OCCASIONS = ['birthday', 'anniversary', 'wedding', 'farewell', 'thanks', 'achievement', 'justBecause'] as const;
+export const DEDICATION_OCCASIONS = ['birthday', 'newYear', 'anniversary', 'wedding', 'farewell', 'thanks', 'achievement', 'justBecause'] as const;
 export type DedicationOccasion = (typeof DEDICATION_OCCASIONS)[number];
 
 /** (photos.ts already has DEDICATION_LIMITS, for the dedication strip on photo videos.) */
@@ -11,11 +11,12 @@ export const DEDICATION_INPUT_LIMITS = {
   name: 40,
   relation: 80,
   from: 60,
+  occasionName: 40,
   details: 1500,
   detailsMin: 10,
   tributeLine: 70,
   openingMin: 4,
-  // With photos the opening is longer: six pairs of short lines, each pair over one photo.
+  // The writer gives six lines (TRIBUTE_LINES); a gift saved while it gave twelve must still save.
   openingMax: 12,
   closingMin: 2,
   closingMax: 4,
@@ -23,12 +24,34 @@ export const DEDICATION_INPUT_LIMITS = {
   creator: 60,
 } as const;
 
+/** The shayari before the song is spoken in about this long; then the song comes in. */
+export const OPENING_SPOKEN_MS = 35_000;
+
+/** The lines the writer is asked for: six short ones make about 35 s spoken, and two close the video. */
+export const TRIBUTE_LINES = { opening: 6, closing: 2 } as const;
+
+/** A dedication video is never shorter than two minutes or longer than three. */
+export const DEDICATION_VIDEO_MS = { min: 120_000, max: 180_000 } as const;
+
+/** How long it is made for its photos: two minutes for one or two, 10 s more for each one after. */
+export function videoLengthMs(photos: number): number {
+  const { min, max } = DEDICATION_VIDEO_MS;
+  return Math.min(max, Math.max(min, min + (photos - 2) * 10_000));
+}
+
+/** The song's lines for that length: after the shayari, a line takes about 4.75 s at a film song's tempo. */
+export function dedicationSongLines(photos: number): number {
+  return Math.min(22, Math.max(10, 2 * photos + 6));
+}
+
 export type ReciteVoice = 'male' | 'female';
 
 export interface DedicationPerson {
   name: string;
   relation: string;
   occasion: DedicationOccasion;
+  /** An occasion the person added themselves ("Diwali"); `occasion` is then justBecause. */
+  occasionName?: string;
   details: string;
   from: string;
   language: Language;
@@ -90,6 +113,7 @@ export function creditLines(c: Dedication['credit']): string[] {
 
 const GREETINGS: Record<DedicationOccasion, { en: string; hindi: string; hinglish: string; urdu: string }> = {
   birthday: { en: 'Happy Birthday, {name}!', hindi: 'जन्मदिन मुबारक हो {name}!', hinglish: 'Janamdin mubarak ho {name}!', urdu: 'سالگرہ مبارک {name}!' },
+  newYear: { en: 'Happy New Year, {name}!', hindi: 'नया साल मुबारक हो {name}!', hinglish: 'Naya saal mubarak ho {name}!', urdu: 'نیا سال مبارک {name}!' },
   anniversary: { en: 'Happy Anniversary, {name}!', hindi: 'सालगिरह मुबारक हो {name}!', hinglish: 'Saalgirah mubarak ho {name}!', urdu: 'سالگرہ مبارک {name}!' },
   wedding: { en: 'Congratulations on your wedding, {name}!', hindi: 'शादी की बहुत बधाई {name}!', hinglish: 'Shaadi ki bahut badhai {name}!', urdu: 'شادی بہت مبارک {name}!' },
   farewell: { en: 'Farewell, {name}. We will miss you!', hindi: 'अलविदा {name}, आपकी बहुत याद आएगी!', hinglish: 'Alvida {name}, aapki bahut yaad aayegi!', urdu: 'الوداع {name}، آپ بہت یاد آئیں گے!' },
@@ -107,6 +131,7 @@ export function occasionGreeting(o: DedicationOccasion, name: string, language: 
 
 const MOOD: Record<DedicationOccasion, Mood> = {
   birthday: 'happy',
+  newYear: 'happy',
   wedding: 'happy',
   achievement: 'happy',
   anniversary: 'romantic',
@@ -117,6 +142,7 @@ const MOOD: Record<DedicationOccasion, Mood> = {
 
 const OCCASION_WORDS: Record<DedicationOccasion, string> = {
   birthday: 'their birthday',
+  newYear: 'the New Year',
   anniversary: 'their anniversary',
   wedding: 'their wedding',
   farewell: 'their farewell',
@@ -133,8 +159,11 @@ export function dedicationSongInput(p: DedicationPerson, t: Tribute, photoIds: s
   const relation = p.relation.trim();
   const from = p.from.trim();
   const greeting = occasionGreeting(p.occasion, name, p.language);
-  const head = `A song for ${name}${relation ? ` (${relation})` : ''}${from ? `, from ${from}` : ''}, for ${OCCASION_WORDS[p.occasion]}.`;
-  const chorus = `Open the song with the chorus: its first line sings the name, like "${name}… o ${name}…", and the next praises them; that chorus comes back later. End with a chorus that is a greeting for ${name}: "${greeting}".`;
+  const head = `A song for ${name}${relation ? ` (${relation})` : ''}${from ? `, from ${from}` : ''}, for ${p.occasionName?.trim() || OCCASION_WORDS[p.occasion]}.`;
+  // The video is 2 to 3 minutes long by its photos (videoLengthMs), so the song is kept to a count of lines.
+  const lines = dedicationSongLines(photoIds.length);
+  const last = lines > 10 ? 4 : 2;
+  const chorus = `Keep the song short, ${lines} lines in all: a 4-line chorus, then ${lines - 4 - last} lines of verse, then a ${last}-line chorus. The first line sings the name, like "${name}… o ${name}…", and the next praises them. The last chorus is a greeting for ${name}: "${greeting}". Not every detail has to fit: take the ones that matter most.`;
   // The video shows one of their photos for each two lines (apps/api/src/photos/story.ts).
   const pictures = photoIds.length
     ? 'Write in pairs of lines. Each pair of a verse takes its picture from one of their photos, going through them in order: the smile, the place, what they are doing. Sing it to them as heartfelt praise; never list their clothes or describe a photo.'

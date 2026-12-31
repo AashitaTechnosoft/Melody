@@ -1121,7 +1121,16 @@
    "errTributeMissing": "पहल्यां शायरी चुणो या लिखो।",
    "errTributeChanged": "रिकॉर्डिंग होते होए शायरी बदलगी। फेर तै कोशिश करो।",
    "errReciteFailed": "आवाज शायरी कोन्या पढ़ पाई। फेर तै कोशिश करो।",
-   "errReciteUnavailable": "इस सर्वर पै शायरी की रिकॉर्डिंग इब चालू कोन्या सै।"
+   "errReciteUnavailable": "इस सर्वर पै शायरी की रिकॉर्डिंग इब चालू कोन्या सै।",
+   "occasion_newYear": "नया साल",
+   "occasionOwn": "अपणा जोड़ो",
+   "occasionOwnHint": "दीवाळी, होळी, प्रमोशन…",
+   "relationOptional": "वे थारे के लागैं सैं? (जरूरी कोनी)",
+   "detailsOptional": "किमे बताणा चाहो सो? (जरूरी कोनी)",
+   "create": "बणाओ",
+   "needName": "उनका नाम लिखो।",
+   "needOccasion": "चुणो के किस मौके खात्तर सै।",
+   "shayariReady": "थारी शायरी बण गी सै। इब गाणा बणण लाग रह्या सै।"
   },
   "lyricsEditor": {
    "cantEdit": "पहल्यां तै बणे होए गाणे कोन्या बदले जा सकैं।",

@@ -2,14 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ImagePlus, Loader2, Sparkles, X } from "lucide-react";
+import { ImagePlus, Loader2, Plus, Sparkles, X } from "lucide-react";
 import { DEDICATION_INPUT_LIMITS, DEDICATION_OCCASIONS, LANGUAGES, PHOTO_LIMITS, readPersonWords, type DedicationOccasion, type Language, type Photo, type Tribute } from "@songmate/shared";
 import { api, ApiError, errorMessage } from "@/lib/api";
-import { takenByDedication, useDedicationStart, type DedicationStart } from "@/lib/dedicationHandoff";
+import { makeOnOpen, takenByDedication, useDedicationStart, type DedicationStart } from "@/lib/dedicationHandoff";
 import { newId } from "@/lib/ideas";
 import { languageLabel } from "@/lib/songs";
 import { useT, type T } from "@/lib/i18n";
-import { Button, Card, Field, Notice, cx } from "@/components/ui";
+import { Button, Field, Notice, cx } from "@/components/ui";
 import { InlineError } from "@/components/ApiState";
 import { Advanced } from "@/components/create/Advanced";
 import { ActionBar, ChipRow, CreateKindSwitch } from "@/components/create/parts";
@@ -92,21 +92,22 @@ export function DedicationForm() {
   const [pickedOccasion, setOccasion] = useState<DedicationOccasion | null>(null);
   const [pickedFrom, setFrom] = useState<string | null>(null);
   const [pickedLanguage, setLanguage] = useState<Language | null>(null);
-  const { reading, busy, settled } = usePersonReading(details);
+  const { reading, busy } = usePersonReading(details);
   const name = pickedName ?? reading.name;
   const relation = pickedRelation ?? reading.relation;
-  const occasion = pickedOccasion ?? reading.occasion ?? "justBecause";
+  // Added by the person ("Diwali"); null while one of the examples is picked.
+  const [ownOccasion, setOwnOccasion] = useState<string | null>(null);
+  const occasion = ownOccasion !== null ? "justBecause" : (pickedOccasion ?? reading.occasion);
+  const occasionName = ownOccasion?.trim() ?? "";
   const from = pickedFrom ?? reading.from;
   const language = pickedLanguage ?? reading.language ?? "hindi";
-  // "Write" was pressed with no name: asked for even before the reading is done.
+  // "Create" was pressed: what is still missing is said.
   const [tried, setTried] = useState(false);
   const nameInput = useRef<HTMLInputElement>(null);
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [uploading, setUploading] = useState<Uploading[]>([]);
   const [photoNote, setPhotoNote] = useState<string | null>(null);
-  const [takes, setTakes] = useState<Tribute[] | null>(null);
   const [writing, setWriting] = useState(false);
-  const [choosing, setChoosing] = useState<number | null>(null);
   const [error, setError] = useState<unknown>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const previews = useRef(new Set<string>());
@@ -118,6 +119,7 @@ export function DedicationForm() {
   if (handed && handed !== applied) {
     setApplied(handed);
     setOccasion(handed.occasion);
+    setOwnOccasion(null);
     // Who the new words are about: the name typed there, else the one they give.
     const theirs = handed.name || readPersonWords(handed.details).name;
     // Somebody else: the last person's name, relation, photos and shayari don't belong to them.
@@ -125,7 +127,6 @@ export function DedicationForm() {
       setName(null);
       setRelation(null);
       setPhotos([]);
-      setTakes(null);
     }
     if (handed.name) setName(handed.name);
     if (handed.details) setDetails(handed.details);
@@ -143,20 +144,20 @@ export function DedicationForm() {
     };
   }, []);
 
-  const person = { name: name.trim(), relation: relation.trim(), occasion, details: details.trim(), from: from.trim(), language };
-  const photoIds = photos.map((p) => p.id);
-  const enoughSaid = person.details.length >= DEDICATION_INPUT_LIMITS.detailsMin;
-  const readyButName = enoughSaid && photos.length >= PHOTO_LIMITS.videoMin && uploading.length === 0;
-  const ready = person.name !== "" && readyButName;
-  // Their words gave no name, so it is asked for.
-  const ask = !person.name && enoughSaid && (settled || tried);
-  const filled = [pickedName === null && reading.name, pickedRelation === null && reading.relation, pickedOccasion === null && reading.occasion, pickedFrom === null && reading.from].some(Boolean);
-
-  const askName = () => {
-    setTried(true);
-    nameInput.current?.focus({ preventScroll: true });
-    nameInput.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+  const person = {
+    name: name.trim(),
+    relation: relation.trim(),
+    occasion: occasion ?? "justBecause",
+    ...(occasionName ? { occasionName } : {}),
+    details: details.trim(),
+    from: from.trim(),
+    language,
   };
+  const photoIds = photos.map((p) => p.id);
+  const hasOccasion = ownOccasion !== null ? occasionName !== "" : !!occasion;
+  const hasPhotos = photos.length >= PHOTO_LIMITS.videoMin;
+  const ask = tried && !name.trim();
+  const filled = [pickedName === null && reading.name, pickedRelation === null && reading.relation, pickedOccasion === null && ownOccasion === null && reading.occasion, pickedFrom === null && reading.from].some(Boolean);
 
   const add = async (files: File[]) => {
     setPhotoNote(null);
@@ -187,38 +188,32 @@ export function DedicationForm() {
     void api.deletePhoto(id).catch(() => {});
   };
 
-  const write = async () => {
-    if (!ready || writing) return;
+  /** One press: the shayari is written and saved, and its screen opens making the song and video. */
+  const create = async () => {
+    if (writing || uploading.length) return;
+    if (!person.name || !hasOccasion || !hasPhotos) {
+      setTried(true);
+      if (!person.name) {
+        nameInput.current?.focus({ preventScroll: true });
+        nameInput.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+      }
+      return;
+    }
     ctrl.current?.abort();
     const mine = new AbortController();
     ctrl.current = mine;
     setWriting(true);
     setError(null);
     try {
-      const r = await api.suggestTribute({ person, photoIds, count: 2 }, mine.signal);
-      if (!mine.signal.aborted) setTakes(r.takes);
-    } catch (err) {
-      if (!mine.signal.aborted) setError(err);
-    } finally {
-      if (ctrl.current === mine) {
-        ctrl.current = null;
-        setWriting(false);
-      }
-    }
-  };
-
-  const choose = async (i: number) => {
-    const tribute = takes?.[i];
-    if (!tribute || choosing !== null) return;
-    setChoosing(i);
-    setError(null);
-    try {
+      const [tribute] = (await api.suggestTribute({ person, photoIds, count: 1 }, mine.signal)).takes;
+      if (mine.signal.aborted || !tribute) return setWriting(false);
       const id = newId();
       await api.saveDedication(id, { person, photoIds, tribute, credit: { show: true, creator: "" } });
+      makeOnOpen(id);
       router.push(`/app/for/${id}`);
     } catch (err) {
-      setError(err);
-      setChoosing(null);
+      if (!mine.signal.aborted) setError(err);
+      setWriting(false);
     }
   };
 
@@ -231,46 +226,6 @@ export function DedicationForm() {
       </header>
 
       <div className="space-y-6">
-        <Field label={t("name")}>
-          <input
-            ref={nameInput}
-            dir="auto"
-            value={name}
-            maxLength={DEDICATION_INPUT_LIMITS.name}
-            aria-label={t("name")}
-            aria-invalid={ask || undefined}
-            aria-describedby={ask ? "ask-name" : undefined}
-            onChange={(e) => setName(e.target.value)}
-            className={cx(INPUT, ask && "ring-2 ring-accent")}
-          />
-          {ask && (
-            <p id="ask-name" role="status" className="mt-2 text-[13px] font-medium text-accent">
-              {t("askName")}
-            </p>
-          )}
-        </Field>
-        <Field label={t("details")}>
-          <textarea
-            dir="auto"
-            value={details}
-            rows={5}
-            maxLength={DEDICATION_INPUT_LIMITS.details}
-            placeholder={t("detailsHint")}
-            onChange={(e) => setDetails(e.target.value)}
-            className={cx(INPUT, "resize-y")}
-          />
-          <p aria-live="polite" className={cx("flex items-start gap-1.5 text-[13px] text-muted", (busy || filled) && "mt-2")}>
-            {busy ? (
-              <>
-                <Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin" aria-hidden /> {t("readingWords")}
-              </>
-            ) : filled ? (
-              <>
-                <Sparkles className="mt-0.5 size-3.5 shrink-0 text-accent" aria-hidden /> {t("filledFromWords")}
-              </>
-            ) : null}
-          </p>
-        </Field>
         <Field label={t("photos")} hint={t("photoCount", { count: photos.length, max: MAX_PHOTOS })}>
           <ul className="flex flex-wrap gap-2.5">
             {photos.map((p, i) => (
@@ -327,15 +282,94 @@ export function DedicationForm() {
               {photoNote}
             </p>
           )}
-          {photos.length < PHOTO_LIMITS.videoMin && <p className="mt-2 text-[13px] text-muted">{t("photosNeed", { max: MAX_PHOTOS })}</p>}
+          {!hasPhotos && <p className={cx("mt-2 text-[13px]", tried ? "font-medium text-accent" : "text-muted")}>{t("photosNeed", { max: MAX_PHOTOS })}</p>}
         </Field>
-        <Advanced chosen={[t(`occasion_${occasion}`), languageLabel(language), relation.trim(), from.trim()]}>
-        <Field label={t("relation")}>
-          <input dir="auto" value={relation} maxLength={DEDICATION_INPUT_LIMITS.relation} placeholder={t("relationHint")} onChange={(e) => setRelation(e.target.value)} className={INPUT} />
+        <Field label={t("name")}>
+          <input
+            ref={nameInput}
+            dir="auto"
+            value={name}
+            maxLength={DEDICATION_INPUT_LIMITS.name}
+            aria-label={t("name")}
+            aria-invalid={ask || undefined}
+            aria-describedby={ask ? "ask-name" : undefined}
+            onChange={(e) => setName(e.target.value)}
+            className={cx(INPUT, ask && "ring-2 ring-accent")}
+          />
+          {ask && (
+            <p id="ask-name" role="status" className="mt-2 text-[13px] font-medium text-accent">
+              {t("needName")}
+            </p>
+          )}
         </Field>
         <Field label={t("occasion")}>
-          <ChipRow label={t("occasion")} values={DEDICATION_OCCASIONS} value={occasion} text={(o) => t(`occasion_${o}`)} onChange={setOccasion} />
+          <div role="group" aria-label={t("occasion")} className="flex flex-wrap gap-1.5">
+            {[...DEDICATION_OCCASIONS, null].map((o) => {
+              const on = o === null ? ownOccasion !== null : ownOccasion === null && occasion === o;
+              return (
+                <button
+                  key={o ?? "own"}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => {
+                    if (o === null) setOwnOccasion((now) => now ?? "");
+                    else {
+                      setOwnOccasion(null);
+                      setOccasion(o);
+                    }
+                  }}
+                  className={cx("inline-flex min-h-11 items-center gap-1.5 rounded-full px-4 text-sm font-semibold transition-colors duration-150", on ? "bg-fg text-bg" : "bg-fg/[0.06] text-fg hover:bg-fg/[0.1]")}
+                >
+                  {o === null && <Plus className="size-4" aria-hidden />}
+                  {o === null ? t("occasionOwn") : t(`occasion_${o}`)}
+                </button>
+              );
+            })}
+          </div>
+          {ownOccasion !== null && (
+            <input
+              autoFocus
+              dir="auto"
+              value={ownOccasion}
+              maxLength={DEDICATION_INPUT_LIMITS.occasionName}
+              aria-label={t("occasionOwn")}
+              placeholder={t("occasionOwnHint")}
+              onChange={(e) => setOwnOccasion(e.target.value)}
+              className={cx(INPUT, "mt-2.5")}
+            />
+          )}
+          {tried && !hasOccasion && (
+            <p role="status" className="mt-2 text-[13px] font-medium text-accent">
+              {t("needOccasion")}
+            </p>
+          )}
         </Field>
+        <Field label={t("relationOptional")}>
+          <input dir="auto" value={relation} maxLength={DEDICATION_INPUT_LIMITS.relation} placeholder={t("relationHint")} onChange={(e) => setRelation(e.target.value)} className={INPUT} />
+        </Field>
+        <Field label={t("detailsOptional")}>
+          <textarea
+            dir="auto"
+            value={details}
+            rows={3}
+            maxLength={DEDICATION_INPUT_LIMITS.details}
+            placeholder={t("detailsHint")}
+            onChange={(e) => setDetails(e.target.value)}
+            className={cx(INPUT, "resize-y")}
+          />
+          <p aria-live="polite" className={cx("flex items-start gap-1.5 text-[13px] text-muted", (busy || filled) && "mt-2")}>
+            {busy ? (
+              <>
+                <Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin" aria-hidden /> {t("readingWords")}
+              </>
+            ) : filled ? (
+              <>
+                <Sparkles className="mt-0.5 size-3.5 shrink-0 text-accent" aria-hidden /> {t("filledFromWords")}
+              </>
+            ) : null}
+          </p>
+        </Field>
+        <Advanced chosen={[languageLabel(language), from.trim()]}>
         <Field label={t("from")}>
           <input dir="auto" value={from} maxLength={DEDICATION_INPUT_LIMITS.from} onChange={(e) => setFrom(e.target.value)} className={INPUT} />
         </Field>
@@ -347,25 +381,10 @@ export function DedicationForm() {
 
       {error != null && <InlineError error={error} className="mt-6" />}
 
-      {takes ? (
-        <section className="mt-8 space-y-4" aria-label={t("pickTake")}>
-          <p className="text-muted">{t("pickTake")}</p>
-          {takes.map((take, i) => (
-            <Card key={i} className="space-y-4 p-5">
-              <h2 className="text-[15px] font-semibold">{t("take", { n: i + 1 })}</h2>
-              <TributeEditor tribute={take} onChange={(next) => setTakes((now) => now && now.map((x, j) => (j === i ? next : x)))} />
-              <Button className="w-full" size="lg" disabled={!tributeUsable(take) || choosing !== null} aria-busy={choosing === i} onClick={() => void choose(i)}>
-                {choosing === i && <Loader2 className="size-5 animate-spin" aria-hidden />} {t("useThis")}
-              </Button>
-            </Card>
-          ))}
-        </section>
-      ) : null}
-
       <ActionBar>
         {writing && <Notice>{t("writing")}</Notice>}
-        <Button size="lg" variant={takes ? "secondary" : "primary"} className="w-full" disabled={!readyButName || writing} onClick={() => (person.name ? void write() : askName())}>
-          {writing ? <Loader2 className="size-5 animate-spin" aria-hidden /> : <Sparkles className="size-5" aria-hidden />} {t("write")}
+        <Button size="lg" className="w-full" disabled={writing || uploading.length > 0} aria-busy={writing} onClick={() => void create()}>
+          {writing ? <Loader2 className="size-5 animate-spin" aria-hidden /> : <Sparkles className="size-5" aria-hidden />} {t("create")}
         </Button>
       </ActionBar>
     </div>

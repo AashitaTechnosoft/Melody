@@ -5,6 +5,7 @@ import {
   GeminiReciter,
   OpenAiReciter,
   RECITE_GAPS,
+  gapsToFit,
   joinRecitation,
   reciteAll,
   spokenLanguage,
@@ -50,6 +51,14 @@ test('joinRecitation times', () => {
   assert.equal(r.wav.length, 44 + 2 * 6800);
   assert.equal(Buffer.from(r.wav.subarray(0, 4)).toString('ascii'), 'RIFF');
   assert.equal(RECITE_GAPS.tailMs, 1200);
+});
+
+test('gapsToFit lengthens or shortens the pauses so the lines come to about the time asked', () => {
+  const six = (ms: number) => Array.from({ length: 6 }, () => clip(ms));
+  const lasts = (ms: number) => joinRecitation(six(ms), [], gapsToFit(six(ms), 35_000)).durationMs;
+  assert.equal(lasts(5000), 35_000); // 30 s spoken
+  assert.equal(lasts(4000), 24_000 + 10_600); // the pauses at most double
+  assert.equal(lasts(6000), 36_000 + 2650); // and at least halve
 });
 
 test('joinRecitation resamples clips to the first clip rate and places the audio', () => {

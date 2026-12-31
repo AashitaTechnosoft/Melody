@@ -601,7 +601,8 @@ const DedicationPersonSchema = z.object({
   name: z.string().trim().min(1).max(L.name),
   relation: z.string().trim().max(L.relation).default(''),
   occasion: z.enum(DEDICATION_OCCASIONS),
-  details: z.string().trim().min(L.detailsMin).max(L.details),
+  occasionName: z.string().trim().max(L.occasionName).optional(),
+  details: z.string().trim().max(L.details).default(''),
   from: z.string().trim().max(L.from).default(''),
   language: z.enum(LANGUAGES),
 });

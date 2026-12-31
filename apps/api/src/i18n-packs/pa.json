@@ -1121,7 +1121,16 @@
    "errTributeMissing": "ਪਹਿਲਾਂ ਸ਼ਾਇਰੀ ਚੁਣੋ ਜਾਂ ਲਿਖੋ।",
    "errTributeChanged": "ਰਿਕਾਰਡ ਹੋਣ ਦੌਰਾਨ ਸ਼ਾਇਰੀ ਬਦਲ ਗਈ। ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
    "errReciteFailed": "ਆਵਾਜ਼ ਸ਼ਾਇਰੀ ਨਹੀਂ ਪੜ੍ਹ ਸਕੀ। ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
-   "errReciteUnavailable": "ਇਸ ਸਰਵਰ 'ਤੇ ਸ਼ਾਇਰੀ ਦੀ ਰਿਕਾਰਡਿੰਗ ਹਾਲੇ ਚਾਲੂ ਨਹੀਂ ਹੈ।"
+   "errReciteUnavailable": "ਇਸ ਸਰਵਰ 'ਤੇ ਸ਼ਾਇਰੀ ਦੀ ਰਿਕਾਰਡਿੰਗ ਹਾਲੇ ਚਾਲੂ ਨਹੀਂ ਹੈ।",
+   "occasion_newYear": "ਨਵਾਂ ਸਾਲ",
+   "occasionOwn": "ਆਪਣਾ ਜੋੜੋ",
+   "occasionOwnHint": "ਦੀਵਾਲੀ, ਹੋਲੀ, ਤਰੱਕੀ…",
+   "relationOptional": "ਉਹ ਤੁਹਾਡੇ ਕੀ ਲੱਗਦੇ ਹਨ? (ਵਿਕਲਪਿਕ)",
+   "detailsOptional": "ਕੁਝ ਦੱਸਣਾ ਚਾਹੁੰਦੇ ਹੋ? (ਵਿਕਲਪਿਕ)",
+   "create": "ਬਣਾਓ",
+   "needName": "ਉਨ੍ਹਾਂ ਦਾ ਨਾਮ ਲਿਖੋ।",
+   "needOccasion": "ਚੁਣੋ ਕਿ ਕਿਸ ਮੌਕੇ ਲਈ ਹੈ।",
+   "shayariReady": "ਤੁਹਾਡੀ ਸ਼ਾਇਰੀ ਤਿਆਰ ਹੈ। ਹੁਣ ਗੀਤ ਬਣ ਰਿਹਾ ਹੈ।"
   },
   "lyricsEditor": {
    "cantEdit": "ਪਹਿਲਾਂ ਤੋਂ ਮੌਜੂਦ ਗੀਤ ਐਡਿਟ ਨਹੀਂ ਕੀਤੇ ਜਾ ਸਕਦੇ।",

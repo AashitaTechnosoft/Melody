@@ -1121,7 +1121,16 @@
    "errTributeMissing": "पहिने शायरी चुनू वा लिखू।",
    "errTributeChanged": "रिकॉर्ड होइत काल शायरी बदलि गेल। फेर प्रयास करू।",
    "errReciteFailed": "आवाज शायरी नहि पढ़ि सकल। फेर प्रयास करू।",
-   "errReciteUnavailable": "एहि सर्वर पर शायरीक रिकॉर्डिंग एखन चालू नहि अछि।"
+   "errReciteUnavailable": "एहि सर्वर पर शायरीक रिकॉर्डिंग एखन चालू नहि अछि।",
+   "occasion_newYear": "नव वर्ष",
+   "occasionOwn": "अपन जोड़ू",
+   "occasionOwnHint": "दीयाबाती, होली, प्रमोशन…",
+   "relationOptional": "ओ अहाँक के छथि? (जरूरी नहि)",
+   "detailsOptional": "किछु कहय चाहब? (जरूरी नहि)",
+   "create": "बनाउ",
+   "needName": "हुनक नाम लिखू।",
+   "needOccasion": "चुनू जे कोन अवसर लेल अछि।",
+   "shayariReady": "अहाँक शायरी तैयार अछि। आब गीत बनि रहल अछि।"
   },
   "lyricsEditor": {
    "cantEdit": "पहिने सँ मौजूद गीत बदलल नहि जा सकैत अछि।",
