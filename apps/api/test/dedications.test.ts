@@ -103,7 +103,8 @@ async function setupRoutes(opts: { reciter?: Reciter } = {}) {
   const ffmpeg: Ffmpeg = async (args) => {
     const out = args.at(-1)!;
     if (out.endsWith('.m4a')) mixes.push(args);
-    if (out.endsWith('.mp4')) videos.push(args);
+    // Only the videos: a story also makes its picture turn by turn (piece-*.mp4).
+    if (out.endsWith('video.mp4')) videos.push(args);
     if (out.includes('framed-')) frames.push(args);
     if (out.endsWith('.m4a') || out.endsWith('.mp4')) writeFileSync(out, 'x');
     return '';
@@ -172,6 +173,17 @@ test('readPerson asks the fast model, and takes a name only when the words hold 
   assert.equal(calls[0].label, 'person');
   assert.equal(calls[0].fast, true);
   assert.ok(calls[0].user.includes(`<words>\n${words}\n</words>`));
+});
+
+test('matchPhotos places each pick by the number of its pair, leaving a skipped pair without one', async () => {
+  const calls: { label: string; user: string }[] = [];
+  const ai = new LiveAi((async (c: { label: string; user: string }) => {
+    calls.push(c);
+    return { shots: [{ pair: 3, photo: 1 }, { pair: 1, photo: 2 }, { pair: 9, photo: 1 }] };
+  }) as unknown as StructuredCaller);
+  assert.deepEqual(await ai.matchPhotos({ photos: ['a scooter', 'a desk'], pairs: ['one / two', 'three / four', 'five'] }), [1, -1, 0]);
+  assert.equal(calls[0].label, 'match');
+  assert.ok(calls[0].user.includes('<pairs>\n1. one / two\n2. three / four\n3. five\n</pairs>'));
 });
 
 test('tribute checks the person', async () => {

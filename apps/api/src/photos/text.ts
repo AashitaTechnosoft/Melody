@@ -11,7 +11,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCanvas, GlobalFonts, type Canvas, type SKRSContext2D } from '@napi-rs/canvas';
-import { wordTimings } from '@songmate/shared/src/words.ts';
+import { partProgress, wordTimings, type WordTiming } from '@songmate/shared/src/words.ts';
 import {
   dedicationLine,
   LYRIC_POP_SCALE,
@@ -495,6 +495,279 @@ export async function lyricTrack(lines: LyricLine[], durationMs: number, dir: st
   return { inputArgs: ['-protocol_whitelist', 'file', '-f', 'concat', '-safe', '0', '-i', list], x: LYRIC_X, y: lyricY(style.place, style.dedication) };
 }
 
+// ---- "For someone": a title on top, the words two lines at a time below ----
+
+/** The captions' image and where it goes: room for two lines, each on two rows at most. */
+export const STORY_H = 520;
+export const STORY_Y = 1380;
+/** Where the middle of a pair sits in that image, and the highest the first row of a long pair may go (under the photo). */
+const STORY_MID = 233;
+const STORY_TOP = 90;
+/** The sung words, and the title and credit. */
+const STORY_GOLD = '#FFD800';
+const STORY_TITLE_GOLD = '#FFD23F';
+const STORY_EDGE = 'rgba(8, 5, 4, 0.95)';
+const STORY_MAX_W = W - 2 * 36;
+/** A line keeps one row, shrinking down to `min` to fit; only a longer one takes two. */
+const STORY_PX = { max: 65, min: 54 } as const;
+/** The gold moves on this often. */
+const STORY_STEP_MS = 100;
+/** A pair comes this long before its first word and stays this long after its last (unless the next comes first). */
+const STORY_LEAD_MS = 500;
+const STORY_HOLD_MS = 1500;
+/** A pair fades in and out over these, drawn in steps of STORY_FADE_STEP_MS. */
+const STORY_FADE_IN_MS = 240;
+const STORY_FADE_OUT_MS = 200;
+const STORY_FADE_STEP_MS = 60;
+/** Frames are saved this many at once (PNG encoding runs off the main thread). */
+const STORY_AT_ONCE = 4;
+/** The title's image: from the top of the video down to just above the photo. */
+const STORY_TITLE_H = 300;
+/** How dark the story's backdrop is at each height (y, alpha), over its blurred photo and under the frame. */
+const STORY_SHADE = [[0, 0.74], [240, 0.3], [400, 0.12], [520, 0], [1080, 0], [1300, 0.32], [1400, 0.42], [1500, 0.62], [1750, 0.86], [1920, 0.88]] as const;
+
+interface StoryWord {
+  text: string;
+  x: number;
+  w: number;
+  baseline: number;
+  rtl: boolean;
+}
+
+/** A pair of lines laid out: one size for both, the words of the first line before those of the second. */
+interface StoryLayout {
+  px: number;
+  fonts: string[];
+  words: (StoryWord & { line: number })[];
+}
+
+function layoutPair(g: SKRSContext2D, texts: string[], serif: boolean): StoryLayout {
+  const width = (line: number, px: number, s: string) => {
+    g.font = fontFor(texts[line], px, serif);
+    return g.measureText(s).width;
+  };
+  // A line has one row when it fits at the smallest size, else two; then the pair takes one size.
+  const rows: { line: number; words: string[] }[] = [];
+  texts.forEach((text, line) => {
+    const words = text.split(' ');
+    const one = words.length < 2 || width(line, STORY_PX.min, text) <= STORY_MAX_W;
+    for (const row of one ? [words] : split2(words, (s) => width(line, STORY_PX.max, s))) rows.push({ line, words: row });
+  });
+  const widest = Math.max(...rows.map((r) => width(r.line, STORY_PX.max, r.words.join(' '))));
+  const px = Math.max(16, Math.min(STORY_PX.max, Math.floor((STORY_PX.max * STORY_MAX_W) / widest)));
+
+  const lineH = px * 1.4;
+  const gap = px * 0.6;
+  const top = Math.max(STORY_TOP, STORY_MID - (rows.length * lineH + (texts.length - 1) * gap) / 2);
+  const words: StoryLayout['words'] = [];
+  rows.forEach((row, r) => {
+    const rtlLine = isRtl(texts[row.line]);
+    const widths = row.words.map((w) => width(row.line, px, w));
+    const space = width(row.line, px, ' ');
+    const flags = row.words.map((w) => (/\p{L}/u.test(w) ? isRtl(w) : rtlLine));
+    let x = (W - widths.reduce((a, b) => a + b, 0) - space * (row.words.length - 1)) / 2;
+    const at: number[] = [];
+    for (const i of visualOrder(flags, rtlLine)) {
+      at[i] = x;
+      x += widths[i] + space;
+    }
+    const baseline = top + r * lineH + row.line * gap + px * 1.05;
+    row.words.forEach((text, i) => words.push({ text, x: at[i], w: widths[i], baseline, rtl: flags[i], line: row.line }));
+  });
+  return { px, fonts: texts.map((t) => fontFor(t, px, serif)), words };
+}
+
+/** One still of a pair: every word white with a dark edge, and gold over the part of it already said (`fills`, 0..1). */
+function drawPair(g: SKRSContext2D, l: StoryLayout, fills: number[]): void {
+  g.clearRect(0, 0, W, STORY_H);
+  g.textAlign = 'left';
+  g.textBaseline = 'alphabetic';
+  g.lineJoin = 'round';
+  const write = (word: StoryLayout['words'][number], how: 'strokeText' | 'fillText') => {
+    g.font = l.fonts[word.line];
+    g.direction = word.rtl ? 'rtl' : 'ltr';
+    g[how](word.text, word.x, word.baseline);
+  };
+  // All the edges first, so no word's edge lies over its neighbour.
+  g.save();
+  g.lineWidth = l.px * 0.14;
+  g.strokeStyle = STORY_EDGE;
+  g.shadowColor = 'rgba(0, 0, 0, 0.6)';
+  g.shadowBlur = 8;
+  g.shadowOffsetY = 2;
+  for (const word of l.words) write(word, 'strokeText');
+  g.restore();
+
+  l.words.forEach((word, i) => {
+    const fill = fills[i];
+    if (fill < 1) {
+      g.fillStyle = '#FFFFFF';
+      write(word, 'fillText');
+    }
+    if (fill <= 0) return;
+    g.save();
+    if (fill < 1) {
+      const pad = l.px * 0.2;
+      const done = word.w * fill;
+      g.beginPath();
+      g.rect(word.rtl ? word.x + word.w - done : word.x - pad, word.baseline - l.px * 1.25, done + pad, l.px * 1.8);
+      g.clip();
+    }
+    g.fillStyle = STORY_GOLD;
+    write(word, 'fillText');
+    g.restore();
+  });
+}
+
+/**
+ * The captions of a "For someone" video as one ffmpeg input (STORY_H tall, overlaid at STORY_Y): a pair of
+ * lines at a time, fading in, filling with gold from left to right as it is spoken or sung, and fading out.
+ * Undefined without words.
+ */
+export async function storyCaptions(pairs: { lines: LyricLine[] }[], durationMs: number, dir: string, serif = false): Promise<Overlay | undefined> {
+  const total = Math.max(1, Math.round(durationMs));
+  const clamp = (ms: number) => Math.min(total, Math.max(0, Math.round(ms)));
+  const clean = pairs
+    .map((p) => p.lines.map((l) => ({ ...l, text: l.text.normalize('NFC').replace(/\s+/g, ' ').trim() })).filter((l) => l.text))
+    .filter((lines) => lines.length);
+  if (!clean.length) return undefined;
+  registerFonts();
+  const measure = createCanvas(W, STORY_H).getContext('2d');
+
+  // What is on screen when: a still (undefined: nothing) up to `end`, back to back.
+  const track: { still?: number; end: number }[] = [];
+  const stills: { layout: StoryLayout; fills: number[]; alpha: number }[] = [];
+  let cursor = 0;
+  const add = (end: number, still?: number) => {
+    if (end <= cursor) return;
+    track.push({ still, end });
+    cursor = end;
+  };
+  for (const [i, lines] of clean.entries()) {
+    const next = clean[i + 1];
+    const show = Math.max(cursor, clamp(lines[0].startMs - STORY_LEAD_MS));
+    const end = Math.max(...lines.map((l) => l.endMs));
+    // The next pair may cut the wait short, never the last word.
+    const hide = Math.min(clamp(end + STORY_HOLD_MS), next ? clamp(Math.max(end + STORY_FADE_OUT_MS, next[0].startMs - STORY_LEAD_MS)) : total);
+    if (hide <= show) continue;
+    add(show);
+    const layout = layoutPair(measure, lines.map((l) => l.text), serif);
+    // Every word of the pair with its times, in the layout's order (a line with no times fills at once).
+    const times = lines.flatMap((line): WordTiming[] => {
+      const timed = wordTimings(line);
+      const words = line.text.split(' ');
+      return timed.length === words.length ? timed : words.map((text) => ({ text, startMs: line.startMs, endMs: line.startMs, midi: null, parts: [] }));
+    });
+    const fillsAt = (ms: number) =>
+      times.map((w) => {
+        if (ms >= w.endMs) return 1;
+        if (ms <= w.startMs) return 0;
+        const part = partProgress(w, ms);
+        return Math.max(0, (part.index + part.frac) / Math.max(1, w.parts.length));
+      });
+    const fadeIn = Math.min(STORY_FADE_IN_MS, (hide - show) / 3);
+    const fadeOut = Math.min(STORY_FADE_OUT_MS, (hide - show) / 3);
+    let shown = '';
+    for (let at = show; at < hide; ) {
+      const fading = at < show + fadeIn || at >= hide - fadeOut;
+      const until = fading ? Math.min(hide, at + STORY_FADE_STEP_MS) : Math.min(hide - fadeOut, at + STORY_STEP_MS);
+      const mid = (at + until) / 2;
+      const alpha = Math.round(Math.min(1, (mid - show) / fadeIn, (hide - mid) / fadeOut) * 8) / 8;
+      const fills = fillsAt(mid);
+      const key = `${alpha}:${fills.map((f, k) => Math.round((f * layout.words[k].w) / 8)).join()}`;
+      if (key !== shown) {
+        add(at, stills.length - 1);
+        stills.push({ layout, fills, alpha });
+        shown = key;
+      }
+      // Every word gold and shown in full: one picture holds until the pair fades.
+      at = !fading && fills.every((f) => f >= 1) ? hide - fadeOut : until;
+    }
+    add(hide, stills.length - 1);
+  }
+  add(total);
+
+  const file = (still: number | undefined) => join(dir, still === undefined ? 'story-blank.png' : `story-${String(still).padStart(5, '0')}.png`);
+  await savePng(createCanvas(W, STORY_H), file(undefined));
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: STORY_AT_ONCE }, async () => {
+      const canvas = createCanvas(W, STORY_H);
+      const g = canvas.getContext('2d');
+      // A fading pair is drawn whole first and laid on at its strength, so its edge and fill fade as one.
+      const whole = createCanvas(W, STORY_H);
+      const wholeG = whole.getContext('2d');
+      while (next < stills.length) {
+        const i = next++;
+        const { layout, fills, alpha } = stills[i];
+        if (alpha >= 1) drawPair(g, layout, fills);
+        else {
+          drawPair(wholeG, layout, fills);
+          g.clearRect(0, 0, W, STORY_H);
+          g.globalAlpha = alpha;
+          g.drawImage(whole, 0, 0);
+          g.globalAlpha = 1;
+        }
+        await savePng(canvas, file(i));
+      }
+    }),
+  );
+
+  // The concat demuxer plays the last file for no time unless it is listed again.
+  const body = track.map((t, i) => `file ${quote(file(t.still))}\nduration ${sec(t.end - (track[i - 1]?.end ?? 0))}\n`).join('');
+  const list = join(dir, 'story.ffconcat');
+  await writeFile(list, `ffconcat version 1.0\n${body}file ${quote(file(track[track.length - 1].still))}\n`);
+  return { inputArgs: ['-protocol_whitelist', 'file', '-f', 'concat', '-safe', '0', '-i', list], x: 0, y: STORY_Y };
+}
+
+/** A "For someone" video's shading as a 1080x1920 PNG: the backdrop darkens towards the top and, more, the bottom. */
+export async function storyShade(dir: string): Promise<string> {
+  const canvas = createCanvas(W, H);
+  const g = canvas.getContext('2d');
+  const shade = g.createLinearGradient(0, 0, 0, H);
+  for (const [y, alpha] of STORY_SHADE) shade.addColorStop(y / H, `rgba(0, 0, 0, ${alpha})`);
+  g.fillStyle = shade;
+  g.fillRect(0, 0, W, H);
+  return savePng(canvas, join(dir, 'shade.png'));
+}
+
+/**
+ * The title of a "For someone" video, a 1080xSTORY_TITLE_H PNG kept at the top for the whole of it: big and
+ * gold with a dark red edge, and a thin line under it.
+ */
+export async function storyBanner(headline: string, dir: string, serif = false): Promise<string> {
+  registerFonts();
+  const canvas = createCanvas(W, STORY_TITLE_H);
+  const g = canvas.getContext('2d');
+  const text = headline.normalize('NFC').replace(/\s+/g, ' ').trim();
+  if (text) {
+    const font = (px: number) => fontFor(text, px, serif);
+    const fitted = fit(g, text.split(' '), W - 80, { max: 84, oneMin: 60, min: 46 }, font);
+    const px = fitted.rows.length > 1 ? Math.min(60, fitted.px) : fitted.px;
+    const lineH = px * 1.3;
+    const top = fitted.rows.length > 1 ? 60 : 90;
+    g.font = font(px);
+    g.direction = isRtl(text) ? 'rtl' : 'ltr';
+    g.textAlign = 'center';
+    g.textBaseline = 'alphabetic';
+    g.lineJoin = 'round';
+    const strings = fitted.rows.map((r) => r.join(' '));
+    g.save();
+    g.lineWidth = px * 0.13;
+    g.strokeStyle = '#3A0A0E';
+    g.shadowColor = 'rgba(0, 0, 0, 0.55)';
+    g.shadowBlur = 10;
+    g.shadowOffsetY = 3;
+    strings.forEach((s, i) => g.strokeText(s, W / 2, top + i * lineH + px));
+    g.restore();
+    g.fillStyle = STORY_TITLE_GOLD;
+    strings.forEach((s, i) => g.fillText(s, W / 2, top + i * lineH + px));
+    g.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    g.fillRect(W / 2 - 150, top + strings.length * lineH + px * 0.28, 300, 3);
+  }
+  return savePng(canvas, join(dir, 'banner.png'));
+}
+
 // ---- Dedication ----
 
 /** The dedication strip: across the top of the frame, below where phones put their own buttons. */
@@ -577,9 +850,10 @@ export async function dedicationCard(d: VideoDedication, dir: string, serif = fa
 
 /**
  * The closing credit: a transparent 1080x1920 PNG with a dark scrim over the whole frame and the lines
- * centred, the first in gold and the rest white. Undefined when there are no lines.
+ * centred, the first in gold and the rest white. In a story (`story`) they are bigger and edged, its gold.
+ * Undefined when there are no lines.
  */
-export async function creditCard(lines: string[], dir: string): Promise<string | undefined> {
+export async function creditCard(lines: string[], dir: string, story = false): Promise<string | undefined> {
   const texts = lines.map((l) => l.normalize('NFC').replace(/\s+/g, ' ').trim()).filter(Boolean);
   if (!texts.length) return undefined;
   registerFonts();
@@ -591,8 +865,8 @@ export async function creditCard(lines: string[], dir: string): Promise<string |
   g.textBaseline = 'alphabetic';
   const rows = texts.map((text, i) => {
     const font = (px: number) => fontFor(text, px);
-    const { px, rows: r } = fit(g, text.split(' '), W - 160, { max: i === 0 ? 56 : 46, oneMin: 36, min: 30 }, font);
-    return { font, px, strings: r.map((w) => w.join(' ')), rtl: isRtl(text), color: i === 0 ? HEADLINE_GOLD : '#FFFFFF' };
+    const { px, rows: r } = fit(g, text.split(' '), W - 160, { max: i === 0 ? 56 : story ? 54 : 46, oneMin: 36, min: 30 }, font);
+    return { font, px, strings: r.map((w) => w.join(' ')), rtl: isRtl(text), color: i > 0 ? '#FFFFFF' : story ? STORY_TITLE_GOLD : HEADLINE_GOLD };
   });
   const gap = 36;
   const heights = rows.map((r) => r.px * 1.4 * r.strings.length);
@@ -601,7 +875,14 @@ export async function creditCard(lines: string[], dir: string): Promise<string |
     g.font = r.font(r.px);
     g.direction = r.rtl ? 'rtl' : 'ltr';
     g.fillStyle = r.color;
-    r.strings.forEach((s, j) => g.fillText(s, W / 2, y + j * r.px * 1.4 + r.px * 1.05));
+    g.lineWidth = r.px * 0.14;
+    g.lineJoin = 'round';
+    g.strokeStyle = STORY_EDGE;
+    r.strings.forEach((s, j) => {
+      const baseline = y + j * r.px * 1.4 + r.px * 1.05;
+      if (story) g.strokeText(s, W / 2, baseline);
+      g.fillText(s, W / 2, baseline);
+    });
     y += heights[i] + gap;
   }
   return savePng(canvas, join(dir, 'credit.png'));

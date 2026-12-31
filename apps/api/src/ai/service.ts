@@ -68,6 +68,11 @@ export interface AiService {
   suggestShayari(input: SuggestShayariInput & PhotoNotes & { count: number }): Promise<ShayariText[]>;
   /** `input.count` different tributes (spoken shayari) for one person, for POST /api/dedications/:id/tribute. */
   writeTribute(input: { person: DedicationPerson; count: number } & PhotoNotes): Promise<Tribute[]>;
+  /**
+   * For a "For someone" video: which photo (from 0) each pair of lines is about, going by what the photos
+   * show (their descriptions); -1 for a pair it gave none. Null without an AI, or when it can't say. Never throws.
+   */
+  matchPhotos(input: { photos: string[]; pairs: string[] }): Promise<number[] | null>;
   /** Who a dedication is for, read from what was written about them, for POST /api/dedications/read. */
   readPerson(details: string): Promise<PersonReading>;
   /**
@@ -159,6 +164,10 @@ export class OffAi implements AiService {
 
   async writeTribute(): Promise<Tribute[]> {
     throw new HttpError(503, 'ai_not_configured', 'Writing a shayari is not set up on this server yet: it needs an AI key. You can still write your own.');
+  }
+
+  async matchPhotos(): Promise<number[] | null> {
+    return null;
   }
 
   /** The app then reads the words itself (readPersonWords). */
@@ -283,12 +292,23 @@ const ProofreadSchema = z.object({
 /** The longest the person waits for proofreading; after it the lines are shown as written. */
 const PROOFREAD_MS = 15_000;
 
+const MatchSchema = z.object({
+  shots: z
+    .array(
+      z.object({
+        pair: z.number().int().describe('The number of the entry in <pairs>.'),
+        photo: z.number().int().describe('The number of the photo to show for it (1 is the first).'),
+      }),
+    )
+    .describe('One for every entry in <pairs>, in order.'),
+});
+
 const TributeSchema = z.object({
   tributes: z.array(
     z.object({
       angle: z.string().describe('A few words naming the angle this take uses.'),
       headline: z.string().describe('The title for the whole video: the greeting and the name, at most 40 characters.'),
-      opening: z.array(z.string()).describe('4–8 lines spoken before the song, one line per entry, the last being the greeting with the name.'),
+      opening: z.array(z.string()).describe('4–8 lines (8–12 when photos are given) spoken before the song, one line per entry, the last being the greeting with the name.'),
       closing: z.array(z.string()).describe('2–4 lines spoken after the song, one line per entry, ending with the greeting.'),
     }),
   ),
@@ -558,6 +578,21 @@ export class LiveAi implements AiService {
       maxTokens: 8000,
     });
     return pickTribute(out.tributes, input);
+  }
+
+  async matchPhotos(input: { photos: string[]; pairs: string[] }): Promise<number[] | null> {
+    // Nothing is known about any photo: they take turns.
+    if (!input.pairs.length || !input.photos.some((p) => p.trim())) return null;
+    try {
+      const out = await this.call({ label: 'match', system: P.MATCH_SYSTEM, user: P.matchUserPrompt(input), schema: MatchSchema, effort: 'low', fast: true, maxTokens: 4000 });
+      // Each is placed by its pair's number, so a short answer only leaves the pairs it skipped to their turn.
+      const picks = Array<number>(input.pairs.length).fill(-1);
+      for (const s of out.shots) if (s.pair >= 1 && s.pair <= picks.length) picks[s.pair - 1] = s.photo - 1;
+      return picks;
+    } catch (err) {
+      console.warn('[ai] match:', err instanceof Error ? err.message : err);
+      return null;
+    }
   }
 
   async rewriteSection(song: Song, section: SectionKind, instruction?: string): Promise<Omit<RawLine, 'section'>[]> {

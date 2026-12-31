@@ -824,13 +824,16 @@ test('a dedication video plays the combined track (not the song URL), whole, fra
   assert.deepEqual(asked, [`${a.id}:d1:ded-song`]);
   assert.equal((await maker.get(a.id, v.id)).status, 'done');
   assert.equal((await maker.get(a.id, v.id)).durationMs, 120_000);
-  const args = seen[0];
+  const args = seen.find((x) => x.at(-1)!.endsWith('video.mp4'))!;
   assert.ok(args.some((x) => x.endsWith('song.m4a')));
   const g = args[args.indexOf('-filter_complex') + 1];
-  // Each photo was framed once, before the video; the video itself works on those pictures.
+  // Each photo was framed once, over its shaded backdrop; the picture is made from those turn by turn,
+  // and the video reads the turns joined.
   assert.equal(framedStills.length, 2);
-  assert.ok(framedStills.every((a) => a.join(' ').includes('boxblur=30:2')));
-  assert.ok(args.some((x) => x.endsWith('framed-0.jpg')) && args.some((x) => x.endsWith('framed-1.jpg')));
+  assert.ok(framedStills.every((a) => a.join(' ').includes('boxblur=30:2') && a.some((x) => x.endsWith('shade.png'))));
+  const pieces = seen.filter((x) => /piece-\d+\.mp4$/.test(x.at(-1)!));
+  for (const n of [0, 1]) assert.ok(pieces.some((p) => p.some((x) => x.endsWith(`framed-${n}.jpg`))), `no turn of photo ${n}`);
+  assert.ok(args.some((x) => x.endsWith('picture.ffconcat')));
   assert.doesNotMatch(g, /boxblur/);
   assert.match(g, /\[credit\]overlay=0:0:enable='gte\(t,115\)'/);
 });

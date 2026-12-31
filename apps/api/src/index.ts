@@ -222,7 +222,7 @@ const clips = clipMakerFromEnv();
 console.log(clips ? `[clips] AI video: ${clips.name}` : '[clips] AI video is off (no GEMINI_API_KEY or VEO_PROJECT); animated pictures zoom instead.');
 const clipSeconds = Number(process.env.VIDEO_CLIP_SECONDS) > 0 ? Number(process.env.VIDEO_CLIP_SECONDS) : undefined;
 const videoFfmpeg = ffmpegTool(undefined, 900_000);
-const photoVideos = new PhotoVideoMaker({ repo, storage: audioStorage, ffmpeg: videoFfmpeg, clips, clipSeconds, dedications: new DedicationMixer({ repo, storage: audioStorage, ffmpeg: videoFfmpeg }) });
+const photoVideos = new PhotoVideoMaker({ repo, storage: audioStorage, ffmpeg: videoFfmpeg, clips, clipSeconds, dedications: new DedicationMixer({ repo, storage: audioStorage, ffmpeg: videoFfmpeg }), matchPhotos: (photos, pairs) => ai.matchPhotos({ photos, pairs }) });
 // "For someone" speaks its shayari with Gemini speech and OpenAI speech (Urdu: OpenAI first); with neither key it is off.
 const reciter =
   config.geminiApiKey || config.openAiApiKey

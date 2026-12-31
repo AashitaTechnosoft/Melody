@@ -108,7 +108,12 @@ export const CreateSongInputSchema = z.object({
     .max(STYLE_TEXT_MAX, `Describe the style in at most ${STYLE_TEXT_MAX} characters.`)
     .optional()
     .transform((t) => cleanStyleText(t) || undefined),
-  photoIds: ideaPhotoIds,
+  // More than an idea's box takes: a "For someone" song is written from all the photos of its video.
+  photoIds: z
+    .array(PhotoIdSchema)
+    .max(PHOTO_LIMITS.videoMax, `At most ${PHOTO_LIMITS.videoMax} photos.`)
+    .refine((ids) => new Set(ids).size === ids.length, 'Each photo once.')
+    .optional(),
   backgroundPhotoId: PhotoIdSchema.nullish(),
 }) satisfies z.ZodType<CreateSongInput>;
 

@@ -15,7 +15,8 @@ export const DEDICATION_INPUT_LIMITS = {
   detailsMin: 10,
   tributeLine: 70,
   openingMin: 4,
-  openingMax: 8,
+  // With photos the opening is longer: six pairs of short lines, each pair over one photo.
+  openingMax: 12,
   closingMin: 2,
   closingMax: 4,
   photos: 20,
@@ -133,9 +134,13 @@ export function dedicationSongInput(p: DedicationPerson, t: Tribute, photoIds: s
   const from = p.from.trim();
   const greeting = occasionGreeting(p.occasion, name, p.language);
   const head = `A song for ${name}${relation ? ` (${relation})` : ''}${from ? `, from ${from}` : ''}, for ${OCCASION_WORDS[p.occasion]}.`;
-  const chorus = `Sing the name "${name}" in the chorus (like "${name}… o ${name}…"). End with a chorus that is a greeting for ${name}: "${greeting}".`;
+  const chorus = `Open the song with the chorus: its first line sings the name, like "${name}… o ${name}…", and the next praises them; that chorus comes back later. End with a chorus that is a greeting for ${name}: "${greeting}".`;
+  // The video shows one of their photos for each two lines (apps/api/src/photos/story.ts).
+  const pictures = photoIds.length
+    ? 'Write in pairs of lines. Each pair of a verse takes its picture from one of their photos, going through them in order: the smile, the place, what they are doing. Sing it to them as heartfelt praise; never list their clothes or describe a photo.'
+    : '';
   const spoken = `A shayari is spoken before the song; do not repeat its lines: ${t.opening.map((s) => s.trim()).join(' / ')}`;
-  const join = (details: string) => [head, details, chorus, spoken].filter(Boolean).join('\n');
+  const join = (details: string) => [head, details, chorus, pictures, spoken].filter(Boolean).join('\n');
   let details = p.details.trim();
   let thoughts = join(details);
   if (thoughts.length > THOUGHTS_MAX) {
@@ -151,7 +156,7 @@ export function dedicationSongInput(p: DedicationPerson, t: Tribute, photoIds: s
     language: p.language,
     isDuet: false,
     tempo: 'medium',
-    // The video takes all of them (from the dedication); a song's idea takes only a few.
-    photoIds: photoIds.slice(0, PHOTO_LIMITS.perIdea),
+    // The song is written from all of them, as its video shows them all.
+    photoIds: photoIds.slice(0, PHOTO_LIMITS.videoMax),
   };
 }

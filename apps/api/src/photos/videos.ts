@@ -5,6 +5,9 @@
  * turning gold (text.ts), and each photo gets a light, measured touch-up (touchup.ts). Without one, each
  * photo shows for a few seconds in silence. POST /api/photo-videos/plan says what a video would be.
  *
+ * A "For someone" video (input.dedicationId) is laid out as a story instead (story.ts): the title stays on
+ * top, the words go two lines at a time, spoken and then sung, and each pair has its own photo, framed.
+ *
  * One video is made at a time on the server (ffmpeg is heavy), and each person has one at a time.
  * The video is saved under videos/<id>.mp4; progress is kept in the repo like a tool run.
  */
@@ -20,8 +23,9 @@ import { ToolError, type Ffmpeg } from '../tools/audio.ts';
 import type { DedicationMixer } from '../dedications/mix.ts';
 import type { ClipMaker } from './clips.ts';
 import { renderMockTrack } from '../music/synth.ts';
-import { MAX_ZOOM, planVideo, type Span, type VideoPlan, type ZoomKey } from './plan.ts';
-import { DEDICATION_Y, creditCard, dedicationCard, lyricTrack, sparkle, titleCard, type Overlay } from './text.ts';
+import { MAX_ZOOM, planVideo, type Span, type VideoPlan, type VideoSegment, type ZoomKey } from './plan.ts';
+import { DEDICATION_Y, creditCard, dedicationCard, lyricTrack, sparkle, storyBanner, storyCaptions, storyShade, titleCard, type Overlay } from './text.ts';
+import { linePairs, photosForPairs, storySegments, type Pair } from './story.ts';
 import { clipKey } from './keys.ts';
 import { limiter, measureTouchUp, touchUpFilter, touchUpPreview } from './touchup.ts';
 
@@ -54,9 +58,17 @@ const CREDIT_S = 5;
 const CREDIT_FADE_S = 0.5;
 /** The framed layout: the photo fits this box (plus a border), its centre at FRAME_CY. */
 // Clear of the headline strip above (its text ends near y 350) and of the lyric band below (LYRIC_Y 1380).
-const FRAME_W = 960;
-const FRAME_H = 960;
-const FRAME_CY = 890;
+export interface FrameBox {
+  w: number;
+  h: number;
+  cy: number;
+}
+const FRAME: FrameBox = { w: 960, h: 960, cy: 890 };
+/** "For someone": as large as fits between its title (ends near y 225) and its two lines (from about y 1500), zoomed or not. */
+const STORY_FRAME: FrameBox = { w: 1010, h: 1140, cy: 850 };
+/** A story's photos fade into each other this fast, and zoom about the frame's middle. */
+const STORY_BLEND_S = 0.5;
+const STORY_FOCUS_Y = (STORY_FRAME.cy / VIDEO_H).toFixed(4);
 const FRAME_BORDER = 6;
 /** Sparkles and music bars come and go over this long. */
 const EASE_S = 0.8;
@@ -94,6 +106,31 @@ export function zoomExpr(keys: ZoomKey[]): string {
 const spansEnvelope = (spans: Span[], v = 'T') =>
   spans.map((s) => `clip((${v}-${sec(s.startMs)})/${EASE_S},0,1)*clip((${sec(s.endMs)}-${v})/${EASE_S},0,1)`).join('+') || '0';
 
+/**
+ * ffmpeg arguments for one turn of a story's picture: its framed still (1080x1920) drifting by its zoom
+ * keys, faded in over the still `before` it (held at the zoom it ended on). A story changes photo every
+ * few seconds, and one ffmpeg run with them all needs memory for each (about 75 MB a turn, measured), so
+ * each turn is made on its own and the video reads them joined (VideoParts.picture).
+ */
+export function storyPieceArgs(o: { still: string; zoom: ZoomKey[]; frames: number; before?: { still: string; z: number }; out: string }): string[] {
+  const loop = (path: string, frames: number) => ['-protocol_whitelist', 'file', '-loop', '1', '-framerate', String(FPS), '-t', (frames / FPS).toFixed(3), '-i', path];
+  const drift = (z: string) =>
+    `scale=${VIDEO_W * 2}:${VIDEO_H * 2},zoompan=z='${z}':x='(iw-iw/zoom)*${FOCUS_X}':y='(ih-ih/zoom)*${STORY_FOCUS_Y}':d=1:s=${VIDEO_W}x${VIDEO_H}:fps=${FPS},scale=out_range=tv,format=yuv420p,setsar=1,settb=1/${FPS}`;
+  const blend = o.before ? Math.min(Math.round(STORY_BLEND_S * FPS), Math.floor(o.frames / 2)) : 0;
+  const graph = blend
+    ? [`[0:v]${drift(o.before!.z.toFixed(4))}[a]`, `[1:v]${drift(zoomExpr(o.zoom))}[b]`, `[a][b]xfade=transition=fade:duration=${(blend / FPS).toFixed(3)}:offset=0,trim=end_frame=${o.frames}[v]`]
+    : [`[0:v]${drift(zoomExpr(o.zoom))},trim=end_frame=${o.frames}[v]`];
+  return [
+    '-y',
+    ...(blend ? loop(o.before!.still, blend) : []),
+    ...loop(o.still, o.frames),
+    '-filter_complex', graph.join(';'), '-map', '[v]',
+    // Read once more by the video's own run: close to the original and small on disk (a song's turns add up).
+    // No B-frames, so the joined pieces keep exact times.
+    '-c:v', 'libx264', '-preset', 'superfast', '-bf', '0', '-crf', '18', '-r', String(FPS), '-pix_fmt', 'yuv420p', o.out,
+  ];
+}
+
 /** Everything that goes into one video. */
 export interface VideoParts {
   /**
@@ -123,26 +160,53 @@ export interface VideoParts {
    * only a photo with an AI clip is framed in this graph, since its picture moves.
    */
   frame?: 'fill' | 'framed';
+  /** The photos already made into one picture track (an ffconcat list of pieces): only the layers go over it. */
+  picture?: string;
+  /** storyBanner's 1080x1920 PNG: over the whole video, under the words. */
+  banner?: string;
   /** The closing credit card (creditCard's PNG): over the last CREDIT_S, topmost. */
   credit?: string;
 }
 
 /** The filters that draw one framed picture: the blurred, darkened copy filling the screen, the photo fitted in a bordered frame over it. */
-function framing(bg: string, fg: string, out: string, n: number): string[] {
+function framing(bg: string, fg: string, out: string, n: number, box: FrameBox = FRAME): string[] {
   return [
     `${bg}scale=${VIDEO_W}:${VIDEO_H}:force_original_aspect_ratio=increase,crop=${VIDEO_W}:${VIDEO_H},boxblur=30:2,eq=brightness=-0.18[bgb${n}]`,
-    `${fg}scale=${FRAME_W}:${FRAME_H}:force_original_aspect_ratio=decrease,pad=iw+${2 * FRAME_BORDER}:ih+${2 * FRAME_BORDER}:${FRAME_BORDER}:${FRAME_BORDER}:color=white@0.85[fgb${n}]`,
-    `[bgb${n}][fgb${n}]overlay=(W-w)/2:${FRAME_CY}-h/2:eof_action=repeat${out}`,
+    `${fg}scale=${box.w}:${box.h}:force_original_aspect_ratio=decrease,pad=iw+${2 * FRAME_BORDER}:ih+${2 * FRAME_BORDER}:${FRAME_BORDER}:${FRAME_BORDER}:color=white@0.85[fgb${n}]`,
+    `[bgb${n}][fgb${n}]overlay=(W-w)/2:${box.cy}-h/2:eof_action=repeat${out}`,
+  ];
+}
+
+/**
+ * A story's framed picture: the photo whole in its thin white border, a soft shadow under it, over a blurred,
+ * darker copy of it that the shade (input 1, storyShade's PNG) deepens towards the top and the bottom.
+ */
+function storyStill(touchUp: string, box: FrameBox): string[] {
+  const at = (dy = 0) => `(W-w)/2:${box.cy + dy}-h/2`;
+  const fit = `scale=${box.w}:${box.h}:force_original_aspect_ratio=decrease,pad=iw+${2 * FRAME_BORDER}:ih+${2 * FRAME_BORDER}:${FRAME_BORDER}:${FRAME_BORDER}:color=white@0.85`;
+  return [
+    `[0:v]${touchUp ? `${touchUp},` : ''}split=3[bg][fg][sh]`,
+    `[bg]scale=${VIDEO_W}:${VIDEO_H}:force_original_aspect_ratio=increase,crop=${VIDEO_W}:${VIDEO_H},boxblur=30:2,lutrgb=r=val*0.66:g=val*0.66:b=val*0.66[blur]`,
+    `[blur][1:v]overlay=0:0[back]`,
+    `[fg]${fit}[photo]`,
+    // The shadow: a mask the frame's size, softened, painted black.
+    `[sh]${fit},format=gray,lutyuv=y=150,pad=iw+96:ih+96:48:48:color=black,boxblur=20:2,split[mask][ink]`,
+    `[ink]lutyuv=y=0[black]`,
+    `[black][mask]alphamerge[shadow]`,
+    `[back][shadow]overlay=${at(14)}[shaded]`,
+    `[shaded][photo]overlay=${at()}[framed]`,
   ];
 }
 
 /**
  * One framed picture, drawn once (a 1080x1920 high-quality JPEG: the video re-reads a looped still on every frame,
  * and a PNG of this size cost 3x the render time to decode): the photo touched up, then framed over its own blurred copy.
+ * With `shade` (a story's), in the story's own look.
  */
-export function framedStillArgs(src: string, touchUp: string, out: string): string[] {
-  const graph = [`[0:v]${touchUp ? `${touchUp},` : ''}split=2[bg][fg]`, ...framing('[bg]', '[fg]', '[framed]', 0)].join(';');
-  return ['-y', '-protocol_whitelist', 'file', '-i', src, '-filter_complex', graph, '-map', '[framed]', '-frames:v', '1', '-q:v', '2', out];
+export function framedStillArgs(src: string, touchUp: string, out: string, box: FrameBox = FRAME, shade?: string): string[] {
+  const graph = shade ? storyStill(touchUp, box) : [`[0:v]${touchUp ? `${touchUp},` : ''}split=2[bg][fg]`, ...framing('[bg]', '[fg]', '[framed]', 0, box)];
+  const inputs = [src, ...(shade ? [shade] : [])].flatMap((path) => ['-protocol_whitelist', 'file', '-i', path]);
+  return ['-y', ...inputs, '-filter_complex', graph.join(';'), '-map', '[framed]', '-frames:v', '1', '-q:v', '2', out];
 }
 
 /**
@@ -169,7 +233,7 @@ export function videoArgs(v: VideoParts): string[] {
   const blends = (t: VideoTransition | undefined) => t === 'fade' || t === 'slide';
   // A crossfade or slide overlaps two photos: the photo before it runs on by `xs` under the next one.
   const xs = gaps.some(blends) ? Math.min(BLEND_S, ...plan.segments.map((s) => (s.endMs - s.startMs) / 2000)) : 0;
-  const parts = plan.segments.map((s, i) => {
+  const parts = (v.picture ? [] : plan.segments).map((s, i) => {
     const before = i > 0 ? gaps[i - 1] : undefined;
     const after = i < last ? gaps[i] : undefined;
     const ms = s.endMs - s.startMs + (blends(after) ? xs * 1000 : 0);
@@ -210,7 +274,10 @@ export function videoArgs(v: VideoParts): string[] {
     filters.push(`${src}${body}trim=end_frame=${frames},setsar=1${fades.map((f) => `,${f}`).join('')},scale=out_range=tv,format=yuv420p,settb=1/${FPS}[p${i}]`);
     return `[p${i}]`;
   });
-  if (!gaps.some(blends)) {
+  if (v.picture) {
+    const k = input(['-protocol_whitelist', 'file', '-f', 'concat', '-safe', '0', '-i', v.picture]);
+    filters.push(`[${k}:v]setpts=PTS-STARTPTS[base]`);
+  } else if (!gaps.some(blends)) {
     filters.push(`${parts.join('')}concat=n=${parts.length}:v=1:a=0[base]`);
   } else {
     // Photo by photo: a crossfade or slide starts where the plan changes photo and lasts `xs` (the photo
@@ -258,6 +325,12 @@ export function videoArgs(v: VideoParts): string[] {
       );
       over(`[bar${i}]`, `0:${BARS_Y}`);
     });
+  }
+
+  if (v.banner) {
+    const k = input(['-protocol_whitelist', 'file', '-loop', '1', '-framerate', String(FPS), '-t', sec(plan.durationMs), '-i', v.banner]);
+    filters.push(`[${k}:v]format=rgba,fade=t=in:d=0.6:alpha=1[banner]`);
+    over('[banner]', '0:0');
   }
 
   if (v.lyrics) {
@@ -335,6 +408,8 @@ export interface PhotoVideoDeps {
   clipSeconds?: number;
   /** Joins a dedication's recitation and song into one track (DedicationMixer.combined); without it, dedication videos are refused. */
   dedications?: { combined: DedicationMixer['combined'] };
+  /** "For someone": which photo (from 0) each pair of lines is about, going by what the photos show; without it the photos take turns. */
+  matchPhotos?: (photos: string[], pairs: string[]) => Promise<number[] | null>;
 }
 
 const toPublic = ({ userId: _, ...v }: StoredPhotoVideo): PhotoVideo => v;
@@ -480,6 +555,7 @@ export class PhotoVideoMaker {
       let song = stored;
       // A dedication plays its whole combined track (the recitation, the song, the closing lines).
       const length = input.dedicationId ? 'full' : (input.length ?? 'clip');
+      const story = input.dedicationId !== undefined;
       if (song) {
         await save({ progress: 15, step: 'Getting the song' });
         let file: { bytes: Uint8Array; contentType: string } | undefined;
@@ -493,7 +569,15 @@ export class PhotoVideoMaker {
           await writeFile(audio.path, file.bytes);
         }
       }
-      const plan = planVideo(paths.length, audio ? song : undefined, length, input.range, photoOrder(photos.map((p) => p.id), input));
+      let plan = planVideo(paths.length, audio ? song : undefined, length, input.range, photoOrder(photos.map((p) => p.id), input));
+      // The story's photos follow its words: a pair of lines at a time, each with the photo it is about.
+      let pairs: Pair[] = [];
+      if (story && audio) {
+        pairs = linePairs(plan.lines);
+        const words = pairs.map((pair) => pair.lines.map((l) => l.text).join(' / '));
+        const picks = photos.length > 1 && words.length ? await this.deps.matchPhotos?.(photos.map((p) => p.description), words).catch(() => null) : null;
+        plan = { ...plan, segments: storySegments(pairs, photosForPairs(pairs.length, paths.length, picks), paths.length, plan.durationMs), chorus: [], music: [] };
+      }
       if (gone) return;
 
       // A photo that can't be measured is used as it is.
@@ -512,15 +596,25 @@ export class PhotoVideoMaker {
       const still = input.motion === 'animate' && clips.some((c) => !c);
 
       // A framed photo is drawn once here, so the video's own filters work on a plain 9:16 picture.
-      if (input.frame === 'framed') {
+      const frame = story ? 'framed' : input.frame;
+      if (frame === 'framed') {
         await save({ progress: 20, step: 'Framing your photos' });
+        const shade = story ? await storyShade(dir) : undefined;
         for (const [i, path] of paths.entries()) {
           if (clips[i]) continue;
           const framed = join(dir, `framed-${i}.jpg`);
-          await ffmpeg(framedStillArgs(path, touchUps[i], framed));
+          await ffmpeg(framedStillArgs(path, touchUps[i], framed, story ? STORY_FRAME : FRAME, shade));
           paths[i] = framed;
           touchUps[i] = '';
         }
+        if (gone) return;
+      }
+
+      // A story's picture is made turn by turn first (storyPieceArgs), so its many turns cost no memory.
+      let picture: string | undefined;
+      if (story) {
+        await save({ progress: 25, step: 'Putting your photos to the song' });
+        picture = await this.storyPicture(plan.segments, paths, dir, (done) => save({ progress: 25 + Math.round((done / plan.segments.length) * 35) }), () => gone);
         if (gone) return;
       }
 
@@ -533,11 +627,16 @@ export class PhotoVideoMaker {
         motion: input.motion,
         transition: input.transition,
         transitions: input.transitions,
-        frame: input.frame,
+        frame,
+        picture,
       };
       const serif = input.font === 'serif';
-      if (input.dedication) parts.dedication = await dedicationCard(input.dedication, dir, serif);
-      if (audio && song) {
+      if (story) {
+        await save({ progress: 60, step: 'Writing the words on' });
+        parts.banner = await storyBanner(input.dedication?.headline ?? '', dir, serif);
+        if (audio) parts.lyrics = await storyCaptions(pairs, plan.durationMs, dir, serif);
+      } else if (input.dedication) parts.dedication = await dedicationCard(input.dedication, dir, serif);
+      if (!story && audio && song) {
         await save({ progress: 22, step: input.lyrics === false ? 'Getting the title ready' : 'Writing the words on' });
         const title = song.title.trim();
         if (title) parts.title = { path: await titleCard(title, dir), again: length === 'full' };
@@ -557,10 +656,10 @@ export class PhotoVideoMaker {
         }
         if (plan.chorus.length) parts.sparkle = await sparkle(dir);
       }
-      if (input.credit?.length) parts.credit = await creditCard(input.credit, dir);
+      if (input.credit?.length) parts.credit = await creditCard(input.credit, dir, story);
       if (gone) return;
 
-      await save({ progress: 25, step: audio ? 'Putting your photos to the song' : 'Putting your photos together' });
+      await save({ progress: story ? 70 : 25, step: audio ? 'Putting your photos to the song' : 'Putting your photos together' });
       const out = parts.out;
       await ffmpeg(videoArgs(parts));
       if (gone) return;
@@ -580,6 +679,34 @@ export class PhotoVideoMaker {
       clearInterval(beat);
       if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
     }
+  }
+
+  /**
+   * A story's turns made one at a time (`stills`: each photo framed) and listed in order as one picture
+   * track. Frames are counted from the video's start, so the turns add up to its length exactly.
+   */
+  private async storyPicture(segments: VideoSegment[], stills: string[], dir: string, onDone: (done: number) => Promise<unknown>, gone: () => boolean): Promise<string> {
+    const frameAt = (ms: number) => Math.round((ms / 1000) * FPS);
+    const names: string[] = [];
+    for (const [i, s] of segments.entries()) {
+      if (gone()) break;
+      const name = `piece-${String(i).padStart(3, '0')}.mp4`;
+      const before = segments[i - 1];
+      await this.deps.ffmpeg(
+        storyPieceArgs({
+          still: stills[s.photoIndex],
+          zoom: s.zoom,
+          frames: Math.max(1, frameAt(s.endMs) - frameAt(s.startMs)),
+          ...(before && { before: { still: stills[before.photoIndex], z: before.zoom.at(-1)!.z } }),
+          out: join(dir, name),
+        }),
+      );
+      names.push(name);
+      await onDone(i + 1);
+    }
+    const list = join(dir, 'picture.ffconcat');
+    await writeFile(list, `ffconcat version 1.0\n${names.map((n) => `file '${n}'\n`).join('')}`);
+    return list;
   }
 
   /**

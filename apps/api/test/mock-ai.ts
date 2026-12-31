@@ -206,6 +206,15 @@ export class MockAi implements AiService {
     });
   }
 
+  /** What matchPhotos answers (tests set it); null, as when the AI can't say, and the photos take turns. */
+  matches: number[] | null = null;
+  matchesAsked: { photos: string[]; pairs: string[] }[] = [];
+
+  async matchPhotos(input: { photos: string[]; pairs: string[] }): Promise<number[] | null> {
+    this.matchesAsked.push(input);
+    return this.matches;
+  }
+
   async writeTribute(input: { person: DedicationPerson; count: number } & PhotoNotes): Promise<Tribute[]> {
     this.photoNotes.push(input.photoNotes);
     const name = input.person.name;
