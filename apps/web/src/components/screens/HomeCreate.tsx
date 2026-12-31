@@ -237,6 +237,28 @@ export function HomeCreate() {
               {tGift("needName")}
             </p>
           )}
+          {/* The voice of the shayari, asked beside the name: the person picks it. */}
+          {isGift && (
+            <div role="group" aria-label={tGift("voice")} className="flex items-center gap-1.5">
+              <span className="px-3 text-[13px] text-muted">{tGift("voice")}</span>
+              {(["male", "female"] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={gift.choices.voice === v}
+                  onClick={() => gift.change({ voice: v })}
+                  className={cx("min-h-11 flex-1 rounded-full px-4 text-sm font-semibold transition-colors duration-150", gift.choices.voice === v ? "bg-fg text-bg" : "bg-card text-fg hover:bg-card-hover")}
+                >
+                  {tGift(v === "male" ? "voiceMale" : "voiceFemale")}
+                </button>
+              ))}
+            </div>
+          )}
+          {isGift && gift.tried && gift.missing.voice && (
+            <p role="status" className="px-5 text-[13px] font-medium text-accent">
+              {tGift("needVoice")}
+            </p>
+          )}
           {/* A new box for each kind: speaking into one stops when another is chosen. */}
           <IdeaInput
             key={kind}

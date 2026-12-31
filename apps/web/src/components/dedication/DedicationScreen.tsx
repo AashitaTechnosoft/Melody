@@ -10,7 +10,8 @@ import { invalidate } from "@/lib/query";
 import { useT } from "@/lib/i18n";
 import { Button, Card, Field, LinkButton, Notice, PageSkeleton, Toggle, cx } from "@/components/ui";
 import { ErrorState } from "@/components/ApiState";
-import { takeMakeOnOpen, voiceToMake } from "@/lib/dedicationHandoff";
+import { doneMaking, making, startMaking } from "@/lib/dedicationHandoff";
+import { JobFailed, withRetry } from "@/lib/retry";
 import { dedicationError, INPUT, TributeEditor, tributeUsable } from "@/components/dedication/DedicationForm";
 
 const POLL_MS = 1500;
@@ -24,7 +25,7 @@ const WAITING: Steps = { song: "wait", voice: "wait", video: "wait" };
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** The song's job failed (as opposed to a request that did). */
-class SongFailed extends Error {}
+class SongFailed extends JobFailed {}
 
 export function DedicationScreen({ id }: { id: string }) {
   const [d, setD] = useState<Dedication | null>(null);
@@ -32,7 +33,7 @@ export function DedicationScreen({ id }: { id: string }) {
   const [tries, setTries] = useState(0);
   useEffect(() => {
     let live = true;
-    api.getDedication(id).then(
+    withRetry(() => api.getDedication(id), () => !live).then(
       (x) => live && setD(x),
       (err) => live && setError(err),
     );
@@ -60,7 +61,7 @@ function Loaded({ first }: { first: Dedication }) {
   const [d, setD] = useState(first);
   // What is being edited here; the saved copy is `d`.
   const [tribute, setTribute] = useState<Tribute | null>(first.tribute);
-  const [voice, setVoice] = useState<ReciteVoice>(() => voiceToMake(first.id) ?? first.recitation?.voice ?? "male");
+  const [voice, setVoice] = useState<ReciteVoice>(() => making(first.id)?.voice ?? first.recitation?.voice ?? "male");
   const [credit, setCredit] = useState(first.credit);
   const [steps, setSteps] = useState<Steps>(WAITING);
   /** Progress of the step being done, 0..1. */
@@ -146,7 +147,8 @@ function Loaded({ first }: { first: Dedication }) {
   };
 
   /** Makes the song (or follows the one being made); the dedication keeps its id as soon as it exists. */
-  const makeSong = async (from: Dedication) => {
+  const makeSong = async (songKey: string) => {
+    const from = latest.current;
     if (from.songId) {
       // Only a song that is gone (404) is made again; any other error is a blip, not a reason for a second song.
       const song = await api.getSong(from.songId).catch((err) => {
@@ -161,12 +163,13 @@ function Loaded({ first }: { first: Dedication }) {
       }
     }
     if (!from.tribute) return;
-    const song = await createDraft(dedicationSongInput(from.person, from.tribute, from.photoIds));
-    const job = await api.generate(song.id);
+    // The same key on another try: the server hands back the song already written, not a second one.
+    const song = await createDraft(dedicationSongInput(from.person, from.tribute, from.photoIds), { idempotencyKey: songKey });
     invalidate(keys.songs);
-    // Saved on top of whatever the voice step has stored by now (the server keeps its recitation).
+    // Saved on top of whatever the voice step has stored by now (the server keeps its recitation), and before
+    // the music is asked for, so another try finds this song.
     keep(await api.saveDedication(from.id, { ...bodyOf(latest.current), songId: song.id }));
-    await waitForSong(job.jobId);
+    await waitForSong((await api.generate(song.id)).jobId);
   };
 
   const bodyOf = (x: Dedication) => ({ person: x.person, photoIds: x.photoIds, tribute: x.tribute, songId: x.songId, credit: x.credit });
@@ -195,6 +198,10 @@ function Loaded({ first }: { first: Dedication }) {
 
   const makeIt = async () => {
     if (running || !usable) return;
+    // Remembered until it ends, so a reload on the way carries on by itself.
+    const run = startMaking(first.id, voice, latest.current.videoId);
+    // What can pass is tried again before anything is said (lib/retry.ts).
+    const stopped = () => !alive.current;
     setRunning(true);
     setError(null);
     setSongFailed(false);
@@ -204,16 +211,17 @@ function Loaded({ first }: { first: Dedication }) {
     setProgress(0);
     try {
       // The song and the voice are made from the saved words.
-      const from = dirty || !d.tribute ? await save() : latest.current;
+      if (dirty || !d.tribute) await withRetry(save, stopped);
       const [song, voiceDone] = await Promise.allSettled([
-        makeSong(from).then(() => setSteps((s) => ({ ...s, song: "done" }))),
-        recite(from).then(() => setSteps((s) => ({ ...s, voice: "done" }))),
+        withRetry(() => makeSong(run.songKey), stopped).then(() => setSteps((s) => ({ ...s, song: "done" }))),
+        withRetry(() => recite(latest.current), stopped).then(() => setSteps((s) => ({ ...s, voice: "done" }))),
       ]);
       if (!alive.current) return;
       if (song.status === "rejected") {
         if (song.reason instanceof SongFailed || isApiError(song.reason, "song_failed")) {
+          doneMaking(first.id);
           // A new song next time; the shayari and its recording stay.
-          keep(await api.saveDedication(from.id, { ...bodyOf(latest.current), songId: null }).catch(() => latest.current));
+          keep(await api.saveDedication(first.id, { ...bodyOf(latest.current), songId: null }).catch(() => latest.current));
           setSongFailed(true);
           // A machine's stack trace says nothing to the person: only what came before it, kept short.
           setSongWhy(song.reason instanceof Error ? song.reason.message.split("Traceback")[0].trim().slice(0, 160) : "");
@@ -225,15 +233,26 @@ function Loaded({ first }: { first: Dedication }) {
       if (voiceDone.status === "rejected") throw voiceDone.reason;
       setSteps({ song: "done", voice: "done", video: "doing" });
       setProgress(0);
-      const started = await api.makeDedicationVideo(from.id, {});
-      const done = await waitForVideo(started.id);
+      // Another try follows the video already started; only a failed one is made anew.
+      let videoId: string | null = null;
+      const done = await withRetry(async () => {
+        videoId ??= (await api.makeDedicationVideo(first.id, {})).id;
+        keep({ ...latest.current, videoId });
+        const v = await waitForVideo(videoId);
+        if (v?.status === "failed") {
+          videoId = null;
+          throw new JobFailed(t("videoFailed"));
+        }
+        return v;
+      }, stopped);
       if (!done || !alive.current) return;
-      if (done.status === "failed") throw new Error(t("videoFailed"));
+      doneMaking(first.id);
       setVideo(done);
       setSteps({ song: "done", voice: "done", video: "done" });
       invalidate(keys.songs);
     } catch (err) {
       if (alive.current) {
+        doneMaking(first.id);
         setError(err);
         setSteps(WAITING);
       }
@@ -242,17 +261,21 @@ function Loaded({ first }: { first: Dedication }) {
     }
   };
 
-  // Create was pressed on the form: the video is made at once.
+  // On opening: a video made earlier is shown (or followed, if it is still being made), and one asked for
+  // (Create, or before a reload) and not there yet is made at once.
+  const opened = useRef(false);
   useEffect(() => {
-    if (takeMakeOnOpen(first.id)) queueMicrotask(() => void makeIt());
-    // Only on opening; makeIt reads what the screen holds then.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [first.id]);
-
-  // A video made earlier: shown again (or followed, if it is still being made).
-  useEffect(() => {
-    if (!first.videoId || !first.tribute || !first.recitation || first.recitation.tributeKey !== tributeKey(first.tribute)) return;
-    const videoId = first.videoId;
+    // Once for this screen: React runs effects twice in development.
+    if (opened.current) return;
+    opened.current = true;
+    const run = making(first.id);
+    const saved = first.videoId && first.tribute && first.recitation && first.recitation.tributeKey === tributeKey(first.tribute) ? first.videoId : null;
+    // The video it had before this one was asked for is not the one asked for.
+    const videoId = saved === run?.before ? null : saved;
+    if (!videoId) {
+      if (run) queueMicrotask(() => void makeIt());
+      return;
+    }
     (async () => {
       try {
         let v = await api.getPhotoVideo(videoId);
@@ -268,19 +291,23 @@ function Loaded({ first }: { first: Dedication }) {
           } finally {
             if (alive.current) setRunning(false);
           }
-          if (!alive.current) return;
         }
+        if (!alive.current) return;
         if (v.status === "done") {
+          doneMaking(first.id);
           setVideo(v);
           setSteps({ song: "done", voice: "done", video: "done" });
-        } else {
-          setSteps(WAITING);
+          return;
         }
       } catch {
         // An old video that is gone: the screen just starts fresh.
-        if (alive.current) setSteps(WAITING);
       }
+      if (!alive.current) return;
+      if (run) void makeIt();
+      else setSteps(WAITING);
     })();
+    // Only on opening; makeIt reads what the screen holds then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [first]);
 
   // The video as a file, made as soon as it is shown: the share menu must open inside the tap
@@ -439,7 +466,7 @@ function Loaded({ first }: { first: Dedication }) {
 
       <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-20 -mx-4 bg-bg px-4 py-3 sm:mx-0 sm:px-0 lg:bottom-0 lg:py-5">
         <Button size="lg" className="w-full" disabled={running || !usable} aria-busy={running} onClick={() => void makeIt()}>
-          {running && <Loader2 className="size-5 animate-spin" aria-hidden />} {songFailed ? t("retry") : t("makeIt")}
+          {running && <Loader2 className="size-5 animate-spin" aria-hidden />} {t("makeIt")}
         </Button>
       </div>
     </div>

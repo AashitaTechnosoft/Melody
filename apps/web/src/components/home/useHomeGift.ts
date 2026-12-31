@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * "For someone" on home: their name, what is written about them, their photos and More options. Start makes
- * it from here: the shayari is written, and the dedication's screen opens making the song and video.
+ * "For someone" on home: their name, the voice, what is written about them, their photos and More options.
+ * Start makes it from here: the shayari is written, and the dedication's screen opens making the song and video.
  */
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -18,11 +18,12 @@ export interface GiftChoices {
   ownOccasion: string;
   from: string | null;
   language: Language | null;
-  voice: ReciteVoice;
+  /** The voice that speaks the shayari: picked under their name, nothing is assumed. */
+  voice: ReciteVoice | null;
   credit: Dedication["credit"];
 }
 
-const NONE: GiftChoices = { relation: null, ownOccasion: "", from: null, language: null, voice: "male", credit: { show: true, creator: "" } };
+const NONE: GiftChoices = { relation: null, ownOccasion: "", from: null, language: null, voice: null, credit: { show: true, creator: "" } };
 
 export function useHomeGift() {
   const router = useRouter();
@@ -46,7 +47,7 @@ export function useHomeGift() {
   const language: Language = choices.language ?? reading.language ?? "hindi";
   const own = choices.ownOccasion.trim();
   const occasion: DedicationOccasion | null = own ? "justBecause" : (chip ?? reading.occasion);
-  const missing = { name: !name.trim(), occasion: !occasion, photos: photos.photos.length < PHOTO_LIMITS.videoMin };
+  const missing = { name: !name.trim(), voice: !choices.voice, occasion: !occasion, photos: photos.photos.length < PHOTO_LIMITS.videoMin };
   const filled = [pickedName === null && reading.name, choices.relation === null && reading.relation, !chip && !own && reading.occasion, choices.from === null && reading.from].some(Boolean);
 
   const change = (p: Partial<GiftChoices>) => setChoices((c) => ({ ...c, ...p }));
@@ -59,7 +60,8 @@ export function useHomeGift() {
   const make = async () => {
     if (writing || photos.uploading.length) return;
     setTried(true);
-    if (!occasion || missing.name || missing.photos) return;
+    const voice = choices.voice;
+    if (!occasion || !voice || missing.name || missing.photos) return;
     const person: DedicationPerson = {
       name: name.trim(),
       relation: relation.trim(),
@@ -75,7 +77,7 @@ export function useHomeGift() {
     setError(null);
     try {
       const credit = { show: choices.credit.show, creator: choices.credit.creator.trim() };
-      const id = await createDedication({ person, photoIds: photos.photos.map((p) => p.id), credit, voice: choices.voice }, mine.signal);
+      const id = await createDedication({ person, photoIds: photos.photos.map((p) => p.id), credit, voice }, mine.signal);
       if (!id) return;
       // The next one starts empty; the dedication holds the photos now.
       setDetails("");
