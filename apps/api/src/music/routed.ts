@@ -4,7 +4,8 @@
  *  - GPU box on: ACE-Step with our style LoRAs (and own voice with Seed-VC), as before.
  *  - GPU box off: Lyria on the Gemini API, split on the API server's CPU (lyria.ts), so songs are
  *    made in under two minutes whether the box is on or not.
- *  - A GPU render that fails because the box went off midway is made again with Lyria.
+ *  - A GPU render that fails because the box went off midway is made again with Lyria, and so is one
+ *    that fails because the box is on but can't run the model (its GPU memory full, say).
  *  - Own voice needs Seed-VC on the GPU (on a CPU it takes ~19 minutes), so such a song waits for the
  *    box, as `waiting_for_gpu`, and is made as soon as it answers; the user is told when it is ready.
  *  - Box off and Gemini's prepaid credits used up (HTTP 402, or known so from service-alerts.ts): the
@@ -20,6 +21,8 @@ import type { AudioShifter } from './variants.ts';
 const WAIT_POLL_MS = 30_000;
 /** An own-voice song gives up after waiting this long for the box. */
 const MAX_WAIT_MS = 12 * 60 * 60_000;
+/** The box answered, but could not run its model: nothing to do with the song. */
+const BOX_BROKEN = /out of memory|CUDA error|error initializing model/i;
 export const GPU_WAIT_GAVE_UP = 'The studio stayed closed too long to sing this in your voice. Please try again later.';
 export const STUDIO_WAIT_GAVE_UP = 'The studio stayed closed too long to make this song. Please try again later.';
 
@@ -56,10 +59,11 @@ export class RoutedMusicProvider implements MusicProvider {
       try {
         return await this.gpu.generate(song, onProgress, opts);
       } catch (err) {
-        // Only a box that stopped answering hands the song over; any other failure is the song's own.
+        // Only a box that stopped answering or can't run its model hands the song over; any other failure is the song's own.
         this.watch.forget();
-        if (ownVoice || (await this.watch.isOn())) throw err;
-        this.log(`[music] ${song.id}: the GPU box went off while making it (${err instanceof Error ? err.message : err}); making it with ${this.fallback.name}`);
+        const broken = BOX_BROKEN.test(err instanceof Error ? err.message : String(err));
+        if (ownVoice || (!broken && (await this.watch.isOn()))) throw err;
+        this.log(`[music] ${song.id}: the GPU box ${broken ? "can't run its model" : 'went off while making it'} (${err instanceof Error ? err.message : err}); making it with ${this.fallback.name}`);
         return this.withFallback(song, onProgress, opts);
       }
     }

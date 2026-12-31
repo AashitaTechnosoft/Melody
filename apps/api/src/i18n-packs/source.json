@@ -1130,7 +1130,8 @@
    "create": "Create",
    "needName": "Write their name.",
    "needOccasion": "Choose what it is for.",
-   "shayariReady": "Your shayari is ready. Now we’re making the song."
+   "shayariReady": "Your shayari is ready. Now we’re making the song.",
+   "needVoice": "Choose a voice."
   },
   "lyricsEditor": {
    "cantEdit": "Existing songs can't be edited.",

@@ -215,7 +215,8 @@ function Loaded({ first }: { first: Dedication }) {
           // A new song next time; the shayari and its recording stay.
           keep(await api.saveDedication(from.id, { ...bodyOf(latest.current), songId: null }).catch(() => latest.current));
           setSongFailed(true);
-          setSongWhy(song.reason instanceof Error ? song.reason.message : "");
+          // A machine's stack trace says nothing to the person: only what came before it, kept short.
+          setSongWhy(song.reason instanceof Error ? song.reason.message.split("Traceback")[0].trim().slice(0, 160) : "");
           setSteps((s) => ({ ...s, song: "wait" }));
           return;
         }

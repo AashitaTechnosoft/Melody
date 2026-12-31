@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ImagePlus, Loader2, Plus, Sparkles, X } from "lucide-react";
-import { DEDICATION_INPUT_LIMITS, DEDICATION_OCCASIONS, LANGUAGES, PHOTO_LIMITS, type DedicationOccasion, type Language, type Tribute } from "@songmate/shared";
+import { DEDICATION_INPUT_LIMITS, DEDICATION_OCCASIONS, LANGUAGES, PHOTO_LIMITS, type DedicationOccasion, type ReciteVoice, type Language, type Tribute } from "@songmate/shared";
 import { ApiError, errorMessage } from "@/lib/api";
 import { createDedication } from "@/lib/dedicationHandoff";
 import { languageLabel } from "@/lib/songs";
@@ -90,6 +90,8 @@ export function DedicationForm() {
   const occasionName = ownOccasion?.trim() ?? "";
   const from = pickedFrom ?? reading.from;
   const language = pickedLanguage ?? reading.language ?? "hindi";
+  // The voice that speaks the shayari: the person picks it, nothing is assumed.
+  const [voice, setVoice] = useState<ReciteVoice | null>(null);
   // "Create" was pressed: what is still missing is said.
   const [tried, setTried] = useState(false);
   const nameInput = useRef<HTMLInputElement>(null);
@@ -119,7 +121,7 @@ export function DedicationForm() {
   /** One press: the shayari is written and saved, and its screen opens making the song and video. */
   const create = async () => {
     if (writing || uploading.length) return;
-    if (!person.name || !hasOccasion || !hasPhotos) {
+    if (!person.name || !voice || !hasOccasion || !hasPhotos) {
       setTried(true);
       if (!person.name) {
         nameInput.current?.focus({ preventScroll: true });
@@ -133,7 +135,7 @@ export function DedicationForm() {
     setWriting(true);
     setError(null);
     try {
-      const id = await createDedication({ person, photoIds, credit: { show: true, creator: "" } }, mine.signal);
+      const id = await createDedication({ person, photoIds, credit: { show: true, creator: "" }, voice }, mine.signal);
       if (!id) return setWriting(false);
       router.push(`/app/for/${id}`);
     } catch (err) {
@@ -224,6 +226,26 @@ export function DedicationForm() {
           {ask && (
             <p id="ask-name" role="status" className="mt-2 text-[13px] font-medium text-accent">
               {t("needName")}
+            </p>
+          )}
+        </Field>
+        <Field label={t("voice")}>
+          <div role="group" aria-label={t("voice")} className="flex gap-1.5">
+            {(["male", "female"] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                aria-pressed={voice === v}
+                onClick={() => setVoice(v)}
+                className={cx("min-h-11 flex-1 rounded-full px-4 text-sm font-semibold transition-colors duration-150", voice === v ? "bg-fg text-bg" : "bg-fg/[0.06] text-fg hover:bg-fg/[0.1]")}
+              >
+                {t(v === "male" ? "voiceMale" : "voiceFemale")}
+              </button>
+            ))}
+          </div>
+          {tried && !voice && (
+            <p role="status" className="mt-2 text-[13px] font-medium text-accent">
+              {t("needVoice")}
             </p>
           )}
         </Field>

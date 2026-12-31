@@ -476,6 +476,14 @@ test('RoutedMusicProvider hands a song to Lyria when the box goes off midway, bu
   assert.deepEqual(log, ['acestep plain', 'lyria plain', 'acestep plain']);
 });
 
+test('RoutedMusicProvider makes the song with Lyria when the box is on but its GPU memory is full', async () => {
+  const log: string[] = [];
+  const full = new Error('ACE-Step task x failed: Error initializing model: CUDA error: out of memory');
+  const routed = new RoutedMusicProvider(provider('acestep', log, full), provider('lyria', log), watchOf(true, true), { log: () => {} });
+  assert.equal((await routed.generate(song(), () => {})).audio.full, '/lyria.mp3');
+  assert.deepEqual(log, ['acestep plain', 'lyria plain']);
+});
+
 test('RoutedMusicProvider makes an own-voice song wait for the GPU box, then gives up after the limit', async () => {
   const log: string[] = [];
   const steps: string[] = [];
