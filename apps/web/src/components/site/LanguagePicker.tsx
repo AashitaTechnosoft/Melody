@@ -15,9 +15,9 @@ import { useLang, useT } from "@/lib/i18n";
  * In a header (`up` off) the menu hangs below; on phones it hangs from the header's right edge (the
  * button's box is not positioned below `sm`), so it never runs off a narrow screen. `up` opens it above
  * the button, left-aligned, for the sidebar's foot. `compact` keeps only the globe below 400px, for the
- * app's crowded phone top bar.
+ * app's crowded phone top bar. `plain` drops the outline, to match the Tools button beside it in the app.
  */
-export function LanguagePicker({ up = false, compact = false }: { up?: boolean; compact?: boolean }) {
+export function LanguagePicker({ up = false, compact = false, plain = false }: { up?: boolean; compact?: boolean; plain?: boolean }) {
   const { lang, shown, loading, failed, setLang } = useLang();
   const t = useT("nav");
   const [open, setOpen] = useState(false);
@@ -107,7 +107,8 @@ export function LanguagePicker({ up = false, compact = false }: { up?: boolean; 
         className={cx(
           "inline-flex min-h-11 items-center gap-1.5 rounded-full border bg-card px-3 text-sm font-semibold text-fg transition-colors duration-200 max-[359px]:px-2.5",
           "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
-          open ? "border-accent" : "border-line hover:border-line-strong",
+          plain && "lg:min-h-10",
+          open ? "border-accent" : plain ? "border-transparent hover:bg-card-hover" : "border-line hover:border-line-strong",
         )}
       >
         {loading ? (

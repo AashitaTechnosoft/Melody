@@ -3,21 +3,17 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ImagePlus, Loader2, Plus, Sparkles, X } from "lucide-react";
-import { DEDICATION_INPUT_LIMITS, DEDICATION_OCCASIONS, LANGUAGES, PHOTO_LIMITS, readPersonWords, type DedicationOccasion, type Language, type Photo, type Tribute } from "@songmate/shared";
-import { api, ApiError, errorMessage } from "@/lib/api";
-import { makeOnOpen, takenByDedication, useDedicationStart, type DedicationStart } from "@/lib/dedicationHandoff";
-import { newId } from "@/lib/ideas";
+import { DEDICATION_INPUT_LIMITS, DEDICATION_OCCASIONS, LANGUAGES, PHOTO_LIMITS, type DedicationOccasion, type Language, type Tribute } from "@songmate/shared";
+import { ApiError, errorMessage } from "@/lib/api";
+import { createDedication } from "@/lib/dedicationHandoff";
 import { languageLabel } from "@/lib/songs";
 import { useT, type T } from "@/lib/i18n";
 import { Button, Field, Notice, cx } from "@/components/ui";
 import { InlineError } from "@/components/ApiState";
 import { Advanced } from "@/components/create/Advanced";
 import { ActionBar, ChipRow, CreateKindSwitch } from "@/components/create/parts";
-import { photoError, uploadPhoto } from "@/components/create/IdeaPhotos";
+import { MAX_GIFT_PHOTOS as MAX_PHOTOS, useGiftPhotos } from "./useGiftPhotos";
 import { usePersonReading } from "./usePersonReading";
-
-/** The most photos a video takes (the form allows no more than that). */
-const MAX_PHOTOS = Math.min(PHOTO_LIMITS.videoMax, DEDICATION_INPUT_LIMITS.photos);
 
 /** The words for the API's error codes of this section (the codes the routes answer with). */
 const ERROR_KEYS = {
@@ -75,13 +71,6 @@ export function TributeEditor({ tribute, onChange }: { tribute: Tribute; onChang
   );
 }
 
-interface Uploading {
-  key: string;
-  preview: string;
-}
-
-let nextKey = 0;
-
 export function DedicationForm() {
   const t = useT("dedication");
   const router = useRouter();
@@ -104,45 +93,13 @@ export function DedicationForm() {
   // "Create" was pressed: what is still missing is said.
   const [tried, setTried] = useState(false);
   const nameInput = useRef<HTMLInputElement>(null);
-  const [photos, setPhotos] = useState<Photo[]>([]);
-  const [uploading, setUploading] = useState<Uploading[]>([]);
-  const [photoNote, setPhotoNote] = useState<string | null>(null);
+  const { photos, uploading, note: photoNote, add, remove, full } = useGiftPhotos();
   const [writing, setWriting] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const previews = useRef(new Set<string>());
   const ctrl = useRef<AbortController | null>(null);
 
-  // What was typed on the home page fills the form (also when this page was kept, hidden, since an earlier visit).
-  const handed = useDedicationStart();
-  const [applied, setApplied] = useState<DedicationStart | null>(null);
-  if (handed && handed !== applied) {
-    setApplied(handed);
-    setOccasion(handed.occasion);
-    setOwnOccasion(null);
-    // Who the new words are about: the name typed there, else the one they give.
-    const theirs = handed.name || readPersonWords(handed.details).name;
-    // Somebody else: the last person's name, relation, photos and shayari don't belong to them.
-    if (theirs && name.trim() && name.trim() !== theirs) {
-      setName(null);
-      setRelation(null);
-      setPhotos([]);
-    }
-    if (handed.name) setName(handed.name);
-    if (handed.details) setDetails(handed.details);
-    setError(null);
-  }
-  useEffect(() => {
-    if (applied) takenByDedication(applied);
-  }, [applied]);
-
-  useEffect(() => {
-    const all = previews.current;
-    return () => {
-      for (const url of all) URL.revokeObjectURL(url);
-      ctrl.current?.abort();
-    };
-  }, []);
+  useEffect(() => () => ctrl.current?.abort(), []);
 
   const person = {
     name: name.trim(),
@@ -158,35 +115,6 @@ export function DedicationForm() {
   const hasPhotos = photos.length >= PHOTO_LIMITS.videoMin;
   const ask = tried && !name.trim();
   const filled = [pickedName === null && reading.name, pickedRelation === null && reading.relation, pickedOccasion === null && ownOccasion === null && reading.occasion, pickedFrom === null && reading.from].some(Boolean);
-
-  const add = async (files: File[]) => {
-    setPhotoNote(null);
-    const take = files.slice(0, Math.max(0, MAX_PHOTOS - photos.length - uploading.length));
-    await Promise.all(
-      take.map(async (file) => {
-        const key = `up-${nextKey++}`;
-        const preview = URL.createObjectURL(file);
-        previews.current.add(preview);
-        setUploading((u) => [...u, { key, preview }]);
-        try {
-          const photo = await uploadPhoto(file);
-          setPhotos((now) => (now.length >= MAX_PHOTOS ? now : [...now, photo]));
-        } catch (err) {
-          setPhotoNote(photoError(err));
-        } finally {
-          setUploading((u) => u.filter((x) => x.key !== key));
-          URL.revokeObjectURL(preview);
-          previews.current.delete(preview);
-        }
-      }),
-    );
-  };
-
-  const remove = (id: string) => {
-    setPhotos((now) => now.filter((p) => p.id !== id));
-    // Best effort: a photo nobody uses any more.
-    void api.deletePhoto(id).catch(() => {});
-  };
 
   /** One press: the shayari is written and saved, and its screen opens making the song and video. */
   const create = async () => {
@@ -205,11 +133,8 @@ export function DedicationForm() {
     setWriting(true);
     setError(null);
     try {
-      const [tribute] = (await api.suggestTribute({ person, photoIds, count: 1 }, mine.signal)).takes;
-      if (mine.signal.aborted || !tribute) return setWriting(false);
-      const id = newId();
-      await api.saveDedication(id, { person, photoIds, tribute, credit: { show: true, creator: "" } });
-      makeOnOpen(id);
+      const id = await createDedication({ person, photoIds, credit: { show: true, creator: "" } }, mine.signal);
+      if (!id) return setWriting(false);
       router.push(`/app/for/${id}`);
     } catch (err) {
       if (!mine.signal.aborted) setError(err);
@@ -251,7 +176,7 @@ export function DedicationForm() {
                 </span>
               </li>
             ))}
-            {photos.length + uploading.length < MAX_PHOTOS && (
+            {!full && (
               <li>
                 <input
                   ref={fileInput}

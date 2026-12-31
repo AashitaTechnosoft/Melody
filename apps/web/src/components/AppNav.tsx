@@ -3,12 +3,12 @@
 import { Suspense, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Check, ChevronDown, ChevronRight, Globe, Home, LoaderCircle, LogIn, Mic, Moon, PlusCircle, Settings, SlidersHorizontal, User } from "lucide-react";
-import { STORY_LANGS, storyLangInfo } from "@songmate/shared";
+import { ChevronRight, Home, LogIn, Mic, Moon, PlusCircle, Settings, SlidersHorizontal, User } from "lucide-react";
 import type { ApiUser } from "@/lib/api";
 import { useAccount } from "@/lib/data";
-import { useLang, useT, type T } from "@/lib/i18n";
+import { useT, type T } from "@/lib/i18n";
 import { Logo } from "./brand";
+import { LanguagePicker } from "./site/LanguagePicker";
 import { useTheme } from "./ThemeToggle";
 import { cx } from "./ui";
 
@@ -18,7 +18,7 @@ const NAV = [
   { href: "/app/create", key: "create", icon: PlusCircle },
 ] as const;
 
-/** The profile is reached from the avatar menu in the top right corner, not the nav; Tools sits beside it. */
+/** The profile is reached from the avatar menu in the top right corner, not the nav; Tools and the language sit beside it. */
 const PROFILE = "/app/profile";
 const TOOLS = "/app/tools";
 
@@ -60,25 +60,19 @@ const menuRow =
   "flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-xl px-3 text-start text-[15px] font-medium text-fg transition-colors duration-150 hover:bg-fg/[0.05] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
 
 /**
- * The avatar in the top right corner, and the menu it opens: the profile, settings, dark mode and the
- * language (its list unfolds inside the menu). Closes on Escape, a click outside, tabbing out, or
- * following a link.
+ * The avatar in the top right corner, and the menu it opens: the profile, settings and dark mode.
+ * Closes on Escape, a click outside, tabbing out, or following a link.
  */
 function AccountMenu({ user, active }: { user: ApiUser; active?: boolean }) {
   const t = useT("nav");
   const tc = useT("commonUi");
-  const { lang, shown, loading, failed, setLang } = useLang();
   const [theme, setTheme] = useTheme();
   const [open, setOpen] = useState(false);
-  const [langs, setLangs] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const menuId = useId();
 
-  const close = () => {
-    setOpen(false);
-    setLangs(false);
-  };
+  const close = () => setOpen(false);
 
   useEffect(() => {
     if (!open) return;
@@ -152,49 +146,6 @@ function AccountMenu({ user, active }: { user: ApiUser; active?: boolean }) {
                 <span className={cx("block size-5 rounded-full bg-white shadow transition-transform duration-200", theme === "dark" && "translate-x-4")} />
               </span>
             </button>
-            <button type="button" aria-expanded={langs} onClick={() => setLangs((v) => !v)} className={menuRow}>
-              {loading ? (
-                <LoaderCircle className="size-[18px] animate-spin text-muted" aria-hidden />
-              ) : (
-                <Globe className="size-[18px] text-muted" strokeWidth={1.75} />
-              )}
-              <span className="flex-1">{t("langTitle")}</span>
-              <span lang={shown} dir="auto" className="text-[13px] text-muted">
-                {storyLangInfo(shown).native}
-              </span>
-              <ChevronDown className={cx("size-4 text-faint transition-transform duration-200", langs && "rotate-180")} strokeWidth={2} aria-hidden />
-            </button>
-
-            {langs && (
-              <div className="mt-1 rounded-xl bg-card p-1">
-                <div className="max-h-[240px] overflow-y-auto overscroll-contain">
-                  {STORY_LANGS.map((l) => (
-                    <button
-                      key={l.code}
-                      type="button"
-                      lang={l.code}
-                      aria-pressed={l.code === shown}
-                      aria-busy={(loading && l.code === lang && l.code !== shown) || undefined}
-                      onClick={() => setLang(l.code)}
-                      className={cx(menuRow, "justify-between", l.code === shown && "bg-accent/12")}
-                    >
-                      <span dir={l.dir}>{l.native}</span>
-                      {loading && l.code === lang && l.code !== shown ? (
-                        <LoaderCircle className="size-4 shrink-0 animate-spin text-muted" aria-hidden />
-                      ) : (
-                        <Check className={cx("size-4 shrink-0 text-accent", l.code !== shown && "opacity-0")} strokeWidth={2.6} aria-hidden />
-                      )}
-                    </button>
-                  ))}
-                </div>
-                {failed && (
-                  <p role="status" className="px-3 py-2 text-xs leading-normal text-muted">
-                    {t("langFailed")}
-                  </p>
-                )}
-                <p className="border-t border-line px-3 py-2 text-xs leading-normal text-faint">{t("moreLangs")}</p>
-              </div>
-            )}
           </div>
         </div>
       )}
@@ -225,6 +176,7 @@ function CornerInner({ path }: { path: string | null }) {
   const { user } = useAccount();
   return (
     <div className="fixed top-3 right-4 z-30 hidden items-center gap-2 lg:flex">
+      <LanguagePicker plain />
       <ToolsLink path={path} />
       {user && <AccountMenu user={user} />}
     </div>
@@ -233,7 +185,7 @@ function CornerInner({ path }: { path: string | null }) {
 function CornerWithPath() {
   return <CornerInner path={usePathname()} />;
 }
-/** Tools and the account menu, pinned to the top right corner on wide screens; phones have them in their top bar. */
+/** The language, Tools and the account menu, pinned to the top right corner on wide screens; phones have them in their top bar. */
 export function AccountCorner() {
   return (
     <Suspense fallback={<CornerInner path={null} />}>
@@ -347,6 +299,7 @@ function TopBarInner({ path }: { path: string | null }) {
             {t("signin")}
           </Link>
         )}
+        <LanguagePicker plain compact />
         <ToolsLink path={path} />
         {user ? <AccountMenu user={user} active={isActive(path, PROFILE)} /> : <span aria-hidden className="size-11" />}
       </div>

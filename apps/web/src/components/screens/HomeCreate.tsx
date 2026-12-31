@@ -3,23 +3,27 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Feather, Gift, Music } from "lucide-react";
-import { DEDICATION_INPUT_LIMITS, DEDICATION_OCCASIONS, SHAYARI_LIMITS, thoughtShayariLanguage, type DedicationOccasion } from "@songmate/shared";
+import { Feather, Gift, Loader2, Music } from "lucide-react";
+import { DEDICATION_INPUT_LIMITS, DEDICATION_OCCASIONS, SHAYARI_LIMITS, thoughtShayariLanguage } from "@songmate/shared";
 import { SITE_WITHOUT_OWN_VOICE } from "@/components/catalog/available";
 import { IdeaInput } from "@/components/create/IdeaInput";
 import { useIdeaPhotos, type IdeaPhotoState } from "@/components/create/IdeaPhotos";
 import { CreateError, Writing } from "@/components/create/making";
 import { OwnVoiceTile } from "@/components/create/parts";
 import { SongOptions } from "@/components/create/SongOptions";
+import { dedicationError } from "@/components/dedication/DedicationForm";
+import { MAX_GIFT_PHOTOS } from "@/components/dedication/useGiftPhotos";
 import { ChipLine } from "@/components/home/ChipLine";
+import { GiftOptions } from "@/components/home/GiftOptions";
+import { GiftPhotoButton, GiftPhotoStrip } from "@/components/home/GiftPhotos";
 import { IdeaChips } from "@/components/home/IdeaChips";
 import { KindTiles, type HomeKind } from "@/components/home/KindTiles";
 import { rangSection, RangTitle } from "@/components/home/RangTitle";
+import { useHomeGift } from "@/components/home/useHomeGift";
 import { useHomeSong } from "@/components/home/useHomeSong";
-import { Button, Notice } from "@/components/ui";
+import { Button, Notice, cx } from "@/components/ui";
 import { isOutOfCredits } from "@/lib/api";
 import { creditsResetLabel, useAccount, useHasVoiceRecording } from "@/lib/data";
-import { handToDedication } from "@/lib/dedicationHandoff";
 import { useT } from "@/lib/i18n";
 import { count, LIMITS } from "@/lib/lyrics";
 import { handToShayari } from "@/lib/shayariHandoff";
@@ -28,6 +32,7 @@ import { handToShayari } from "@/lib/shayariHandoff";
 const BOX_ID = "home-idea-box";
 /** The Start button is outside the form (More options comes between them), so it names it. */
 const FORM_ID = "home-start";
+const NAME_ID = "home-gift-name";
 
 /** A box nothing has been put in yet. */
 const EMPTY_BOX: IdeaPhotoState & { text: string } = { text: "", photos: [], backgroundPhotoId: null };
@@ -48,9 +53,9 @@ function NoteSpark() {
 
 /**
  * The top of the signed-in home: a big line, Music / Shayari / For someone, ideas, one box and "Start
- * creating". A song is made from here, with its More options under the box; the other two go on to their
- * page with what was written. The box is for something new, so it opens empty; unfinished work is where it
- * was made.
+ * creating". A song and a For someone video are made from here, with their More options under the box;
+ * shayari goes on to its page with what was written. The box is for something new, so it opens empty;
+ * unfinished work is where it was made.
  */
 export function HomeCreate() {
   const t = useT("homeScreen");
@@ -67,23 +72,21 @@ export function HomeCreate() {
 
   const [kind, setKind] = useState<HomeKind>("music");
   const [shayari, setShayari] = useState(EMPTY_BOX);
-  const [name, setName] = useState("");
-  const [details, setDetails] = useState("");
-  // Null: no chip lit. One is lit only by pressing it, and pressing it again lets it go.
-  const [occasion, setOccasion] = useState<DedicationOccasion | null>(null);
   const [dictating, setDictating] = useState(false);
   /** Start was pressed with nothing to make a song from. */
   const [nudged, setNudged] = useState(false);
 
   const song = useHomeSong({ shown: kind === "music", dictating });
+  const gift = useHomeGift();
   const isMusic = kind === "music";
+  const isGift = kind === "forSomeone";
   const outOfCredits = account.outOfCredits || isOutOfCredits(song.error);
   const resetAt = creditsResetLabel(billing?.creditsResetAt);
   const errorBox = useRef<HTMLDivElement>(null);
   // What went wrong is under the button, which can be below the screen.
   useEffect(() => {
-    if (song.error != null) errorBox.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }, [song.error]);
+    if (song.error != null || gift.error != null) errorBox.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [song.error, gift.error]);
 
   const shayariLanguage = thoughtShayariLanguage(shayari.text);
   const shayariPhotos = useIdeaPhotos({
@@ -117,13 +120,17 @@ export function HomeCreate() {
     },
     forSomeone: {
       title: [t("giftTitle1"), t("giftTitle2")],
-      value: details,
-      onChange: setDetails,
+      value: gift.details,
+      onChange: gift.setDetails,
       max: DEDICATION_INPUT_LIMITS.details,
       label: tGift("details"),
       placeholder: tGift("detailsHint"),
-      // Their photos go into the video, so the next page asks for them.
-      photos: null,
+      // Their photos go into the video.
+      photos: {
+        button: <GiftPhotoButton photos={gift.photos} />,
+        strip: <GiftPhotoStrip photos={gift.photos} />,
+        busy: gift.photos.uploading.length > 0 || gift.writing,
+      },
     },
   }[kind];
 
@@ -148,14 +155,9 @@ export function HomeCreate() {
       }
       router.push("/app/create/shayari");
     } else if (kind === "forSomeone") {
-      if (name.trim() || details.trim() || occasion) {
-        // With no chip pressed the form reads the occasion from the words itself.
-        handToDedication({ name: name.trim(), details: details.trim(), occasion });
-        setName("");
-        setDetails("");
-        setOccasion(null);
-      }
-      router.push("/app/create/for-someone");
+      // With no chip pressed the occasion is the one read from the words. What is missing is said.
+      if (gift.missing.name) document.getElementById(NAME_ID)?.focus();
+      void gift.make();
     } else if (!song.filled) {
       setNudged(true);
       document.getElementById(BOX_ID)?.focus();
@@ -203,22 +205,37 @@ export function HomeCreate() {
         <ChipLine
           key="forSomeone"
           label={tGift("occasion")}
-          items={DEDICATION_OCCASIONS.map((o) => ({ key: o, label: tGift(`occasion_${o}`), active: o === occasion, onClick: () => setOccasion((now) => (now === o ? null : o)) }))}
+          items={DEDICATION_OCCASIONS.map((o) => ({ key: o, label: tGift(`occasion_${o}`), active: !gift.own && o === gift.chip, onClick: () => gift.pickOccasion(o) }))}
         />
+      )}
+      {isGift && gift.tried && gift.missing.occasion && (
+        <p role="status" className="mt-2 text-center text-[13px] font-medium text-accent">
+          {tGift("needOccasion")}
+        </p>
       )}
 
       <form id={FORM_ID} className="mt-3 flex w-full max-w-[46rem] flex-col items-center" onSubmit={start}>
         <div className="w-full space-y-2">
           {kind === "forSomeone" && (
             <input
+              id={NAME_ID}
               dir="auto"
-              value={name}
+              value={gift.name}
               maxLength={DEDICATION_INPUT_LIMITS.name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => gift.setName(e.target.value)}
               placeholder={tGift("name")}
               aria-label={tGift("name")}
-              className="block w-full rounded-full bg-card px-5 py-3.5 text-lg text-fg placeholder:text-faint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:px-6"
+              aria-invalid={(gift.tried && gift.missing.name) || undefined}
+              className={cx(
+                "block w-full rounded-full bg-card px-5 py-3.5 text-lg text-fg placeholder:text-faint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:px-6",
+                gift.tried && gift.missing.name && "ring-2 ring-accent",
+              )}
             />
+          )}
+          {isGift && gift.tried && gift.missing.name && (
+            <p role="status" className="px-5 text-[13px] font-medium text-accent">
+              {tGift("needName")}
+            </p>
           )}
           {/* A new box for each kind: speaking into one stops when another is chosen. */}
           <IdeaInput
@@ -237,8 +254,20 @@ export function HomeCreate() {
             {box.photos?.strip}
           </IdeaInput>
         </div>
-        {kind === "forSomeone" && <p className="mt-2 text-center text-[13px] text-muted">{t("giftNext")}</p>}
+        {isGift && (
+          <div aria-live="polite" className="mt-2 space-y-1 text-center text-[13px] text-muted empty:hidden">
+            {(gift.busy || gift.filled) && <p>{tGift(gift.busy ? "readingWords" : "filledFromWords")}</p>}
+            {gift.missing.photos && <p className={cx(gift.tried && "font-medium text-accent")}>{tGift("photosNeed", { max: MAX_GIFT_PHOTOS })}</p>}
+          </div>
+        )}
       </form>
+
+      {/* Outside the form, so Enter in one of its boxes makes nothing. */}
+      {isGift && (
+        <div className="mt-3 w-full max-w-[46rem]">
+          <GiftOptions gift={gift} />
+        </div>
+      )}
 
       {/* There once something is in the box; outside the form, so Enter in the style box makes nothing. */}
       {isMusic && song.filled && (
@@ -277,11 +306,22 @@ export function HomeCreate() {
         data-hover-music
         form={FORM_ID}
         disabled={dictating || box.photos?.busy || (isMusic && (outOfCredits || !!song.hint || (song.form.ownVoice && accountLoading)))}
+        aria-busy={isGift && gift.writing}
         className="rang-start mt-3 inline-flex h-[46px] items-center gap-2 rounded-full px-11 text-[15px] font-bold text-white transition-[filter] hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-50"
       >
-        <NoteSpark />
+        {isGift && gift.writing ? <Loader2 className="size-[17px] animate-spin" aria-hidden /> : <NoteSpark />}
         {tFront("start")}
       </button>
+      {isGift && gift.writing && (
+        <p role="status" className="mt-2 text-center text-[13px] text-muted">
+          {tGift("writing")}
+        </p>
+      )}
+      {isGift && gift.error != null && (
+        <div ref={errorBox} className="mt-3 w-full max-w-[46rem]">
+          <Notice tone="error">{dedicationError(gift.error, tGift)}</Notice>
+        </div>
+      )}
       {isMusic && song.filled && billingEnabled && billing && !outOfCredits && (
         <p className="mt-2 text-center text-[13px] text-muted">
           {billing.unlimited ? tCreate("unlimitedPro") : tCreate(billing.songCredits === 1 ? "usesCreditOne" : "usesCreditMany", { cost: billing.songCost, credits: billing.songCredits })}

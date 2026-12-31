@@ -1,6 +1,12 @@
 import type { NextConfig } from "next";
 
+// On the server each release is built and run in releases/<commit>/apps/web (deploy/release.sh), so the folder
+// names the deployment. A page left open across a deploy then reloads in full instead of asking the new server
+// for files only the old build had. Nothing anywhere else (local, Vercel).
+const release = /[\\/]releases[\\/]([\w-]+)[\\/]apps[\\/]web$/.exec(process.cwd())?.[1];
+
 const nextConfig: NextConfig = {
+  ...(release ? { deploymentId: release } : {}),
   transpilePackages: ["@songmate/shared", "api"],
   // Skia is a native addon: left to Node at run time, never bundled into the API route.
   serverExternalPackages: ["@napi-rs/canvas"],

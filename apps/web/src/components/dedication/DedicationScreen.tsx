@@ -10,7 +10,7 @@ import { invalidate } from "@/lib/query";
 import { useT } from "@/lib/i18n";
 import { Button, Card, Field, LinkButton, Notice, PageSkeleton, Toggle, cx } from "@/components/ui";
 import { ErrorState } from "@/components/ApiState";
-import { takeMakeOnOpen } from "@/lib/dedicationHandoff";
+import { takeMakeOnOpen, voiceToMake } from "@/lib/dedicationHandoff";
 import { dedicationError, INPUT, TributeEditor, tributeUsable } from "@/components/dedication/DedicationForm";
 
 const POLL_MS = 1500;
@@ -60,7 +60,7 @@ function Loaded({ first }: { first: Dedication }) {
   const [d, setD] = useState(first);
   // What is being edited here; the saved copy is `d`.
   const [tribute, setTribute] = useState<Tribute | null>(first.tribute);
-  const [voice, setVoice] = useState<ReciteVoice>(first.recitation?.voice ?? "male");
+  const [voice, setVoice] = useState<ReciteVoice>(() => voiceToMake(first.id) ?? first.recitation?.voice ?? "male");
   const [credit, setCredit] = useState(first.credit);
   const [steps, setSteps] = useState<Steps>(WAITING);
   /** Progress of the step being done, 0..1. */
@@ -69,6 +69,8 @@ function Loaded({ first }: { first: Dedication }) {
   const [video, setVideo] = useState<PhotoVideo | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [songFailed, setSongFailed] = useState(false);
+  /** What the song's job said went wrong; empty when it said nothing. */
+  const [songWhy, setSongWhy] = useState("");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const alive = useRef(true);
@@ -196,6 +198,7 @@ function Loaded({ first }: { first: Dedication }) {
     setRunning(true);
     setError(null);
     setSongFailed(false);
+    setSongWhy("");
     setVideo(null);
     setSteps({ song: "doing", voice: "doing", video: "wait" });
     setProgress(0);
@@ -212,6 +215,7 @@ function Loaded({ first }: { first: Dedication }) {
           // A new song next time; the shayari and its recording stay.
           keep(await api.saveDedication(from.id, { ...bodyOf(latest.current), songId: null }).catch(() => latest.current));
           setSongFailed(true);
+          setSongWhy(song.reason instanceof Error ? song.reason.message : "");
           setSteps((s) => ({ ...s, song: "wait" }));
           return;
         }
@@ -381,6 +385,7 @@ function Loaded({ first }: { first: Dedication }) {
       {songFailed && (
         <Notice tone="error">
           <p>{t("songFailed")}</p>
+          {songWhy && <p className="mt-1 text-[13px] break-words opacity-80">{songWhy}</p>}
         </Notice>
       )}
       {error != null && <Notice tone="error">{dedicationError(error, t)}</Notice>}

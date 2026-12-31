@@ -382,4 +382,4 @@ export function useIdeaPhotos({
 }
 
 /** A pill in the idea box's bar, as tall as the mic. */
-const TOOL = "inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-[15px] font-semibold transition-colors duration-150 active:scale-[0.98]";
+export const TOOL ="inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-[15px] font-semibold transition-colors duration-150 active:scale-[0.98]";
