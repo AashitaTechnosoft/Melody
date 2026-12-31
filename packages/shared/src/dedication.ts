@@ -18,20 +18,21 @@ export const DEDICATION_INPUT_LIMITS = {
   openingMin: 4,
   // The writer gives six lines (TRIBUTE_LINES); a gift saved while it gave twelve must still save.
   openingMax: 12,
-  closingMin: 2,
+  // Nothing is spoken after the song now; a gift saved before still carries its closing lines.
+  closingMin: 0,
   closingMax: 4,
   photos: 20,
   creator: 60,
 } as const;
 
 /** The shayari before the song is spoken in about this long; then the song comes in. */
-export const OPENING_SPOKEN_MS = 35_000;
+export const OPENING_SPOKEN_MS = 30_000;
 
-/** The lines the writer is asked for: six short ones make about 35 s spoken, and two close the video. */
-export const TRIBUTE_LINES = { opening: 6, closing: 2 } as const;
+/** The lines the writer is asked for: six short ones make at most 30 s spoken. Nothing is spoken after the song. */
+export const TRIBUTE_LINES = { opening: 6 } as const;
 
-/** A dedication video is never shorter than two minutes or longer than three. */
-export const DEDICATION_VIDEO_MS = { min: 120_000, max: 180_000 } as const;
+/** A dedication video is never shorter than two minutes or longer than two and a half. */
+export const DEDICATION_VIDEO_MS = { min: 120_000, max: 150_000 } as const;
 
 /** How long it is made for its photos: two minutes for one or two, 10 s more for each one after. */
 export function videoLengthMs(photos: number): number {
@@ -41,7 +42,7 @@ export function videoLengthMs(photos: number): number {
 
 /** The song's lines for that length: after the shayari, a line takes about 4.75 s at a film song's tempo. */
 export function dedicationSongLines(photos: number): number {
-  return Math.min(22, Math.max(10, 2 * photos + 6));
+  return Math.min(14, Math.max(10, photos + 6));
 }
 
 export type ReciteVoice = 'male' | 'female';
@@ -160,7 +161,7 @@ export function dedicationSongInput(p: DedicationPerson, t: Tribute, photoIds: s
   const from = p.from.trim();
   const greeting = occasionGreeting(p.occasion, name, p.language);
   const head = `A song for ${name}${relation ? ` (${relation})` : ''}${from ? `, from ${from}` : ''}, for ${p.occasionName?.trim() || OCCASION_WORDS[p.occasion]}.`;
-  // The video is 2 to 3 minutes long by its photos (videoLengthMs), so the song is kept to a count of lines.
+  // The video is 2 to 2½ minutes long by its photos (videoLengthMs), so the song is kept to a count of lines.
   const lines = dedicationSongLines(photoIds.length);
   const last = lines > 10 ? 4 : 2;
   const chorus = `Keep the song short, ${lines} lines in all: a 4-line chorus, then ${lines - 4 - last} lines of verse, then a ${last}-line chorus. The first line sings the name, like "${name}… o ${name}…", and the next praises them. The last chorus is a greeting for ${name}: "${greeting}". Not every detail has to fit: take the ones that matter most.`;

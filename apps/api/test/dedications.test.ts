@@ -217,7 +217,7 @@ test('PUT then GET returns the dedication; another user gets 404; an unknown son
   assert.equal((await a.call('PUT', `/api/dedications/${D2}`, put([], { tribute: { ...tribute, closing: ['x'.repeat(71), 'b'] } }))).status, 400);
 });
 
-test('recite stores two parts with timed lines; 409 without a tribute and 503 without a reciter', async () => {
+test('recite stores the lines before the song, timed; 409 without a tribute and 503 without a reciter', async () => {
   const ctx = await setupRoutes({ reciter: fakeReciter });
   const a = await ctx.signUp('a@example.test');
   await a.call('PUT', `/api/dedications/${D0}`, put([], { tribute: null }));
@@ -231,14 +231,12 @@ test('recite stores two parts with timed lines; 409 without a tribute and 503 wi
   assert.equal(rec.voice, 'female');
   assert.equal(rec.tributeKey, tributeKey(tribute));
   assert.equal(rec.opening.lines.length, 4);
-  // The opening is paced towards 35 s: with lines this short its pauses double.
-  assert.deepEqual(rec.opening.lines[0], { text: 'one', startMs: 1200, endMs: 2200 });
-  assert.equal(rec.closing.lines[0].startMs, 600);
-  assert.equal(rec.closing.lines.length, 2);
+  // Short lines keep the usual pauses: they are never stretched.
+  assert.deepEqual(rec.opening.lines[0], { text: 'one', startMs: 600, endMs: 1600 });
+  assert.equal(rec.closing, null, 'nothing is spoken after the song');
   const openingKey = ctx.storage.keyForUrl(rec.opening.url)!;
   assert.match(openingKey, new RegExp(`^dedications/${a.id}/${D1}/opening-\\w+\\.wav$`));
   assert.ok(ctx.storage.objects.has(openingKey));
-  assert.ok(ctx.storage.objects.has(ctx.storage.keyForUrl(rec.closing.url)!));
   assert.equal((await a.call('GET', `/api/dedications/${D1}`)).json.recitation.opening.url, rec.opening.url);
 
   const bare = await setupRoutes();
@@ -249,7 +247,7 @@ test('recite stores two parts with timed lines; 409 without a tribute and 503 wi
 });
 
 test('recite stores nothing when a line fails', async () => {
-  const failing: Reciter = { name: 'bad', recite: async (line) => (line === 'five' ? Promise.reject(new Error('down')) : { samples: new Int16Array(10).fill(1), sampleRate: 1000 }) };
+  const failing: Reciter = { name: 'bad', recite: async (line) => (line === 'three' ? Promise.reject(new Error('down')) : { samples: new Int16Array(10).fill(1), sampleRate: 1000 }) };
   const ctx = await setupRoutes({ reciter: failing });
   const a = await ctx.signUp('a@example.test');
   await a.call('PUT', `/api/dedications/${D1}`, put([]));
@@ -279,8 +277,7 @@ test('re-reciting gives new keys and deletes the old files', async () => {
   await new Promise((r) => setTimeout(r, 5));
   const second = (await a.call('POST', `/api/dedications/${D1}/recite`, { voice: 'male' })).json.recitation;
   assert.notEqual(second.opening.url, first.opening.url);
-  assert.notEqual(second.closing.url, first.closing.url);
-  assert.equal(ctx.storage.objects.size, 2);
+  assert.equal(ctx.storage.objects.size, 1);
   assert.ok(ctx.storage.objects.has(ctx.storage.keyForUrl(second.opening.url)!));
   assert.equal((await a.call('GET', `/api/dedications/${D1}`)).json.recitation.opening.url, second.opening.url);
 });
@@ -461,7 +458,7 @@ test('PUT and recite at the same time lose nothing, whichever one reads first', 
   const first = (await a.call('POST', `/api/dedications/${D1}/recite`, {})).json.recitation;
   assert.ok(first);
   const slow = slowReads(ctx.repo);
-  const filesOf = (r: any) => [r.opening.url, r.closing?.url].map((u: string) => ctx.storage.keyForUrl(u)!);
+  const filesOf = (r: any) => [r.opening.url, r.closing?.url].filter(Boolean).map((u: string) => ctx.storage.keyForUrl(u)!);
 
   // The recite is slow: it speaks, then PUT saves the songId, then the recite saves. The songId must survive.
   slow.delays = [0, 150];
@@ -528,9 +525,8 @@ test('updateDedication: the change sees the stored row, may refuse, and saves no
 
 test('pickTribute skips takes the server would refuse, and keeps the name in the headline', () => {
   const ok = take(['a1', 'b2', 'c3', 'd4']);
-  // A closing of one line cannot be saved (it needs 2): the take is skipped, the next one is used.
-  assert.deepEqual(pickTribute([take(['a1', 'b2', 'c3', 'd4'], { closing: ['only one'] }), ok], { count: 1, person }).map((t) => t.closing.length), [2]);
-  assert.throws(() => pickTribute([take(['a1', 'b2', 'c3', 'd4'], { closing: ['only one'] })], { count: 1, person }), /only 0 of 1/);
+  // Nothing is spoken after the song: whatever the writer gives as a closing is dropped.
+  assert.deepEqual(pickTribute([ok], { count: 1, person }).map((t) => t.closing), [[]]);
   // A headline is cut at 120, not 40, so the name stays; an empty one becomes the greeting for the person.
   const name = 'Archana Venkataraman-Subramaniam';
   const long = `Happy Birthday to the one and only ${name}`;
@@ -543,7 +539,7 @@ test('pickTribute trims a shayari longer than the video has time for, keeping th
   const long = take(['a1', 'b2', 'c3', 'd4', 'e5', 'f6', 'g7', 'h8'], { closing: ['x', 'y', 'z'] });
   const [t] = pickTribute([long], { count: 1, person });
   assert.deepEqual(t!.opening, ['a1', 'b2', 'c3', 'd4', 'g7', 'h8']);
-  assert.deepEqual(t!.closing, ['y', 'z']);
+  assert.deepEqual(t!.closing, []);
 });
 
 test('pickTribute cuts a line at a word, never mid-word or mid-character', () => {

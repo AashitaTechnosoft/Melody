@@ -44,11 +44,11 @@ const LANGUAGE_NAMES: Record<Language, string> = {
 
 /** How to say it. Sent apart from the line, so the voice never reads it out. */
 export function styleLine(language: Language): string {
-  return `Recite this line of ${LANGUAGE_NAMES[language]} shayari slowly and warmly, like at a mushaira, with feeling and a natural pause at commas. Say only the line:`;
+  return `Recite this line of ${LANGUAGE_NAMES[language]} shayari at a normal, natural speaking pace, not slow and not fast, warmly and clearly, with only a short pause at commas. Say only the line:`;
 }
 
-const GEMINI_VOICE: Record<ReciteVoice, string> = { male: 'Charon', female: 'Kore' };
-const OPENAI_VOICE: Record<ReciteVoice, string> = { male: 'onyx', female: 'shimmer' };
+const GEMINI_VOICE: Record<ReciteVoice, string> = { male: 'Charon', female: 'Sulafat' };
+const OPENAI_VOICE: Record<ReciteVoice, string> = { male: 'onyx', female: 'nova' };
 
 interface ProviderOptions {
   apiKey: string;
@@ -237,13 +237,13 @@ function resample(p: Pcm, rate: number): Int16Array {
 const gapAfter = (i: number, n: number, gaps: Readonly<ReciteGaps>) => (i === n - 1 ? gaps.tailMs : i % 2 === 1 ? gaps.coupletMs : gaps.lineMs);
 
 /**
- * The usual pauses made longer or shorter (from half to twice as long) so that the lines, spoken, come to
- * about `targetMs`: a slow voice gets shorter pauses, a quick one longer pauses.
+ * The usual pauses, made shorter (down to half) when the lines, spoken, would run past `targetMs`. They are
+ * never made longer: stretched pauses make the reading drag.
  */
 export function gapsToFit(clips: Pcm[], targetMs: number): ReciteGaps {
   const spoken = clips.reduce((ms, c) => ms + (c.samples.length * 1000) / c.sampleRate, 0);
   const silent = clips.reduce((ms, _, i) => ms + gapAfter(i, clips.length, RECITE_GAPS), RECITE_GAPS.leadMs);
-  const k = Math.min(2, Math.max(0.5, (targetMs - spoken) / silent));
+  const k = Math.min(1, Math.max(0.5, (targetMs - spoken) / silent));
   const { leadMs, lineMs, coupletMs, tailMs } = RECITE_GAPS;
   return { leadMs: leadMs * k, lineMs: lineMs * k, coupletMs: coupletMs * k, tailMs: tailMs * k };
 }

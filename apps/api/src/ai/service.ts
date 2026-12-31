@@ -309,7 +309,7 @@ const TributeSchema = z.object({
       angle: z.string().describe('A few words naming the angle this take uses.'),
       headline: z.string().describe('The title for the whole video: the greeting and the name, at most 40 characters.'),
       opening: z.array(z.string()).describe('Exactly 6 short lines spoken before the song, one line per entry, the last being the greeting with the name.'),
-      closing: z.array(z.string()).describe('Exactly 2 short lines spoken after the song, one line per entry, ending with the greeting.'),
+      closing: z.array(z.string()).describe('Always an empty array: nothing is spoken after the song.'),
     }),
   ),
 });
@@ -878,8 +878,7 @@ export function pickTribute(raw: { headline: string; opening: string[]; closing:
     let opening = clean(t.opening);
     if (opening.length > TRIBUTE_LINES.opening) opening = [...opening.slice(0, TRIBUTE_LINES.opening - 2), ...opening.slice(-2)];
     if (opening.length < L.openingMin) continue;
-    const closing = clean(t.closing).slice(-TRIBUTE_LINES.closing);
-    if (closing.length < L.closingMin) continue;
+    const closing: string[] = [];
     const headline = cutLine(cleanText(t.headline), DEDICATION_LIMITS.message) || occasionGreeting(input.person.occasion, input.person.name.trim(), input.person.language);
     takes.push({ headline, opening, closing });
     if (takes.length === input.count) break;

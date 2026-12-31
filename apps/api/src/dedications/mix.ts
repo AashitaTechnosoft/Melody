@@ -41,16 +41,16 @@ export interface MixTimes {
  * The song fades in under the last `songFadeInMs` of the voice; the closing follows the song, then `tailMs` of
  * quiet so the credit card never lies over the last greeting. With `videoMs` (a dedication's length for its
  * photos) the track is held to it: a long song plays a little faster and, if still too long, fades out early;
- * a shayari well over its 35 s is spoken a little faster; and a track under two minutes runs on to two.
+ * a shayari over its 30 s is spoken a little faster; and a track under two minutes runs on to two.
  */
 export function mixTimes(o: { openingMs: number; songMs: number; closingMs: number; videoMs?: number }): MixTimes {
-  const voiceSpeed = o.videoMs && o.openingMs > OPENING_SPOKEN_MS * 1.1 ? Math.min(MIX.voiceMaxSpeed, o.openingMs / OPENING_SPOKEN_MS) : 1;
+  const voiceSpeed = o.videoMs && o.openingMs > OPENING_SPOKEN_MS ? Math.min(MIX.voiceMaxSpeed, o.openingMs / OPENING_SPOKEN_MS) : 1;
   const songStartMs = Math.max(0, Math.round(o.openingMs / voiceSpeed) - MIX.songFadeInMs);
   let songMs = o.songMs;
   let songSpeed = 1;
   let songStopMs: number | undefined;
   if (o.videoMs) {
-    const room = Math.max(MIX.songMinMs, o.videoMs - songStartMs - (o.closingMs > 0 ? o.closingMs + MIX.tailMs : 0));
+    const room = Math.max(MIX.songMinMs, o.videoMs - songStartMs - o.closingMs - MIX.tailMs);
     if (songMs > room) {
       songSpeed = Math.min(MIX.songMaxSpeed, songMs / room);
       songMs = Math.round(songMs / songSpeed);
@@ -59,7 +59,8 @@ export function mixTimes(o: { openingMs: number; songMs: number; closingMs: numb
   }
   const songEnd = songStartMs + songMs;
   const closingStartMs = Math.max(0, songEnd - MIX.closingOverlapMs);
-  let durationMs = o.closingMs > 0 ? closingStartMs + o.closingMs + MIX.tailMs : songEnd;
+  // The quiet tail keeps the credit card off the last words.
+  let durationMs = closingStartMs + o.closingMs + MIX.tailMs;
   if (o.videoMs) durationMs = Math.max(durationMs, DEDICATION_VIDEO_MS.min);
   return { songStartMs, closingStartMs, durationMs, ...(songSpeed > 1 && { songSpeed }), ...(songStopMs !== undefined && { songStopMs }), ...(voiceSpeed > 1 && { voiceSpeed }) };
 }
@@ -178,15 +179,14 @@ export class DedicationMixer {
     const r = d?.recitation;
     if (!d || !r || !d.tribute || r.tributeKey !== tributeKey(d.tribute)) throw missing();
     const opening = await this.bytes(r.opening.url);
-    const closing = r.closing ? await this.bytes(r.closing.url) : undefined;
-    if (!opening || (r.closing && !closing)) throw missing();
+    if (!opening) throw missing();
     const songBytes = await this.bytes(song.audio?.full);
     if (!songBytes) throw new HttpError(409, 'song_not_ready', 'The song has no audio yet.');
     const bedBytes = await this.bytes(song.audio?.instrumental).catch(() => undefined);
 
     // The sung lines can run past the planned length: the closing must not speak over them.
     const songMs = Math.max(song.durationMs, (song.lines.at(-1)?.endMs ?? 0) + 1000);
-    const times = mixTimes({ openingMs: r.opening.durationMs, songMs, closingMs: closing && r.closing ? r.closing.durationMs : 0, videoMs: videoLengthMs(d.photoIds.length) });
+    const times = mixTimes({ openingMs: r.opening.durationMs, songMs, closingMs: 0, videoMs: videoLengthMs(d.photoIds.length) });
     const dir = await mkdtemp(join(tmpdir(), 'dedication-mix-'));
     try {
       const put = async (name: string, b: Uint8Array | undefined) => {
@@ -198,7 +198,6 @@ export class DedicationMixer {
       const out = join(dir, 'out.m4a');
       const args = mixArgs({
         opening: (await put('opening', opening))!,
-        closing: await put('closing', closing),
         song: (await put('song', songBytes))!,
         bed: await put('bed', bedBytes),
         times,
@@ -206,7 +205,8 @@ export class DedicationMixer {
       });
       await this.deps.ffmpeg(args);
       const bytes = new Uint8Array(await readFile(out));
-      return { song: combinedSong(song, { ...r, closing: closing ? r.closing : null }, times), audio: { bytes, contentType: 'audio/mp4' } };
+      // Nothing is spoken after the song, also for a gift recited while something was.
+      return { song: combinedSong(song, { ...r, closing: null }, times), audio: { bytes, contentType: 'audio/mp4' } };
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

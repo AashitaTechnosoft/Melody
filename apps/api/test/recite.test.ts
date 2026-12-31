@@ -53,12 +53,12 @@ test('joinRecitation times', () => {
   assert.equal(RECITE_GAPS.tailMs, 1200);
 });
 
-test('gapsToFit lengthens or shortens the pauses so the lines come to about the time asked', () => {
+test('gapsToFit shortens the pauses when the lines run long, and never stretches them', () => {
   const six = (ms: number) => Array.from({ length: 6 }, () => clip(ms));
-  const lasts = (ms: number) => joinRecitation(six(ms), [], gapsToFit(six(ms), 35_000)).durationMs;
-  assert.equal(lasts(5000), 35_000); // 30 s spoken
-  assert.equal(lasts(4000), 24_000 + 10_600); // the pauses at most double
-  assert.equal(lasts(6000), 36_000 + 2650); // and at least halve
+  const lasts = (ms: number) => joinRecitation(six(ms), [], gapsToFit(six(ms), 30_000)).durationMs;
+  assert.equal(lasts(4000), 24_000 + 5300); // well inside the time: the usual pauses
+  assert.equal(lasts(4500), 30_000); // 27 s spoken: the pauses shorten to fit
+  assert.equal(lasts(6000), 36_000 + 2650); // they at most halve
 });
 
 test('joinRecitation resamples clips to the first clip rate and places the audio', () => {
@@ -181,7 +181,7 @@ test('GeminiReciter decodes raw 24 kHz PCM and picks the female voice', async ()
   const pcm = await g.recite('x', { voice: 'female', language: 'urdu' });
   assert.deepEqual(Array.from(pcm.samples), [1, 2]);
   assert.equal(pcm.sampleRate, 24000);
-  assert.equal(body.generationConfig.speechConfig.voiceConfig.voice, 'Kore');
+  assert.equal(body.generationConfig.speechConfig.voiceConfig.voice, 'Sulafat');
   assert.match(body.contents[0].parts[0].speech_metadata.style, /Urdu shayari/);
 });
 
@@ -209,7 +209,7 @@ test('OpenAiReciter sends the line as input and the style as instructions, reads
   assert.equal(url, 'https://api.openai.com/v1/audio/speech');
   assert.equal(headers.authorization, 'Bearer sk');
   assert.equal(body.input, 'मेरी पंक्ति');
-  assert.equal(body.voice, 'shimmer');
+  assert.equal(body.voice, 'nova');
   assert.equal(body.response_format, 'pcm');
   assert.equal(body.model, 'gpt-4o-mini-tts');
   assert.match(body.instructions, /Hindi shayari/);

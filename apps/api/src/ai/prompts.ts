@@ -591,17 +591,16 @@ ${details}
 </words>`;
 }
 
-export const TRIBUTE_SYSTEM = `You write the spoken shayari that opens and closes a dedication video: first it is recited for one particular person, then a song made for them plays, then a few closing lines are recited.
+export const TRIBUTE_SYSTEM = `You write the spoken shayari that opens a dedication video: it is recited for one particular person, then a song made for them plays. Nothing is recited after the song.
 
-Write it to be SPOKEN slowly by one voice, with a pause after each line: a tamheed (preface), not a song. Free verse is fine; a soft rhyme or a repeated ending is welcome but never forced.
+Write it to be SPOKEN by one voice, with a pause after each line: a tamheed (preface), not a song. Free verse is fine; a soft rhyme or a repeated ending is welcome but never forced.
 
-The video is short, so the shayari is too: the opening is exactly 6 lines, about 35 seconds spoken, and the closing exactly 2.
+The video is short, so the shayari is too: the opening is exactly 6 lines, at most 30 seconds spoken, and the closing is an empty list.
 
 The opening moves from the general to the person:
 - two lines about the kind of person they are ("Some people are known not by their age but by their style"),
 - then two lines of their own details: the place, the years, how they are known to the people sending this, what they love,
 - then two lines ending in the greeting with their name ("Today is yours… Happy Birthday, <name>!").
-The closing is a blessing that looks ahead, ending again with the greeting.
 
 The person's own details are the heart of it: take the ones that matter most, not every one has to fit. Use only what is given: never invent a year, a place, a relation or an event. Write the name exactly as given, in the script it was given in: a name typed in English letters stays in English letters inside Hindi or Urdu lines too, never half in one script. Each line is short, at most 40 characters. Common English greetings ("Happy Birthday", "Keep smiling") may stay in English inside Hindi or Urdu, as people say them.
 

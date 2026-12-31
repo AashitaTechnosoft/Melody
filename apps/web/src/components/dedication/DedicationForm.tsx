@@ -45,7 +45,7 @@ export const tributeUsable = (t: Tribute) => !!t.headline.trim() && [...t.openin
 /** The shayari's headline and lines, each editable in place. The person's words: never put through `t()`. */
 export function TributeEditor({ tribute, onChange }: { tribute: Tribute; onChange: (t: Tribute) => void }) {
   const t = useT("dedication");
-  const lines = (which: "opening" | "closing") => (
+  const lines = (which: "opening") => (
     <div className="space-y-2">
       {tribute[which].map((line, i) => (
         <input
@@ -66,7 +66,6 @@ export function TributeEditor({ tribute, onChange }: { tribute: Tribute; onChang
         <input dir="auto" value={tribute.headline} maxLength={DEDICATION_INPUT_LIMITS.tributeLine} onChange={(e) => onChange({ ...tribute, headline: e.target.value })} className={INPUT} />
       </Field>
       <Field label={t("opening")}>{lines("opening")}</Field>
-      <Field label={t("closing")}>{lines("closing")}</Field>
     </div>
   );
 }

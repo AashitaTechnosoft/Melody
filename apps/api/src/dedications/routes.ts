@@ -137,7 +137,9 @@ export function dedicationRoutes(deps: DedicationRoutesDeps) {
         throw new HttpError(502, 'recite_failed', 'The voice could not speak the shayari. Please try again.');
       }
     };
-    const [opening, closing] = await Promise.all([spoken(tribute.opening, OPENING_SPOKEN_MS), tribute.closing.length ? spoken(tribute.closing) : Promise.resolve(null)]);
+    // Only the lines before the song are spoken.
+    const opening = await spoken(tribute.opening, OPENING_SPOKEN_MS);
+    const closing = null as typeof opening | null;
     const spokenKey = tributeKey(tribute);
     // A fresh key per recitation: the files are served with an immutable cache, so a re-recite must not reuse a key.
     const stamp = Date.now().toString(36);

@@ -30,7 +30,7 @@ function song(extra: Partial<Song> = {}): Song {
 
 test('mixTimes: the song fades in under the voice tail, the closing follows the song', () => {
   assert.deepEqual(times, { songStartMs: 28500, closingStartMs: 178500, durationMs: 194500 });
-  assert.equal(mixTimes({ openingMs: 30000, songMs: 150000, closingMs: 0 }).durationMs, 178500); // no closing, no tail
+  assert.equal(mixTimes({ openingMs: 30000, songMs: 150000, closingMs: 0 }).durationMs, 182500); // no closing: the quiet tail follows the song
 });
 
 test('mixArgs delays the song and the closing', () => {
@@ -111,7 +111,8 @@ test('combined mixes, returns the bytes and the combined song, and cleans up', a
   const out = await mixer.combined('u1', 'd1', s);
   assert.deepEqual([...out.audio.bytes], [9, 9, 9, 9]);
   assert.equal(out.audio.contentType, 'audio/mp4');
-  assert.equal(out.song.durationMs, mixTimes({ openingMs: 3000, songMs: 150000, closingMs: 2000 }).durationMs);
+  // Nothing is spoken after the song, and eight photos hold the video to two and a half minutes.
+  assert.equal(out.song.durationMs, 150_000);
   assert.ok(calls[0].join(' ').includes('volume=0.12'));
   assert.equal(existsSync(dirs[0]), false);
 });
@@ -132,37 +133,37 @@ test('combined refuses a recitation of old words', async () => {
   assert.equal(calls.length, 0);
 });
 
-test('a dedication video grows with its photos, from two minutes to three, and so does its song', () => {
-  assert.deepEqual([0, 1, 2, 3, 5, 8, 20].map(videoLengthMs), [120_000, 120_000, 120_000, 130_000, 150_000, 180_000, 180_000]);
-  assert.deepEqual([0, 1, 2, 3, 5, 8, 20].map(dedicationSongLines), [10, 10, 10, 12, 16, 22, 22]);
+test('a dedication video grows with its photos, from two minutes to two and a half, and so does its song', () => {
+  assert.deepEqual([0, 1, 2, 3, 5, 8, 20].map(videoLengthMs), [120_000, 120_000, 120_000, 130_000, 150_000, 150_000, 150_000]);
+  assert.deepEqual([0, 1, 2, 3, 5, 8, 20].map(dedicationSongLines), [10, 10, 10, 10, 11, 14, 14]);
 });
 
 test('mixTimes with a video length: a long song plays a little faster, a very long one also fades out', () => {
-  assert.deepEqual(mixTimes({ openingMs: 35000, songMs: 100000, closingMs: 10000, videoMs: 150000 }), { songStartMs: 33500, closingStartMs: 133500, durationMs: 147500 });
-  const long = mixTimes({ openingMs: 35000, songMs: 134500, closingMs: 10000, videoMs: 180000 });
-  assert.equal(long.durationMs, 180000);
+  assert.deepEqual(mixTimes({ openingMs: 30000, songMs: 100000, closingMs: 0, videoMs: 150000 }), { songStartMs: 28500, closingStartMs: 128500, durationMs: 132500 });
+  const long = mixTimes({ openingMs: 30000, songMs: 119000, closingMs: 0, videoMs: 150000 });
+  assert.equal(long.durationMs, 150000);
   assert.ok(long.songSpeed! > 1 && long.songSpeed! < 1.02);
   assert.equal(long.songStopMs, undefined);
-  assert.deepEqual(mixTimes({ openingMs: 35000, songMs: 200000, closingMs: 10000, videoMs: 180000 }), { songStartMs: 33500, closingStartMs: 166000, durationMs: 180000, songSpeed: 1.1, songStopMs: 132500 });
+  assert.deepEqual(mixTimes({ openingMs: 30000, songMs: 200000, closingMs: 0, videoMs: 150000 }), { songStartMs: 28500, closingStartMs: 146000, durationMs: 150000, songSpeed: 1.1, songStopMs: 117500 });
 });
 
 test('mixTimes with a video length: a short track runs on to two minutes, a long shayari is spoken faster', () => {
-  assert.deepEqual(mixTimes({ openingMs: 35000, songMs: 66500, closingMs: 10000, videoMs: 120000 }), { songStartMs: 33500, closingStartMs: 100000, durationMs: 120000 });
-  const long = mixTimes({ openingMs: 44000, songMs: 90000, closingMs: 10000, videoMs: 140000 });
+  assert.deepEqual(mixTimes({ openingMs: 30000, songMs: 66500, closingMs: 0, videoMs: 120000 }), { songStartMs: 28500, closingStartMs: 95000, durationMs: 120000 });
+  const long = mixTimes({ openingMs: 39000, songMs: 90000, closingMs: 0, videoMs: 140000 });
   assert.equal(long.voiceSpeed, 1.2);
-  assert.equal(long.songStartMs, 35167);
+  assert.equal(long.songStartMs, 31000);
 });
 
 test('mixArgs speeds up and fades out a long song, and keeps the bed through the time left after a short one', () => {
-  const long = mixTimes({ openingMs: 44000, songMs: 200000, closingMs: 10000, videoMs: 180000 });
-  const faster = mixArgs({ opening: 'o', closing: 'c', song: 's', bed: 'b', times: long, out: 'x' }).join(' ');
+  const long = mixTimes({ openingMs: 39000, songMs: 200000, closingMs: 0, videoMs: 150000 });
+  const faster = mixArgs({ opening: 'o', song: 's', bed: 'b', times: long, out: 'x' }).join(' ');
   assert.ok(faster.includes('[0:a]atempo=1.2000,'));
-  assert.ok(faster.includes('[1:a]atempo=1.1000,atrim=0:130.833,afade=t=out:st=129.333:d=1.5,afade=t=in'));
-  const short = mixTimes({ openingMs: 35000, songMs: 66500, closingMs: 0, videoMs: 120000 });
+  assert.ok(faster.includes('[1:a]atempo=1.1000,atrim=0:115,afade=t=out:st=113.5:d=1.5,afade=t=in'));
+  const short = mixTimes({ openingMs: 30000, songMs: 66500, closingMs: 0, videoMs: 120000 });
   const padded = mixArgs({ opening: 'o', song: 's', bed: 'b', times: short, out: 'x' }).join(' ');
   assert.ok(padded.includes('amix=inputs=4'));
-  assert.ok(padded.includes('atrim=0:20,afade=t=out:st=16:d=4'));
-  assert.ok(padded.includes('adelay=100000|100000[bed2]'));
+  assert.ok(padded.includes('atrim=0:25,afade=t=out:st=21:d=4'));
+  assert.ok(padded.includes('adelay=95000|95000[bed2]'));
 });
 
 test('combinedSong follows a faster, faded-out song: lines move up and the ones it cuts are left out', () => {
@@ -178,10 +179,10 @@ test('combinedSong follows a faster, faded-out song: lines move up and the ones 
 
 test('combined holds the track to the length its photos ask for', async () => {
   const { mixer, s, calls } = await setup(true, 5);
-  // Five photos: two and a half minutes. The 150 s song plays a little faster to fit between the voice and the closing.
+  // Five photos: two and a half minutes. The 150 s song plays a little faster to fit after the voice.
   const out = await mixer.combined('u1', 'd1', s);
   assert.equal(out.song.durationMs, 150_000);
-  assert.ok(calls[0].join(' ').includes('atempo=1.0526'));
+  assert.ok(calls[0].join(' ').includes('atempo=1.0381'));
 });
 
 test('mixArgs forces 44.1 kHz stereo on every branch and the output', () => {
